@@ -1,8 +1,10 @@
 services:
   erp:
-    build: .
+    image: python:3.12-slim
     container_name: erp
     restart: always
+    working_dir: /app
+    command: ["sh", "/app/nas/start.sh"]
     ports:
       - "8000:8000"
     environment:
