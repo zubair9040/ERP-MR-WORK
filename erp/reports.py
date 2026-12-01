@@ -8,7 +8,7 @@ from flask import Blueprint, Response, flash, redirect, render_template, request
 from . import notify
 from .auth import co_filter, is_rep, rep_filter
 from .hr import allowed as hr_allowed
-from .db import fmt, nice_date, parse_date, q, settings, today
+from .db import fmt, fmt_rate, nice_date, parse_date, q, settings, today
 from .export import table_response
 from .ledger import BUCKETS, aging as aging_calc, customers_with_balance, open_items
 
@@ -497,7 +497,7 @@ def sales_detail():
     data = [[{"customer": x["customer"], "item": x["code"] or "(no code)", "rep": x["rep"] or "(no rep)", "group": x["grp"]}[by if by in ("customer", "item", "rep", "group") else "customer"],
              nice_date(x["date"]), x["number"], x["customer"] if by != "customer" else (x["rep"] or ""), x["description"],
              "" if x["qty"] is None else f"{x['qty']:g} {x['unit'] or ''}".strip(),
-             f"{x['percent']:g}%" if x["percent"] is not None else fmt(x["rate"]), x["amount"]] for x in rows]
+             f"{x['percent']:g}%" if x["percent"] is not None else fmt_rate(x["rate"]), x["amount"]] for x in rows]
     title = {"customer": "Sales by customer detail", "item": "Sales by item detail", "rep": "Sales by rep detail",
              "group": "Sales by item group detail"}.get(by, "Sales detail")
     head = {"customer": "Customer", "item": "Item code", "rep": "Rep", "group": "Item group"}.get(by, "Customer")
@@ -622,7 +622,7 @@ def purchases_report():
                          LEFT JOIN items it ON it.id = pl.item_id
                          WHERE p.void = 0 AND p.date BETWEEN :a AND :b {cw} {sw} {iw} ORDER BY p.date, p.number, pl.sort""", args)
             data = [[nice_date(r["date"]), r["number"], r["sup"], r["bill_no"] or "", r["code"] or "", r["description"] or "", r["grp"],
-                     f"{(r['qty'] or 0):g} {r['unit'] or ''}".strip(), fmt(r["rate"]), r["amount"]] for r in rows]
+                     f"{(r['qty'] or 0):g} {r['unit'] or ''}".strip(), fmt_rate(r["rate"]), r["amount"]] for r in rows]
             return _table("Purchases detail", ["Date", "Bill #", "Supplier", "Their bill no.", "Item", "Description", "Group", "Qty", "Cost",
                                                 "Amount"], data, {9}, ["Total", f"{len(rows)} lines", "", "", "", "", "",
                                                                        f"{sum((r['qty'] or 0) for r in rows):g}", "", sum(r["amount"] for r in rows)], flt)

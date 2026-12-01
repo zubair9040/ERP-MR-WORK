@@ -59,7 +59,7 @@
     function fill(keepPrice) {
       code.value = code.value.trim().toUpperCase(); const it = byCode[code.value];
       tr.querySelector('[name=description]').value = it ? it.desc : ''; tr.querySelector('[name=unit]').value = it ? it.unit : '';
-      if (it && !keepPrice) tr.querySelector('[name=price]').value = it.price.toFixed(2);
+      if (it && !keepPrice) tr.querySelector('[name=price]').value = it.price.toFixed(4).replace(/0{1,2}$/, '');
       recalc();
     }
     code.addEventListener('change', () => fill(false));

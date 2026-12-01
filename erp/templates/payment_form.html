@@ -33,8 +33,9 @@
           <button type="button" data-mode="manual" class="mode">Bill-wise<br><small>choose bills</small></button>
         </div>
       </div>
-      <div class="qb-row2" style="justify-content:start;grid-template-columns:repeat(4,minmax(130px,190px))">
+      <div class="qb-row2" style="justify-content:start;grid-template-columns:repeat(5,minmax(130px,190px))">
         <label>PAYMENT AMOUNT<input name="amount" id="amount" value="{{ f.amount or '' }}" inputmode="decimal" style="font-size:16px;font-weight:700"></label>
+        <label title="Tax the customer deducted at payment and paid to the government. It settles the bill but is not cash.">WITHHOLDING TAX DEDUCTED<input name="wht" id="wht" value="{{ f.wht or '' }}" inputmode="decimal" placeholder="0.00"><small class="muted" id="whtnote"></small></label>
         <label>DATE<input type="date" name="date" value="{{ f.date or today }}" required></label>
         <label>PAYMENT METHOD<select name="method">{% for m in methods %}<option {{ 'selected' if f.method == m }}>{{ m }}</option>{% endfor %}</select></label>
         <label>CHEQUE / REFERENCE #<input name="reference" value="{{ f.reference or '' }}"></label>
@@ -206,6 +207,9 @@
 
   document.querySelectorAll('.mode').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
   cust.addEventListener('change', () => { Object.keys(preset).forEach(k => delete preset[k]); modeInput.value = ''; load(); });
+  const wht = document.getElementById('wht'), whtnote = document.getElementById('whtnote');
+  function whtShow() { const a = num(amount.value), w = num(wht.value); whtnote.textContent = w ? 'Cash received: ' + fmt(a - w) : ''; }
+  wht.addEventListener('input', whtShow); amount.addEventListener('input', whtShow); whtShow();
   amount.addEventListener('input', () => { amountTyped = !!amount.value.trim(); render(); });
   document.querySelectorAll('#payform input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter' && !i.classList.contains('payin')) e.preventDefault(); }));
   document.getElementById('payform').addEventListener('submit', e => {

@@ -13,7 +13,7 @@
     <datalist id="grplist">{% for g_ in groups %}<option value="{{ g_ }}">{% endfor %}</datalist>
     <label class="wide">Description (printed on invoice)<input name="description" value="{{ v('description') }}"></label>
     <label class="for-item">U/M (Box, Doz, Pcs…)<input name="unit" value="{{ v('unit') }}"></label>
-    <label class="for-item">Sale price per piece<input name="price" value="{{ request.form.price if request.form else (it.price|plain if it else '') }}"></label>
+    <label class="for-item">Sale price per piece<input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}"></label>
     <div class="wide for-stock optbox-label" style="margin-top:6px">Warehouse</div>
     <label class="for-stock">Usual pieces per carton (can be changed on each warehouse line)<input name="pcs_per_ctn" value="{{ request.form.pcs_per_ctn if request.form else ('%g'|format(it.pcs_per_ctn) if it and it.pcs_per_ctn else '') }}" inputmode="decimal" placeholder="e.g. 24"></label>
     <label class="for-stock">Barcode (for scanning)<input name="barcode" value="{{ v('barcode') }}"></label>

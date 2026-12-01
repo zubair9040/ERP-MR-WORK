@@ -44,7 +44,7 @@
       '<td><input name="price" value="' + (l.price || '') + '" style="width:90px;text-align:right"></td><td><button type="button" class="btn light">×</button></td>';
     const code = r.querySelector('[name=code]');
     code.addEventListener('change', () => { const k = ITEMS.findIndex(c => c && c.toUpperCase() === code.value.trim().toUpperCase()); if (k < 0) return;
-      r.querySelector('[name=description]').value = DATA[k] || NAMES[k]; r.querySelector('[name=unit]').value = UNITS[k] || ''; r.querySelector('[name=price]').value = (PRICES[k] / 100).toFixed(2);
+      r.querySelector('[name=description]').value = DATA[k] || NAMES[k]; r.querySelector('[name=unit]').value = UNITS[k] || ''; r.querySelector('[name=price]').value = (PRICES[k] / 100).toFixed(4).replace(/0{1,2}$/, '');
       if (!r.querySelector('[name=qty]').value) r.querySelector('[name=qty]').value = 1; });
     r.querySelector('button').onclick = () => r.remove();
   }

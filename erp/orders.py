@@ -5,7 +5,7 @@ from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template
 
 from .auth import check_customer_access, is_rep, rep_filter
 from .companies import default_company_id, get_company, next_invoice_number
-from .db import commit, mul_rnd, now, pct_rnd, parse_date, q, settings, to_paisa, today, x
+from .db import commit, mul_rnd, now, pct_rnd, parse_date, q, settings, to_paisa, to_rate, rate_str, today, x
 from .perms import has
 
 bp = Blueprint("orders", __name__, url_prefix="/orders")
@@ -54,7 +54,7 @@ def _read_lines(f, items_by_code, can_price):
             raise ValueError(f"Line {len(lines) + 1}: quantity must be a number.")
         if qn <= 0:
             raise ValueError(f"Line {len(lines) + 1}: quantity must be more than zero.")
-        rate = to_paisa(price) if (can_price and price) else it["price"]
+        rate = to_rate(price) if (can_price and price) else it["price"]
         lines.append({"item_id": it["id"], "code": it["code"], "description": it["description"] or it["name"], "unit": it["unit"] or "",
                       "ctn_qty": ctn, "qty": qn, "rate": rate, "amount": mul_rnd(qn, rate), "sort": len(lines) + 1})
     if not lines:
@@ -93,7 +93,7 @@ def count():
 def _form(order, lines, f=None):
     return render_template("orders/form.html", order=order, lines=lines, f=f or {}, customers=_customers(), items=_items(),
                            items_json=[{"id": i["id"], "code": i["code"], "desc": i["description"] or i["name"], "unit": i["unit"] or "", "price": i["price"] / 100} for i in _items()],
-                           existing=[{"code": l["code"], "qty": f"{l['qty']:g}", "ctn_qty": l["ctn_qty"] if "ctn_qty" in l.keys() else "", "price": f"{l['rate'] / 100:.2f}"} for l in lines],
+                           existing=[{"code": l["code"], "qty": f"{l['qty']:g}", "ctn_qty": l["ctn_qty"] if "ctn_qty" in l.keys() else "", "price": rate_str(l['rate'])} for l in lines],
                            can_price=has("orders.price"), cur=settings().get("currency", "Rs"))
 
 

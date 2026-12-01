@@ -37,9 +37,10 @@ SETS = {
         FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id LEFT JOIN items it ON it.id = l.item_id
         WHERE {co:c.company_id} AND {dt:i.date} ORDER BY i.date, i.number, l.sort, l.id""", {"Amount"}, {"Rate"}),
     "payments": ("Payments received", """SELECT p.number AS "Receipt no", p.date AS Date, c.name AS Customer, co.name AS Company, p.amount AS Amount,
+        p.wht AS "Withholding tax", p.amount - p.wht AS "Cash received",
         p.method AS Method, p.reference AS Reference, p.notes AS Notes, CASE p.void WHEN 1 THEN 'VOID' ELSE '' END AS Void
         FROM payments p JOIN customers c ON c.id = p.customer_id LEFT JOIN companies co ON co.id = c.company_id
-        WHERE {co:c.company_id} AND {dt:p.date} ORDER BY p.date, p.number""", {"Amount"}, set()),
+        WHERE {co:c.company_id} AND {dt:p.date} ORDER BY p.date, p.number""", {"Amount", "Withholding tax", "Cash received"}, set()),
     "allocations": ("Payment against invoices", """SELECT p.number AS "Receipt no", p.date AS Date, c.name AS Customer, i.number AS "Invoice no", a.amount AS Amount
         FROM payment_allocations a JOIN payments p ON p.id = a.payment_id JOIN customers c ON c.id = p.customer_id LEFT JOIN invoices i ON i.id = a.invoice_id
         WHERE p.void = 0 AND {co:c.company_id} AND {dt:p.date} ORDER BY p.date, p.number""", {"Amount"}, set()),

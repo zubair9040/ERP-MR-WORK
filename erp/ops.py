@@ -6,7 +6,7 @@ from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template
 from . import stock as stockmod
 from .auth import check_customer_access, co_filter, is_rep, rep_filter, roles
 from .companies import companies, default_company_id, get_company
-from .db import commit, fmt, mul_rnd, next_number, nice_date, now, pct_rnd, parse_date, plain, q, settings, to_paisa, today, x
+from .db import commit, fmt, mul_rnd, next_number, nice_date, now, pct_rnd, parse_date, plain, q, settings, to_paisa, to_rate, rate_str, today, x
 from .export import table_response
 from .lines import parse_qty
 
@@ -40,7 +40,7 @@ def read_doc_lines(f, need_qty=True):
         it = by_code.get(code)
         try:
             qv = parse_qty(qty)
-            rate = to_paisa(price)
+            rate = to_rate(price)
         except ValueError as e:
             raise ValueError(f"Line {n}: {e}")
         if need_qty and it and it["kind"] == "item" and qv is None:
@@ -60,7 +60,7 @@ def form_lines(f):
 
 def db_lines(table, fk, doc_id):
     return [{"qty": "" if l["qty"] is None else f"{l['qty']:g}", "unit": l["unit"] or "", "code": l["code"] or "",
-             "description": l["description"] or "", "price": plain(l["rate"])}
+             "description": l["description"] or "", "price": rate_str(l["rate"])}
             for l in q(f"SELECT * FROM {table} WHERE {fk} = ? ORDER BY sort", (doc_id,))]
 
 

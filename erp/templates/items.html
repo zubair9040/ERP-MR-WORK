@@ -19,7 +19,7 @@
 {% for it in rows %}<tr>{% if can('items.edit') %}<td><input type="checkbox" name="iid" value="{{ it.id }}" class="tick"></td>{% endif %}<td><b>{{ it.code }}</b></td><td>{{ it.name }}{% if not it.active %} <span class="tag">inactive</span>{% endif %}</td>
   <td>{% if it.grp %}<a class="role-pill" href="?group={{ it.grp|urlencode }}">{{ it.grp }}</a>{% endif %}</td>
   <td>{{ it.description }}</td><td class="muted">{{ kinds.get(it.kind, it.kind) }}</td><td>{{ it.unit }}</td>
-  <td class="n">{% if it.kind == 'discount' %}{{ '%g'|format(it.percent) }}%{% elif it.kind == 'subtotal' %}{% else %}{{ it.price|money }}{% endif %}</td>
+  <td class="n">{% if it.kind == 'discount' %}{{ '%g'|format(it.percent) }}%{% elif it.kind == 'subtotal' %}{% else %}{{ it.price|rate }}{% endif %}</td>
   <td class="n">{% if can('items.edit') %}<a href="{{ url_for('sales.item_form', item_id=it.id) }}">Edit</a>{% endif %}</td></tr>
 {% else %}<tr><td colspan="9" class="muted">No items found.</td></tr>{% endfor %}</table></div></form>
 <p class="muted">Groups (Staplers, Glue sticks, Files…) let you see sales and purchases by group in Reports. Tick items and use "Set group" to group many at once.</p></div>

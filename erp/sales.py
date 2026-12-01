@@ -6,7 +6,7 @@ from flask import (Blueprint, abort, flash, g, jsonify, redirect, render_templat
 
 from . import notify
 from .auth import can, check_customer_access, is_rep, rep_filter, roles
-from .db import commit, fmt, next_number, pct_rnd, nice_date, now, parse_date, plain, q, settings, to_paisa, today, x
+from .db import commit, fmt, next_number, pct_rnd, nice_date, now, parse_date, plain, q, settings, to_paisa, to_rate, rate_str, today, x
 from .ledger import apply_payments, balance, customers_with_balance, open_items, statement
 from .export import table_response
 from .companies import co_images, co_settings, companies, customer_company, default_company_id, get_company, next_invoice_number
@@ -347,7 +347,7 @@ def item_form(item_id=None):
             if kind == "discount" and percent > 0:
                 percent = -percent
             vals = (f.get("code", "").strip().upper(), f["name"].strip(), f.get("description", "").strip(),
-                    f.get("unit", "").strip(), to_paisa(f.get("price")) if kind in ("item", "service") else 0,
+                    f.get("unit", "").strip(), to_rate(f.get("price")) if kind in ("item", "service") else 0,
                     kind, percent, 1 if f.get("active") else 0,
                     float(f.get("reorder_level") or 0), to_paisa(f.get("opening_cost")),
                     f.get("barcode", "").strip(), f.get("location", "").strip(), float(f.get("pcs_per_ctn") or 0),
@@ -523,7 +523,7 @@ def _render_invoice_form(inv, grid, f):
     from .auth import current_company, is_locked
     if is_locked():  # a distributor must not see our catalogue or prices: only its own HBL rates
         mine = {r["code"]: r for r in q("SELECT * FROM hbl_company_items WHERE company_id = ? AND active = 1", (current_company(),))}
-        items_ = [dict(i, price=int(round(mine[i["code"]]["price"] * 100))) for i in items_ if i["kind"] != "item" or i["code"] in mine]
+        items_ = [dict(i, price=to_rate(repr(mine[i["code"]]["price"]))) for i in items_ if i["kind"] != "item" or i["code"] in mine]
         lv = {}
     else:
         lv = levels()
@@ -531,7 +531,7 @@ def _render_invoice_form(inv, grid, f):
                   "stock": (f"{lv[i['id']]['pcs']:g} pcs" if i["id"] in lv else ""),
                   "desc": i["description"] or i["name"], "unit": i["unit"] or "", "kind": i["kind"],
                   "price": (f"{i['percent']:g}%" if i["kind"] == "discount" else
-                            ("" if i["kind"] == "subtotal" else plain(i["price"])))} for i in items_]
+                            ("" if i["kind"] == "subtotal" else rate_str(i["price"])))} for i in items_]
     vias = [r["via"] for r in q("SELECT DISTINCT via FROM invoices WHERE via != '' ORDER BY via LIMIT 50")]
     msgs = [r["customer_message"] for r in q("""SELECT DISTINCT customer_message FROM invoices
                                                WHERE customer_message != '' ORDER BY customer_message LIMIT 30""")]
@@ -1033,6 +1033,9 @@ def _payment_form(p=None):
                 amount = sum(a for _, a in allocs)
             if amount <= 0:
                 raise ValueError("Payment amount must be more than zero.")
+            wht = to_paisa(f.get("wht"))
+            if wht < 0 or wht > amount:
+                raise ValueError("Withholding tax can't be negative or more than the payment amount.")
             if sum(a for _, a in allocs) > amount:
                 raise ValueError("The amounts applied to bills are more than the payment amount.")
             open_, opening_left, _ = open_items(cid, exclude_payment=pid)
@@ -1052,14 +1055,14 @@ def _payment_form(p=None):
                                                   zip(f.getlist("alloc_invoice"), f.getlist("alloc_amount"))])
         vals = (parse_date(f.get("date")) or today(), cid, amount,
                 f.get("method") if f.get("method") in METHODS else "Other", f.get("reference", "").strip(),
-                f.get("notes", "").strip(), mode)
+                f.get("notes", "").strip(), mode, wht)
         if p:
-            x("""UPDATE payments SET date=?, customer_id=?, amount=?, method=?, reference=?, notes=?, apply_mode=?,
+            x("""UPDATE payments SET date=?, customer_id=?, amount=?, method=?, reference=?, notes=?, apply_mode=?, wht=?,
                  updated_at=? WHERE id=?""", vals + (now(), pid))
             x("DELETE FROM payment_allocations WHERE payment_id = ?", (pid,))
         else:
-            pid = x("""INSERT INTO payments (number, date, customer_id, amount, method, reference, notes, apply_mode,
-                       created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            pid = x("""INSERT INTO payments (number, date, customer_id, amount, method, reference, notes, apply_mode, wht,
+                       created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                     (next_number("payments", "next_payment_number"),) + vals + (g.user["id"], now()))
         for inv_id, a in allocs:
             x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?,?,?)", (pid, inv_id, a))
@@ -1068,7 +1071,8 @@ def _payment_form(p=None):
         left = amount - sum(a for _, a in allocs)
         how = "applied oldest bills first" if mode == "auto" else (
             f"applied to {len(allocs)} bill(s)" + (f", {fmt(left)} kept as advance" if left else ""))
-        flash(f"Payment of {s.get('currency', 'Rs')} {fmt(amount)} from {c['name']} {'updated' if p else 'saved'} ({how}).", "ok")
+        flash(f"Payment of {s.get('currency', 'Rs')} {fmt(amount)} from {c['name']} {'updated' if p else 'saved'} ({how})"
+              + (f"; withholding tax {fmt(wht)} deducted, cash received {fmt(amount - wht)}." if wht else "."), "ok")
         if not p and s.get("auto_send_receipt") == "1" and (c["whatsapp"] or c["email"]):
             for ok, msg in notify.send_by(c, lambda: notify.send_receipt(pid), lambda: notify.email_receipt(pid)):
                 flash(msg, "ok" if ok else "err")
@@ -1081,7 +1085,8 @@ def _payment_form(p=None):
 
     if p:
         f = {"customer_id": p["customer_id"], "amount": plain(p["amount"]), "date": p["date"], "method": p["method"],
-             "reference": p["reference"], "notes": p["notes"], "apply_mode": p["apply_mode"]}
+             "reference": p["reference"], "notes": p["notes"], "apply_mode": p["apply_mode"],
+             "wht": plain(p["wht"]) if p["wht"] else ""}
         allocs = [{"invoice": a["invoice_id"] if a["invoice_id"] else "opening", "amount": plain(a["amount"])}
                   for a in q("SELECT * FROM payment_allocations WHERE payment_id = ?", (pid,))]
     else:

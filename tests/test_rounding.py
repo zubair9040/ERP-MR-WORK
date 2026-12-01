@@ -46,9 +46,18 @@ def test_screen_and_server_agree_on_random_invoices():
                 rows.append({"kind": "discount", "qty": "", "price": random.choice(["-5%", "-2.5%", "-7.5%", "10%", "-0.5%"])})
             else:
                 rows.append({"kind": "item", "qty": random.choice(["1", "0.5", "1.5", "2.5", "3", "0.333", "12", "7.25", ""]),
-                             "price": random.choice(["460", "12.34", "0.05", "99.995", "1250.5", "3.333", "0.01"])})
+                             "price": random.choice(["460", "12.34", "0.05", "99.995", "1250.5", "3.333", "0.01", "241.5345", "0.1234", "17.8765"])})
         cases.append({"rows": rows, "tax": random.choice([0, 5, 16, 17.5, 18])})
     out = subprocess.run(["node", "-e", NODE_RUNNER, MONEY_JS], input=json.dumps(cases), capture_output=True, text=True, check=True).stdout
     for c, js in zip(cases, json.loads(out)):
         amts, sub, tax, grand = _server(c["rows"], c["tax"])
         assert js["amts"] == amts and js["total"] == sub and js["tax"] == tax and js["grand"] == grand, (c, js, amts, sub, tax)
+
+
+def test_a_rate_keeps_its_decimals_but_the_line_amount_is_whole_paisa():
+    from erp.db import fmt_rate, rate_str, to_rate
+    assert to_rate("241.5345") == 24153.45 and rate_str(to_rate("241.5345")) == "241.5345"
+    assert rate_str(46000) == "460.00" and fmt_rate(125050) == "1,250.50" and fmt_rate(to_rate("1234.5")) == "1,234.50"
+    assert mul_rnd(10, to_rate("241.5345")) == 241535        # 2415.345 rupees -> 241,534.5 paisa -> 241,535
+    assert mul_rnd(3, to_rate("0.1234")) == 37              # 0.3702 rupees = 37.02 paisa
+    assert to_rate("460") == 46000 and isinstance(to_rate("460"), int)

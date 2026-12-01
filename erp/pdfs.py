@@ -8,7 +8,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .db import fmt, nice_date, q
+from .db import fmt, fmt_rate, nice_date, q
 
 _ss = getSampleStyleSheet()
 TITLE = ParagraphStyle("t", parent=_ss["Title"], alignment=2, fontSize=20, spaceAfter=0, textColor=colors.HexColor("#1f4e79"))
@@ -519,7 +519,7 @@ def credit_note(path, s, doc, lines, customer):
     story.append(Spacer(1, 6 * mm))
     rows = [["QTY", "U/M", "ITEM CODE", "DESCRIPTION", "RATE", "AMOUNT"]]
     for l in lines:
-        rows.append([qty_text(l), P(l["unit"]), P(l["code"]), P(l["description"]), fmt(l["rate"]), fmt(l["amount"])])
+        rows.append([qty_text(l), P(l["unit"]), P(l["code"]), P(l["description"]), fmt_rate(l["rate"]), fmt(l["amount"])])
     totals = []
     if doc["tax"]:
         totals.append(["", "", "", "", f"Tax {doc['tax_rate']:g}%", fmt(doc["tax"])])
@@ -550,7 +550,7 @@ def quotation(path, s, quote, lines):
     story.append(Spacer(1, 6 * mm))
     rows = [["QTY", "U/M", "ITEM CODE", "DESCRIPTION", "RATE", "AMOUNT"]]
     for l in lines:
-        rows.append([qty_text(l), P(l["unit"]), P(l["code"]), P(l["description"]), fmt(l["rate"]), fmt(l["amount"])])
+        rows.append([qty_text(l), P(l["unit"]), P(l["code"]), P(l["description"]), fmt_rate(l["rate"]), fmt(l["amount"])])
     totals = []
     if quote["tax"]:
         totals.append(["", "", "", "", f"Tax {quote['tax_rate']:g}%", fmt(quote["tax"])])
@@ -889,7 +889,7 @@ def purchase_bill(path, s, b, lines, sup, open_amt):
                           ("Fully paid" if open_amt <= 0 else f"Unpaid {cur} {fmt(open_amt)}")), Spacer(1, 5 * mm)]
     rows = [["#", "QTY", "U/M", "ITEM CODE", "DESCRIPTION", "COST EACH", "AMOUNT"]]
     for n, l in enumerate(lines, 1):
-        rows.append([str(n), qty_text(l), l["unit"] or "", l["code"] or "", MP(l["description"] or "", size=8), fmt(l["rate"]), fmt(l["amount"])])
+        rows.append([str(n), qty_text(l), l["unit"] or "", l["code"] or "", MP(l["description"] or "", size=8), fmt_rate(l["rate"]), fmt(l["amount"])])
     tot = []
     if b["tax"]:
         tot.append(["", "", "", "", "Sub total", "", fmt(b["subtotal"])])

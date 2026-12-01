@@ -12,6 +12,7 @@
     <dl class="kv">
       <dt>Customer</dt><dd><a href="{{ url_for('sales.customer_view', cid=p.customer_id) }}"><b>{{ p.customer }}</b></a></dd>
       <dt>Amount</dt><dd><b style="font-size:18px">{{ cur }} {{ p.amount|money }}</b>{% if p.void %} <span class="tag void">VOID</span>{% endif %}</dd>
+      {% if p.wht %}<dt>Withholding tax</dt><dd>{{ cur }} {{ p.wht|money }} deducted by the customer</dd><dt>Cash received</dt><dd><b>{{ cur }} {{ (p.amount - p.wht)|money }}</b></dd>{% endif %}
       <dt>Date</dt><dd>{{ p.date|d }}</dd>
       <dt>Method</dt><dd>{{ p.method }}{% if p.reference %} · {{ p.reference }}{% endif %}</dd>
       <dt>Balance now</dt><dd>{{ cur }} {{ bal|money }}</dd>

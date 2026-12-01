@@ -125,7 +125,8 @@ def receipt_data(s, p, customer, applied, balance_before, balance_after, images)
     cur = s.get("currency", "Rs")
     f = {**_co_fields(s), **_cust(customer)}
     f.update(title="VOID RECEIPT" if p["void"] else "PAYMENT RECEIPT", number=str(p["number"]), date=nice_date(p["date"]),
-             amount=f"{cur} {fmt(p['amount'])}", method=p["method"] or "", reference=p["reference"] or "", notes=p["notes"] or "",
+             amount=f"{cur} {fmt(p['amount'])}", method=p["method"] or "", reference=p["reference"] or "",
+             notes=(p["notes"] or "") + (f"{chr(10) if p['notes'] else ''}Withholding tax deducted {cur} {fmt(p['wht'])}; cash received {cur} {fmt(p['amount'] - p['wht'])}" if p["wht"] else ""),
              amount_words=f"{cur} {_words(p['amount'] // 100)} only",
              balance_before=f"{cur} {fmt(balance_before)}" if balance_before is not None else "",
              balance_after=(f"{cur} {fmt(balance_after)}" if balance_after >= 0 else f"Advance {cur} {fmt(-balance_after)}"))

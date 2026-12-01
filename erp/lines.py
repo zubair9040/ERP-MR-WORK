@@ -5,7 +5,7 @@ Line kinds:
   subtotal  sum of the lines above it, back to the previous sub total (not counted in the total)
   discount  / any line whose price is a percent: that percent of the line directly above
 """
-from .db import mul_rnd, pct_rnd, to_paisa
+from .db import mul_rnd, pct_rnd, rate_str, to_rate
 
 
 def parse_price(text):
@@ -16,7 +16,7 @@ def parse_price(text):
             return 0, float(s[:-1] or 0)
         except ValueError:
             raise ValueError(f"'{text}' is not a valid percent")
-    return to_paisa(s), None
+    return to_rate(s), None
 
 
 def parse_qty(text):
@@ -56,7 +56,7 @@ def price_text(line):
         return ""
     if line["percent"] is not None:
         return f"{line['percent']:g}%"
-    return f"{line['rate'] / 100:.2f}" if line["rate"] else ""
+    return rate_str(line["rate"]) if line["rate"] else ""
 
 
 def qty_text(line):

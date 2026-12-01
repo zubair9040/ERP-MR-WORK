@@ -167,6 +167,8 @@ def create_app(test_config=None):
                     all_companies=_companies, cur_company=_cur_company, co_tag=_co_tag, co_logo=_co_logo)
 
     app.jinja_env.filters["money"] = db.fmt
+    app.jinja_env.filters["rate"] = db.fmt_rate
+    app.jinja_env.filters["rate_plain"] = db.rate_str
     app.jinja_env.filters["plain"] = db.plain
     app.jinja_env.filters["d"] = db.nice_date
     from .icons import icon

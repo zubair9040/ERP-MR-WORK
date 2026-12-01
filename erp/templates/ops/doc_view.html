@@ -34,7 +34,7 @@
 <div class="card">
   <table><tr><th class="n">Qty</th><th>U/M</th><th>Item code</th><th>Description</th><th class="n">{{ 'Cost' if is_p else 'Rate' }}</th><th class="n">Amount</th></tr>
   {% for l in lines %}<tr><td class="n">{{ '' if l.qty is none else '%g'|format(l.qty) }}</td><td>{{ l.unit }}</td><td><b>{{ l.code }}</b></td><td>{{ l.description }}</td>
-    <td class="n">{{ l.rate|money }}</td><td class="n">{{ l.amount|money }}</td></tr>{% endfor %}</table>
+    <td class="n">{{ l.rate|rate }}</td><td class="n">{{ l.amount|money }}</td></tr>{% endfor %}</table>
   <table class="totals">{% if doc.tax %}<tr><td>Tax {{ '%g'|format(doc.tax_rate) }}%</td><td class="n">{{ doc.tax|money }}</td></tr>{% endif %}
     <tr class="total"><td>Total {{ cur }}</td><td class="n">{{ doc.total|money }}</td></tr></table>
 </div>

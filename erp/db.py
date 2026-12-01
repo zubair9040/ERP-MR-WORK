@@ -341,7 +341,7 @@ MIGRATIONS = {
     "items": [("grp", "TEXT DEFAULT ''"), ("pcs_per_ctn", "REAL DEFAULT 0"), ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL DEFAULT 0"), ("reorder_level", "REAL DEFAULT 0"),
               ("opening_qty", "REAL DEFAULT 0"), ("opening_cost", "INTEGER DEFAULT 0"), ("track_stock", "INTEGER DEFAULT 1"),
               ("barcode", "TEXT DEFAULT ''"), ("location", "TEXT DEFAULT ''")],
-    "payments": [("company_id", "INTEGER"), ("apply_mode", "TEXT DEFAULT 'auto'"), ("updated_at", "TEXT")],
+    "payments": [("wht", "INTEGER DEFAULT 0"), ("company_id", "INTEGER"), ("apply_mode", "TEXT DEFAULT 'auto'"), ("updated_at", "TEXT")],
     "payroll_lines": [("loan_ded", "INTEGER DEFAULT 0")],
     "wh_lines": [("ctn", "REAL"), ("ppc", "REAL"), ("loose", "REAL")],
     "credit_notes": [("company_id", "INTEGER")],
@@ -569,9 +569,41 @@ def rnd(x):
     return int(d.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
+def to_rate(value):
+    """A price each: '241.5345' keeps its decimals (24153.45 paisa). Up to 4 decimals in rupees; blank -> 0."""
+    s = str(value or "").replace(",", "").strip()
+    if not s:
+        return 0
+    try:
+        d = (Decimal(s) * 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except InvalidOperation:
+        raise ValueError(f"'{value}' is not a valid amount")
+    return int(d) if d == d.to_integral_value() else float(d)
+
+
+def rate_str(paisa, min_dp=2):
+    """Rate for form fields and screens: 24153.45 -> '241.5345', 46000 -> '460.00' (at least 2, at most 4 decimals)."""
+    d = Decimal(repr(paisa or 0)) / 100
+    s = f"{d:.4f}".rstrip("0")
+    dp = len(s.split(".")[1]) if "." in s else 0
+    return f"{d:.{max(dp, min_dp)}f}"
+
+
+def fmt_rate(paisa, blank_zero=False):
+    """Like fmt() but a price each keeps its extra decimals: 1,250.50 or 241.5345."""
+    if paisa is None:
+        paisa = 0
+    if blank_zero and not paisa:
+        return ""
+    s = rate_str(abs(paisa))
+    whole, _, frac = s.partition(".")
+    out = f"{int(whole):,}.{frac}"
+    return f"-{out}" if paisa < 0 else out
+
+
 def mul_rnd(qty, paisa):
-    """qty (any number) x amount in paisa, rounded the shop way."""
-    return rnd(Decimal(repr(qty)) * Decimal(int(paisa)))
+    """qty (any number) x amount (or price each) in paisa, rounded the shop way."""
+    return rnd(Decimal(repr(qty)) * Decimal(repr(paisa)))
 
 
 def pct_rnd(paisa, percent):

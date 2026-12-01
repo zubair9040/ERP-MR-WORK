@@ -234,3 +234,49 @@ def test_invoice_and_receipt_send_buttons_accept_pdf_or_picture(app):
         assert r.status_code == 200 and "test mode" in r.text, how
         r = admin.post(f"/payments/{pid}/send", data={"_csrf": _tok(admin, "/team/tasks"), "phone": "0300-1234560", "fmt": how}, follow_redirects=True)
         assert r.status_code == 200 and "test mode" in r.text, how
+
+
+def test_invoice_rate_with_four_decimals_is_kept_everywhere(app):
+    import io
+    from openpyxl import load_workbook
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id FROM customers c WHERE c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+    admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-10-01",
+                                      "code": [it], "qty": ["10"], "price": ["241.5345"], "unit": [""], "ctn_qty": [""], "description": [""],
+                                      "item_id": [""], "kind": ["item"], "tax_rate": "0"})
+    with app.app_context():
+        inv = q("SELECT id, total FROM invoices ORDER BY id DESC", one=True)
+        line = q("SELECT rate, amount FROM invoice_lines WHERE invoice_id = ?", (inv["id"],), one=True)
+    assert line["rate"] == 24153.45 and line["amount"] == 241535 and inv["total"] == 241535      # 10 x 241.5345 = 2,415.345 -> 2,415.35
+    assert "241.5345" in admin.get(f"/invoices/{inv['id']}/edit").text
+    assert admin.get(f"/invoices/{inv['id']}.pdf").status_code == 200
+    r = admin.post("/excel/", data={"_csrf": _tok(admin, "/excel/"), "company": "", "what": ["invoice_lines"]})
+    assert 241.5345 in [row[6] for row in load_workbook(io.BytesIO(r.data))["Invoice lines"].iter_rows(min_row=5, values_only=True)]
+
+
+def test_payment_with_withholding_tax_settles_the_bill_and_shows_cash_received(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id FROM customers c WHERE c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+    admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-10-01",
+                                      "code": [it], "qty": ["10"], "price": ["1000"], "unit": [""], "ctn_qty": [""], "description": [""],
+                                      "item_id": [""], "kind": ["item"], "tax_rate": "0"})
+    from erp.ledger import balance
+    with app.app_context():
+        before = balance(c["id"])
+    r = admin.post("/payments/new", data={"_csrf": _tok(admin, "/payments/new"), "customer_id": c["id"], "amount": "10000", "wht": "500", "method": "Cash",
+                                          "date": "2026-10-02", "apply_mode": "auto"})
+    assert r.status_code == 302
+    with app.app_context():
+        p = q("SELECT * FROM payments ORDER BY id DESC", one=True)
+        assert p["amount"] == 1000000 and p["wht"] == 50000
+        assert balance(c["id"]) == before - 1000000
+    html = admin.get(f"/payments/{p['id']}").text
+    assert "Withholding tax" in html and "9,500.00" in html
+    bad = admin.post("/payments/new", data={"_csrf": _tok(admin, "/payments/new"), "customer_id": c["id"], "amount": "100", "wht": "500", "method": "Cash",
+                                            "date": "2026-10-02", "apply_mode": "auto"})
+    assert bad.status_code == 200 and "more than the payment amount" in bad.text
+    assert admin.get(f"/payments/{p['id']}.pdf").status_code == 200

@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, send_file, url_for
 
 from .companies import companies, default_company_id, get_company, pdf_settings
-from .db import commit, fmt, mul_rnd, now, pct_rnd, parse_date, q, settings, to_paisa, today, x
+from .db import commit, fmt, mul_rnd, now, pct_rnd, parse_date, q, settings, to_paisa, to_rate, rate_str, today, x
 
 bp = Blueprint("quotes", __name__, url_prefix="/quotations")
 
@@ -32,7 +32,7 @@ def _read_lines(f):
             qn = float(str(qty).replace(",", "").strip() or 1)
         except ValueError:
             raise ValueError(f"Line {len(lines) + 1}: quantity must be a number.")
-        rate = to_paisa(price) if str(price).strip() else (it["price"] if it else 0)
+        rate = to_rate(price) if str(price).strip() else (it["price"] if it else 0)
         lines.append({"item_id": it["id"] if it else None, "code": code.strip(), "unit": unit.strip() or (it["unit"] if it else ""),
                       "description": desc.strip() or (it["description"] or it["name"] if it else ""), "qty": qn, "rate": rate,
                       "amount": mul_rnd(qn, rate), "sort": len(lines) + 1})
@@ -106,7 +106,7 @@ def new(qid=None):
         flash("Quotation saved.", "ok")
         return redirect(url_for("quotes.view_one", qid=qid))
     if quote:
-        lines = [{"code": l["code"], "description": l["description"], "unit": l["unit"], "qty": f"{l['qty']:g}", "price": f"{l['rate'] / 100:.2f}"}
+        lines = [{"code": l["code"], "description": l["description"], "unit": l["unit"], "qty": f"{l['qty']:g}", "price": rate_str(l['rate'])}
                  for l in q("SELECT * FROM quote_lines WHERE quote_id = ? ORDER BY sort", (qid,))]
         f = dict(_get(qid))
         return _form(quote, lines, f)
