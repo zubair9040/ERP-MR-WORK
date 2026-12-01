@@ -388,6 +388,10 @@ def invoices():
     if a.get("po"):
         where += " AND i.po_no = :po"
         args["po"] = a["po"].strip()
+    if a.get("submitted") == "yes":
+        where += " AND i.submitted_on != ''"
+    elif a.get("submitted") == "no":
+        where += " AND i.submitted_on = '' AND i.void = 0"
     if a.get("delivered") == "yes":
         where += " AND i.delivered_on != ''"
     elif a.get("delivered") == "no":
@@ -414,14 +418,15 @@ def invoices():
     if a.get("export") in ("xlsx", "pdf"):
         data = [[r["i"]["number"], nice_date(r["i"]["date"]), r["i"]["customer"], r["i"]["rep_code"] or "",
                  nice_date(r["i"]["due_date"]), r["i"]["total"], r["open"], r["label"],
-                 nice_date(r["i"]["delivered_on"]) if r["i"]["delivered_on"] else "Not delivered"] for r in out]
-        return table_response(a["export"], "Invoices", ["Num", "Date", "Customer", "Rep", "Due", "Total", "Open", "Status", "Delivered"],
+                 nice_date(r["i"]["delivered_on"]) if r["i"]["delivered_on"] else "Not delivered",
+                 delivery_text(r["i"]), nice_date(r["i"]["submitted_on"]) if r["i"]["submitted_on"] else "Not submitted"] for r in out]
+        return table_response(a["export"], "Invoices", ["Num", "Date", "Customer", "Rep", "Due", "Total", "Open", "Status", "Delivered", "Delivery", "Bill submitted"],
                               data, {5, 6}, ["Total", "", "", "", "", sum(r["i"]["total"] for r in out if not r["i"]["void"]),
-                                             sum(r["open"] for r in out), "", ""])
+                                             sum(r["open"] for r in out), "", "", "", ""])
     from .hbl import co as hbl_co
     from .perms import has
     hbl = hbl_co() if has("invoices.edit") else None
-    return render_template("invoices.html", rows=out, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
+    return render_template("invoices.html", rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
                            total=sum(r["i"]["total"] for r in out if not r["i"]["void"]),
                            open_total=sum(r["open"] for r in out))
 
@@ -487,6 +492,15 @@ def _nav_ids(iid):
     prev = q(base + " AND i.number < :n ORDER BY i.number DESC LIMIT 1", {**args, "n": n}, one=True)
     nxt = q(base + " AND i.number > :n ORDER BY i.number LIMIT 1", {**args, "n": n}, one=True) if cur else None
     return (prev["id"] if prev else None), (nxt["id"] if nxt else None)
+
+
+def delivery_text(i):
+    """'TCS CN 123456', 'Self delivery' or ''."""
+    if i["delivery_mode"] == "self":
+        return "Self delivery"
+    if i["courier"] or i["tracking_no"]:
+        return (i["courier"] + (" " if i["courier"] and i["tracking_no"] else "") + (f"CN {i['tracking_no']}" if i["tracking_no"] else "")).strip()
+    return ""
 
 
 def courier_list():
@@ -607,7 +621,10 @@ def invoice_form(iid=None):
                     ref_no=f.get("ref_no", "").strip(), ctn_count=f.get("ctn_count", "").strip(), po_no=f.get("po_no", "").strip(),
                     customer_message=f.get("customer_message", "").strip(), branch_id=branch_id, batch_id=batch_id,
                     courier=f.get("courier", "").strip(), tracking_no=f.get("tracking_no", "").strip(),
+                    delivery_mode=f.get("delivery_mode") if f.get("delivery_mode") in ("courier", "self") else "",
                     deliver_to=f.get("deliver_to", "").strip())
+        if vals["delivery_mode"] == "self":          # own delivery: no courier / CN number
+            vals["courier"], vals["tracking_no"] = "", ""
         if branch_id and not vals["deliver_to"]:
             b_ = q("SELECT * FROM customer_branches WHERE id = ?", (branch_id,), one=True)
             vals["deliver_to"] = "\n".join(v for v in (b_["name"], b_["address"], b_["phone"]) if v)
@@ -616,17 +633,17 @@ def invoice_form(iid=None):
                  customer_id=:customer_id, rep_id=:rep_id, notes=:notes, tax_rate=:tax_rate, subtotal=:subtotal,
                  discount=:discount, tax=:tax, total=:total, bilti_no=:bilti_no, via=:via, ref_no=:ref_no,
                  ctn_count=:ctn_count, po_no=:po_no, customer_message=:customer_message, branch_id=:branch_id, batch_id=:batch_id,
-                 courier=:courier, tracking_no=:tracking_no, deliver_to=:deliver_to, updated_at=:t WHERE id=:id""",
+                 courier=:courier, tracking_no=:tracking_no, delivery_mode=:delivery_mode, deliver_to=:deliver_to, updated_at=:t WHERE id=:id""",
               {**vals, "number": number, "id": iid})
             x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
         else:
             vals["number"] = number or next_invoice_number(co["id"])
             iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, tax_rate, subtotal,
                        discount, tax, total, bilti_no, via, ref_no, ctn_count, po_no, customer_message, created_by, created_at, company_id,
-                       branch_id, batch_id, courier, tracking_no, deliver_to)
+                       branch_id, batch_id, courier, tracking_no, delivery_mode, deliver_to)
                        VALUES (:number, :date, :due_date, :customer_id, :rep_id, :notes, :tax_rate, :subtotal,
                        :discount, :tax, :total, :bilti_no, :via, :ref_no, :ctn_count, :po_no, :customer_message, :uid, :t, :co,
-                       :branch_id, :batch_id, :courier, :tracking_no, :deliver_to)""",
+                       :branch_id, :batch_id, :courier, :tracking_no, :delivery_mode, :deliver_to)""",
                     {**vals, "uid": g.user["id"], "co": co["id"]})
         for l in lines:
             x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent,
@@ -840,6 +857,22 @@ def invoice_delivered(iid):
         x("UPDATE invoices SET delivered_on = ?, delivered_by = ? WHERE id = ?",
           (parse_date(request.form.get("date")) or today(), g.user["name"], iid))
         flash(f"Invoice {inv['number']} marked as delivered.", "ok")
+    commit()
+    back = request.form.get("back", "")
+    return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.invoice_form", iid=iid))
+
+
+@bp.route("/invoices/<int:iid>/submitted", methods=["POST"])
+def invoice_submitted(iid):
+    """The bill has (or has not) been submitted to the customer / bank for payment."""
+    inv = get_invoice(iid)
+    if inv["submitted_on"]:
+        x("UPDATE invoices SET submitted_on = '', submitted_by = '' WHERE id = ?", (iid,))
+        flash(f"Invoice {inv['number']} marked as NOT submitted.", "ok")
+    else:
+        x("UPDATE invoices SET submitted_on = ?, submitted_by = ? WHERE id = ?",
+          (parse_date(request.form.get("date")) or today(), g.user["name"], iid))
+        flash(f"Invoice {inv['number']} marked as bill submitted.", "ok")
     commit()
     back = request.form.get("back", "")
     return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.invoice_form", iid=iid))

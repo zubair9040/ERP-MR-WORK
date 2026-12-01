@@ -251,6 +251,26 @@ def mark_delivered():
     return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.invoices"))
 
 
+@bp.route("/submitted", methods=["POST"])
+def mark_submitted():
+    """Marks the ticked invoices as bill submitted (to the bank) or not."""
+    ids = [int(i) for i in request.form.getlist("inv") if i.isdigit()]
+    yes = request.form.get("state", "yes") == "yes"
+    n = 0
+    for iid in ids:
+        r = q("SELECT i.id FROM invoices i JOIN hbl_dcs d ON d.invoice_id = i.id JOIN po_batches b ON b.id = d.batch_id WHERE i.id = ? AND b.company_id = ?", (iid, co()["id"]), one=True)
+        if r:
+            if yes:
+                x("UPDATE invoices SET submitted_on = ?, submitted_by = ? WHERE id = ?", (today(), g.user["name"], iid))
+            else:
+                x("UPDATE invoices SET submitted_on = '', submitted_by = '' WHERE id = ?", (iid,))
+            n += 1
+    commit()
+    flash(f"{n} bill(s) marked {'submitted' if yes else 'NOT submitted'}.", "ok")
+    back = request.form.get("back", "")
+    return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.invoices"))
+
+
 @bp.route("/rule", methods=["POST"])
 def set_rule():
     v = request.form.get("rule")

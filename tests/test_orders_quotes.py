@@ -280,3 +280,34 @@ def test_payment_with_withholding_tax_settles_the_bill_and_shows_cash_received(a
                                             "date": "2026-10-02", "apply_mode": "auto"})
     assert bad.status_code == 200 and "more than the payment amount" in bad.text
     assert admin.get(f"/payments/{p['id']}.pdf").status_code == 200
+
+
+def test_bill_submitted_and_delivery_by_courier_or_self(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id FROM customers c WHERE c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+
+    def make(mode, courier, cn):
+        admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-10-01",
+                                          "code": [it], "qty": ["1"], "price": ["100"], "unit": [""], "ctn_qty": [""], "description": [""],
+                                          "item_id": [""], "kind": ["item"], "tax_rate": "0", "delivery_mode": mode, "courier": courier, "tracking_no": cn})
+        with app.app_context():
+            return q("SELECT * FROM invoices ORDER BY id DESC", one=True)
+    a = make("courier", "TCS", "CN-998877")
+    b = make("self", "TCS", "CN-111")                      # self delivery drops the courier and CN
+    assert (a["delivery_mode"], a["courier"], a["tracking_no"]) == ("courier", "TCS", "CN-998877")
+    assert (b["delivery_mode"], b["courier"], b["tracking_no"]) == ("self", "", "")
+    lst = admin.get("/invoices").text
+    assert "TCS CN CN-998877" in lst and "Self delivery" in lst and "Not submitted" in lst
+    r = admin.post(f"/invoices/{a['id']}/submitted", data={"_csrf": _tok(admin, "/invoices/new")})
+    assert r.status_code == 302
+    with app.app_context():
+        assert q("SELECT submitted_on, submitted_by FROM invoices WHERE id = ?", (a["id"],), one=True)["submitted_on"]
+    assert a["number"] and f">{a['number']}<" in admin.get("/invoices?submitted=yes").text and f">{b['number']}<" not in admin.get("/invoices?submitted=yes").text
+    assert f">{b['number']}<" in admin.get("/invoices?submitted=no").text
+    assert "Bill submitted" in admin.get(f"/invoices/{a['id']}/edit").text
+    admin.post(f"/invoices/{a['id']}/submitted", data={"_csrf": _tok(admin, "/invoices/new")})
+    with app.app_context():
+        assert q("SELECT submitted_on FROM invoices WHERE id = ?", (a["id"],), one=True)["submitted_on"] == ""
+    assert admin.get("/invoices?export=xlsx").status_code == 200

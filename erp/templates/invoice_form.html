@@ -18,6 +18,9 @@
   <button class="tb" form="emailform" title="Email the invoice PDF to the customer's email address">{{ icon('send', 16) }} <span>Email</span></button>
   <span class="sep"></span>
   <a class="tb" href="{{ url_for('sales.payment_new', customer_id=inv.customer_id) }}">{{ icon('cash', 16) }} <span>Payment</span></a>
+  <button class="tb {{ 'ok' if inv.submitted_on else 'warn' }}" form="subform" title="{{ 'Bill submitted ' ~ (inv.submitted_on|d) ~ ' by ' ~ inv.submitted_by ~ '. Click to mark NOT submitted.' if inv.submitted_on else 'Click when the bill has been submitted to the customer' }}"
+    {% if inv.submitted_on %}onclick="return confirm('Mark this bill as NOT submitted?')"{% endif %}>
+    {{ icon('check' if inv.submitted_on else 'clock', 16) }} <span>{{ 'Bill submitted ' ~ (inv.submitted_on|d)[:6] if inv.submitted_on else 'Bill not submitted' }}</span></button>
   <button class="tb {{ 'ok' if inv.delivered_on else 'warn' }}" form="delform" title="{{ 'Delivered ' ~ (inv.delivered_on|d) ~ ' by ' ~ inv.delivered_by ~ '. Click to mark NOT delivered.' if inv.delivered_on else 'Click when the goods have been delivered' }}"
     {% if inv.delivered_on %}onclick="return confirm('Mark this invoice as NOT delivered?')"{% endif %}>
     {{ icon('check' if inv.delivered_on else 'clock', 16) }} <span>{{ 'Delivered ' ~ (inv.delivered_on|d)[:6] if inv.delivered_on else 'Not delivered' }}</span></button>
@@ -45,7 +48,8 @@
 </div>
 {% if batch %}<div class="po-strip">{{ icon('layers', 16) }} Branch invoice for <b>PO {{ batch.po_no }}</b>.
   <a href="{{ url_for('po.view', bid=batch.id) }}">Open the PO</a> to see all branches and make the combined invoice.</div>{% endif %}
-{% if inv %}<form id="delform" method="post" action="{{ url_for('sales.invoice_delivered', iid=inv.id) }}">{{ csrf_field() }}</form>{% endif %}
+{% if inv %}<form id="subform" method="post" action="{{ url_for('sales.invoice_submitted', iid=inv.id) }}">{{ csrf_field() }}</form>
+<form id="delform" method="post" action="{{ url_for('sales.invoice_delivered', iid=inv.id) }}">{{ csrf_field() }}</form>{% endif %}
 {% if inv %}<form id="emailform" method="post" action="{{ url_for('sales.invoice_email', iid=inv.id) }}">{{ csrf_field() }}
   <input type="hidden" name="back" value="{{ url_for('sales.invoice_form', iid=inv.id) }}"></form>{% endif %}
 {% if inv %}<form id="waform" method="post" action="{{ url_for('sales.invoice_send', iid=inv.id) }}">{{ csrf_field() }}
@@ -92,8 +96,9 @@
       <div class="qb-row2 qb-row3" id="dcfields">
         <label>PO NO.<input name="po_no" value="{{ v('po_no') }}" placeholder="Customer's PO"></label>
         <label class="grow2">SHIP TO (BRANCH)<select name="branch_id" id="branch" data-sel="{{ v('branch_id') }}"><option value="">— head office / no branch —</option></select></label>
-        <label>COURIER<input name="courier" value="{{ v('courier') }}" list="couriers" placeholder="TCS, LCS…"></label>
-        <label>TRACKING NO.<input name="tracking_no" value="{{ v('tracking_no') }}"></label>
+        <label>DELIVERY BY<select name="delivery_mode" id="dmode"><option value="">—</option><option value="courier" {{ 'selected' if v('delivery_mode') == 'courier' }}>Courier</option><option value="self" {{ 'selected' if v('delivery_mode') == 'self' }}>Self delivery</option></select></label>
+        <label class="dmc">COURIER<input name="courier" value="{{ v('courier') }}" list="couriers" placeholder="TCS, LCS…"></label>
+        <label class="dmc">CN / TRACKING NO.<input name="tracking_no" value="{{ v('tracking_no') }}"></label>
         <input type="hidden" name="batch_id" value="{{ v('batch_id') }}">
         <label class="dl-box">DELIVER TO <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">(only if different from the bill-to address; leave empty and it won't print)</span>
           <textarea name="deliver_to" id="deliver_to" rows="3" placeholder="e.g. HBL Branch, Mall Road, Lahore">{{ v('deliver_to') }}</textarea></label>
@@ -166,4 +171,12 @@
 <script id="invdata" type="application/json">{{ {'paid': ((inv.total - open_amt)/100 if inv else 0), 'id': inv.id if inv else None, 'multi': companies|length > 1}|tojson }}</script>
 <script src="{{ url_for('static', filename='money.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='invoice.js') }}?v=6"></script>
+<script>
+  (function () { const m = document.getElementById('dmode'); if (!m) return;
+    const show = () => document.querySelectorAll('.dmc').forEach(l => { l.style.display = m.value === 'self' ? 'none' : ''; });
+    const c = document.querySelector('[name=courier]'), t = document.querySelector('[name=tracking_no]');
+    m.addEventListener('change', () => { if (m.value === 'courier' && !c.value) c.focus(); show(); });
+    [c, t].forEach(e => e && e.addEventListener('input', () => { if (m.value === '' && (c.value || t.value)) m.value = 'courier'; }));
+    show(); })();
+</script>
 {% endblock %}

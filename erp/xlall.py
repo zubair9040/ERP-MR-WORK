@@ -28,7 +28,8 @@ SETS = {
               set(), {"Price"}),
     "invoices": ("Invoices", """SELECT i.number AS "Invoice no", i.date AS Date, i.due_date AS "Due date", c.name AS Customer, co.name AS Company,
         i.po_no AS "PO no", i.subtotal AS Subtotal, i.discount AS Discount, i.tax_rate AS "Tax %", i.tax AS Tax, i.total AS Total,
-        CASE i.void WHEN 1 THEN 'VOID' ELSE '' END AS Void, i.delivered_on AS Delivered, i.notes AS Notes
+        CASE i.void WHEN 1 THEN 'VOID' ELSE '' END AS Void, i.submitted_on AS "Bill submitted", i.delivered_on AS Delivered,
+        CASE i.delivery_mode WHEN 'self' THEN 'Self delivery' WHEN 'courier' THEN 'Courier' ELSE '' END AS "Delivery by", i.courier AS Courier, i.tracking_no AS "CN no", i.notes AS Notes
         FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN companies co ON co.id = c.company_id
         WHERE {co:c.company_id} AND {dt:i.date} ORDER BY i.date, i.number""", {"Subtotal", "Discount", "Tax", "Total"}, set()),
     "invoice_lines": ("Invoice lines", """SELECT i.number AS "Invoice no", i.date AS Date, c.name AS Customer, it.code AS Code,

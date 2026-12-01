@@ -161,5 +161,9 @@ def test_default_dc_number_is_the_invoice_number_and_invoices_screen_ticks_and_d
     with app.app_context():
         row = q("SELECT delivered_on FROM invoices WHERE id = ?", (ids[0],), one=True)
         assert row["delivered_on"]
+    sb = admin.post("/hbl/submitted", data={"_csrf": t, "inv": [str(i) for i in ids], "state": "yes"})
+    assert sb.status_code in (200, 302)
+    with app.app_context():
+        assert all(q("SELECT submitted_on FROM invoices WHERE id = ?", (i,), one=True)["submitted_on"] for i in ids)
     pk = admin.get("/hbl/app?" + "&".join(f"inv={i}" for i in ids))
     assert pk.status_code == 200
