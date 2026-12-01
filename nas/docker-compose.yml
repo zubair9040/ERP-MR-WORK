@@ -11,5 +11,5 @@ services:
       - ERP_AUTORESTART=1
       - TZ=Asia/Karachi
     volumes:
-      - /volume1/docker/erp/app:/app     # program files (replaced by "Update system")
-      - /volume1/docker/erp/data:/data   # YOUR DATA: database, backups, pictures. Never replaced.
+      - ../app:/app     # program files (replaced by "Update system"); the folder next to this one called app
+      - ../data:/data   # YOUR DATA: database, backups, pictures. Never replaced.
