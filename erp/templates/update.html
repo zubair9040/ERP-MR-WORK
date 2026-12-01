@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Update system{% endblock %}
+{% block content %}
+<div class="card" style="max-width:680px">
+  <h3>Update the system</h3>
+  <p class="muted">When you receive a new <b>ERP-latest.zip</b>, upload it here. Your data (customers, invoices, payments, settings, pictures) is not touched. Before anything changes, the system makes a backup of the database and keeps a copy of the old program files.</p>
+  <form method="post" enctype="multipart/form-data" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='Updating, please wait...'">
+    {{ csrf_field() }}
+    <label>ERP-latest.zip<input type="file" name="file" accept=".zip" required></label>
+    <button class="btn">{{ icon('download', 16) }} Upload and update</button>
+  </form>
+  <p class="muted" style="margin-top:14px">{% if auto %}After the update the system restarts by itself. This takes about 20 seconds. Then press Ctrl+F5.{% else %}After the update, close the black window and start the system again (start-windows.bat), then press Ctrl+F5.{% endif %}</p>
+  {% if old %}<p class="muted">Old program copies kept (for going back): {{ old|join(', ') }} in the data folder, code_backups.</p>{% endif %}
+</div>
+{% endblock %}

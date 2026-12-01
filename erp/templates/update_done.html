@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Updated{% endblock %}
+{% block content %}
+<div class="card" style="max-width:680px">
+  <h3>{{ icon('check', 18) }} Update done</h3>
+  <p>{{ n }} files were updated. The old program files are saved as <b>{{ stamp }}</b> and your database was backed up first.</p>
+  {% if auto %}<p>The system is restarting now. In about 20 seconds <a href="{{ url_for('core.dashboard') }}">click here</a> and press <b>Ctrl+F5</b>.</p>
+  <script>setTimeout(function () { location.href = "{{ url_for('core.dashboard') }}"; }, 25000);</script>
+  {% else %}<p>Close the black window, start the system again (<b>start-windows.bat</b>), then press <b>Ctrl+F5</b>.</p>{% endif %}
+</div>
+{% endblock %}

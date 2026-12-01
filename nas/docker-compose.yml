@@ -1,0 +1,15 @@
+services:
+  erp:
+    build: .
+    container_name: erp
+    restart: always
+    ports:
+      - "8000:8000"
+    environment:
+      - ERP_DATA_DIR=/data
+      - ERP_HTTPS=0
+      - ERP_AUTORESTART=1
+      - TZ=Asia/Karachi
+    volumes:
+      - /volume1/docker/erp/app:/app     # program files (replaced by "Update system")
+      - /volume1/docker/erp/data:/data   # YOUR DATA: database, backups, pictures. Never replaced.

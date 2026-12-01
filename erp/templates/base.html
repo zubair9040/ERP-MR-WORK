@@ -89,6 +89,7 @@
       <a href="{{ url_for('pd.templates') }}" class="{{ 'on' if ep.startswith('pd.template') }}">{{ icon('layers') }}<span>Print templates</span></a>
       <a href="{{ url_for('pd.editor') }}" class="{{ 'on' if ep in ('pd.editor',) }}">{{ icon('print') }}<span>Print designer</span></a>
       <a href="{{ url_for('core.settings_page') }}" class="{{ 'on' if ep == 'core.settings_page' }}">{{ icon('settings') }}<span>Settings</span></a>{% endif %}
+      {% if can('admin.settings') %}<a href="{{ url_for('upd.update') }}" class="{{ 'on' if ep.startswith('upd.') }}">{{ icon('download') }}<span>Update system</span></a>{% endif %}
       {% if can('admin.import') %}<a href="{{ url_for('importer.index') }}" class="{{ 'on' if ep.startswith('importer.') }}">{{ icon('import') }}<span>Import data</span></a>{% endif %}
       {% endif %}
       {% endif %}
