@@ -314,7 +314,7 @@ def customer_api(cid):
                                    AND bl.sumno = CAST(s.number AS TEXT) LIMIT 1), '') AS gst
                        FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
                        WHERE bi.invoice_id IN ({','.join('?' * len(ids))})""", ids):
-            sums[r["invoice_id"]] = {"no": r["number"], "id": r["id"], "gst": r["gst"] or ""}
+            sums[r["invoice_id"]] = {"no": r["number"], "id": r["id"], "gst": "" if str(r["gst"]) == str(r["number"]) else (r["gst"] or "")}
     if ids:
         for i in q(f"""SELECT i.id, i.number, i.date, i.due_date, i.total, i.po_no AS inv_po, b.id AS po_id, b.po_no, b.combined_no
                         FROM invoices i LEFT JOIN po_batches b ON b.id = i.batch_id AND b.void = 0
@@ -1489,7 +1489,7 @@ def payment_view(pid):
     prev_id, next_id = _pay_nav(pid)
     applied = apply_payments(p["customer_id"])["applied"].get(pid, [])
     nums = {r["id"]: r for r in q("SELECT id, number, date, total FROM invoices WHERE customer_id = ?", (p["customer_id"],))}
-    sm = {r["invoice_id"]: f"{r['number']}" + (f" · Sales tax invoice {r['gst']}" if r["gst"] else "")
+    sm = {r["invoice_id"]: f"{r['number']}" + (f" · Sales tax invoice {r['gst']}" if r["gst"] and str(r["gst"]) != str(r["number"]) else "")
           for r in q("""SELECT bi.invoice_id, s.number, COALESCE((SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id AND g.void = 0),
                           (SELECT bl.sinv FROM hbl_billings bl JOIN hbl_dcs d ON d.batch_id = bl.batch_id WHERE d.invoice_id = bi.invoice_id
                            AND bl.sumno = CAST(s.number AS TEXT) LIMIT 1), '') AS gst

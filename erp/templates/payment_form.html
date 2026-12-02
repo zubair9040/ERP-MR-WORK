@@ -42,10 +42,10 @@
       </div>
       <div class="grid-wrap">
         <p style="margin:4px 0"><input id="findrow" placeholder="Find summary no / invoice no / PO" style="width:260px"></p>
-        <table class="grid" id="openinv" style="min-width:680px">
-          <thead><tr><th style="width:34px">✓</th><th style="width:110px">DATE</th><th>NUMBER</th><th style="width:110px">DUE DATE</th><th class="c-amt">ORIG. AMT.</th><th class="c-amt">AMT. DUE</th><th style="width:130px">PAYMENT</th></tr></thead>
-          <tbody><tr><td colspan="7" class="amt" style="text-align:left">Choose a customer to see their open invoices.</td></tr></tbody>
-          <tfoot><tr><td></td><td colspan="3" class="amt" style="text-align:right;font-weight:700">Totals</td><td class="amt" id="f_orig"></td><td class="amt" id="f_due"></td><td class="amt" id="f_pay" style="font-weight:700"></td></tr></tfoot>
+        <table class="grid" id="openinv" style="min-width:860px">
+          <thead><tr><th style="width:34px">✓</th><th style="width:105px">DATE</th><th style="width:190px">SUMMARY / INV NO</th><th style="width:110px">GST NO</th><th style="width:130px">PO NO</th><th class="c-amt">AMOUNT</th><th class="c-amt">REMAINING</th><th style="width:130px">PAYMENT</th></tr></thead>
+          <tbody><tr><td colspan="8" class="amt" style="text-align:left">Choose a customer to see their open invoices.</td></tr></tbody>
+          <tfoot><tr><td></td><td colspan="4" class="amt" style="text-align:right;font-weight:700">Totals</td><td class="amt" id="f_orig"></td><td class="amt" id="f_due"></td><td class="amt" id="f_pay" style="font-weight:700"></td></tr></tfoot>
         </table>
       </div>
       <p class="muted" id="modehelp" style="margin:6px 0 0"></p>
@@ -106,7 +106,7 @@
     data.open_invoices.forEach(i => {
       if (i.summary) {  // bills sent together in one summary: the customer pays the summary, so they show as one line with its number
         let g = sgroups[i.summary.no];
-        if (!g) { g = sgroups[i.summary.no] = {key: 'sum' + i.summary.no, summary: i.summary.no, label: 'Summary ' + i.summary.no + (i.summary.gst ? ' · Sales tax inv. ' + i.summary.gst : '') + (i.inv_po ? ' · PO ' + i.inv_po : ''),
+        if (!g) { g = sgroups[i.summary.no] = {key: 'sum' + i.summary.no, summary: i.summary.no, label: 'Summary ' + i.summary.no, gst: i.summary.gst || '', po_no: i.inv_po || '',
           date: i.date, due: i.due, overdue: false, total: 0, open: 0, subs: []}; rows.push(g); }
         g.subs.push({key: String(i.id), open: num(i.open)}); g.total = r2(g.total + num(i.total)); g.open = r2(g.open + num(i.open));
         g.overdue = g.overdue || i.overdue;
@@ -114,13 +114,13 @@
       }
       if (i.po) {  // a PO billed to head office: its branch invoices show as one combined line
         let g = groups[i.po.id];
-        if (!g) { g = groups[i.po.id] = {key: 'po' + i.po.id, po: i.po.id, label: 'Combined inv. ' + i.po.combined_no + ' · PO ' + i.po.po_no,
+        if (!g) { g = groups[i.po.id] = {key: 'po' + i.po.id, po: i.po.id, label: 'Combined inv. ' + i.po.combined_no, gst: '', po_no: i.po.po_no,
           date: i.date, due: i.due, overdue: false, total: 0, open: 0, subs: []}; rows.push(g); }
         g.subs.push({key: String(i.id), open: num(i.open)}); g.total = r2(g.total + num(i.total)); g.open = r2(g.open + num(i.open));
         g.overdue = g.overdue || i.overdue;
         return;
       }
-      rows.push({key: String(i.id), id: i.id, label: 'Invoice #' + i.number + (i.inv_po ? ' · PO ' + i.inv_po : ''), date: i.date, due: i.due,
+      rows.push({key: String(i.id), id: i.id, label: 'Invoice #' + i.number, gst: '', po_no: i.inv_po || '', date: i.date, due: i.due,
         overdue: i.overdue, total: num(i.total), open: num(i.open)});
     });
     rows.forEach(r => {
@@ -146,7 +146,7 @@
     if (!data) return;
     const manual = modeInput.value === 'manual';
     if (!manual) autoAlloc();
-    if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="amt" style="text-align:left">No open invoices for this customer.</td></tr>'; }
+    if (!rows.length) { tb.innerHTML = '<tr><td colspan="8" class="amt" style="text-align:left">No open invoices for this customer.</td></tr>'; }
     else tb.innerHTML = rows.map((r, k) => {
       const pay = manual ? r.pay : r.auto;
       const link = r.summary ? `<a href="/summaries?q=${r.summary}" target="_blank"><b>${r.label}</b></a>` : r.id ? `<a href="/invoices/${r.id}" target="_blank">${r.label}</a>` : (r.po ? `<a href="/po/${r.po}" target="_blank">${r.label}</a>` : r.label);
@@ -156,7 +156,7 @@
         : `<span style="padding:0 8px;font-weight:600">${pay ? fmt(pay) : ''}</span>`;
       return `<tr class="${pay ? 'picked' : ''}"><td style="text-align:center">${manual ? `<input type="checkbox" class="tick" data-k="${k}" ${pay ? 'checked' : ''}>` : (pay ? '✓' : '')}</td>
         <td class="amt" style="text-align:left">${r.date}</td><td class="amt" style="text-align:left">${link}</td>
-        <td class="amt ${r.overdue ? 'red' : ''}" style="text-align:left">${r.due}</td><td class="amt">${fmt(r.total)}</td>
+        <td class="amt" style="text-align:left">${r.gst || ''}</td><td class="amt" style="text-align:left">${r.po_no || ''}</td><td class="amt">${fmt(r.total)}</td>
         <td class="amt">${fmt(r.open)}</td><td class="${manual ? '' : 'amt'}">${cell}</td></tr>`;
     }).join('');
     const fr = document.getElementById('findrow');

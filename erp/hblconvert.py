@@ -138,7 +138,7 @@ def apply(cid, items, only_ok=True):
             bl = billings.get(pb["id"])
             if bl is None:
                 bl = billings[pb["id"]] = x("INSERT INTO hbl_billings (batch_id, po_no, sumno, sinv, isn, date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                                            (pb["id"], po, str(row["sno"]), str(b["st"] or row["sno"]), "", sdate, user, now()))
+                                            (pb["id"], po, str(row["sno"]), str(int(b["st"])) if b["st"] else "", "", sdate, user, now()))
             if lines:
                 for n, l in enumerate(lines, start=1):
                     x("INSERT INTO hbl_lines (invoice_id, sort, code, name, unit, orig_qty, qty, price, tax, cancelled) VALUES (?,?,?,?,?,?,?,?,?,0)",

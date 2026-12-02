@@ -596,3 +596,8 @@ th.sortable.desc::after { content: " \25BC"; opacity: .9; color: var(--accent) }
 .dl-tag.wait { background: #e0ecff; color: #1d4ed8 }
 
 .tb.info { color: #1d4ed8; border-color: #93b4f5; background: #e0ecff }
+
+/* drag handle on the right edge of every column heading (colresize.js) */
+th .rz { position: absolute; top: 0; right: -3px; width: 8px; height: 100%; cursor: col-resize; z-index: 3; user-select: none }
+th .rz:hover, th .rz:active { background: var(--accent); opacity: .35 }
+table.rzd td { overflow: hidden; text-overflow: ellipsis }
