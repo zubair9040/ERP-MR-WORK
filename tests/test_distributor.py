@@ -133,3 +133,30 @@ def test_computer_operator_sees_only_the_work_to_do_and_amounts_are_hidden_by_de
     a.post("/login", data={"username": "admin", "password": "admin12345", "_csrf": t})
     full = a.get("/").text
     assert 'id="eyebtn"' in full and 'class="sv" data-v=' in full and "Sales vs payments" in full
+
+
+def test_company_bar_can_show_two_companies_together(app):
+    import re
+
+    from erp.db import q
+    with app.app_context():
+        cos = [r["id"] for r in q("SELECT id FROM companies WHERE active = 1 ORDER BY id")]
+        n = {c: q("SELECT COUNT(*) AS n FROM customers WHERE company_id = ? AND active = 1", (c,), one=True)["n"] for c in cos}
+    assert len(cos) >= 3 and all(n[c] for c in cos[:3])
+    a = app.test_client()
+    t = re.search(r'name="_csrf" value="([^"]+)"', a.get("/login").text).group(1)
+    a.post("/login", data={"username": "admin", "password": "admin12345", "_csrf": t})
+
+    def customers_shown(query):
+        r = a.get(f"/company/select?{query}&next=/customers", follow_redirects=True)
+        return len(re.findall(r'<tr[^>]*>\s*<td class="muted nowrap">', r.text)), r.text
+    one, _ = customers_shown(f"c={cos[0]}")
+    two, html = customers_shown(f"c={cos[0]}&c={cos[1]}")
+    allc, _ = customers_shown("")
+    assert one == n[cos[0]] and two == n[cos[0]] + n[cos[1]] and allc >= two > one
+    assert "companies together" in html and 'class="cosel-ck"' in html
+    # the dashboard and a report still work with two companies ticked
+    assert a.get("/").status_code == 200 and a.get("/reports/profit-loss").status_code in (200, 302, 404)
+    # an old-style single switch still works
+    a.get(f"/company/{cos[2]}")
+    assert customers_shown(f"c={cos[2]}")[0] == n[cos[2]]

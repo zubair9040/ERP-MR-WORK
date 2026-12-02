@@ -3,7 +3,7 @@
 {% block content %}
 {% macro sv(v) %}<span class="sv" data-v="{{ v }}">••••••</span>{% endmacro %}
 <div class="hello">
-  <div><h2>{{ greet }}, {{ g.user.name.split()[0] }} 👋</h2><p>Here's how {{ cur_company().name if cur_company() else S.company_name }} is doing today.</p></div>
+  <div><h2>{{ greet }}, {{ g.user.name.split()[0] }} 👋</h2><p>Here's how {{ cur_company().name if cur_company() else (cur_companies()|map(attribute='name')|join(' + ') if cur_companies() else S.company_name) }} is doing today.</p></div>
   <span class="muted">{{ today|d }}</span>
 </div>
 

@@ -573,3 +573,14 @@ tr.subtot td { font-weight: 700; background: var(--head-bg, #f6f7fb) }
 .eye { border: 0; background: transparent; cursor: pointer; padding: 2px 6px; border-radius: 6px; color: var(--muted); display: inline-flex; align-items: center }
 .eye:hover, .eye.on { color: var(--accent); background: rgba(99,102,241,.12) }
 .sv { cursor: pointer }
+
+.cosel .optrow { display: flex; align-items: center } .cosel .optrow .opt { flex: 1; min-width: 0 }
+.cosel .ckl { padding: 0 4px 0 8px; display: flex; cursor: pointer } .cosel .ckl input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); cursor: pointer }
+.cosel-multi { display: block; width: calc(100% - 16px); margin: 6px 8px 2px; padding: 8px 10px; border: 1.5px solid var(--accent); border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-weight: 650; cursor: pointer }
+.cosel-multi:disabled { opacity: .55; cursor: default; border-color: var(--line2); color: var(--muted); background: transparent }
+
+th.sortable { cursor: pointer; user-select: none; white-space: nowrap }
+th.sortable:hover { color: var(--accent) }
+th.sortable::after { content: " \2195"; opacity: .25; font-size: .85em }
+th.sortable.asc::after { content: " \25B2"; opacity: .9; color: var(--accent) }
+th.sortable.desc::after { content: " \25BC"; opacity: .9; color: var(--accent) }

@@ -340,14 +340,13 @@ def messages():
 
 def pnl_figures(start, end):
     """Profit & loss numbers for a period (used by the P&L report and the dashboard)."""
-    from .auth import current_company
+    from .auth import current_companies
     from .hr import salary_expense
     from .stock import levels
     args = {"a": start, "b": end}
-    co = current_company()
-    cf = lambda col: f" AND {col} = :co" if co else ""  # noqa: E731
-    if co:
-        args["co"] = co
+    cos = current_companies()
+    cf = lambda col: (f" AND {col} IN ({', '.join(f':co{k}' for k in range(len(cos)))})" if cos else "")  # noqa: E731
+    args.update({f"co{k}": v for k, v in enumerate(cos)})
     sales = q(f"SELECT COALESCE(SUM(subtotal - discount), 0) AS s FROM invoices WHERE void = 0 AND date BETWEEN :a AND :b {cf('company_id')}",
               args, one=True)["s"]
     returns = q(f"SELECT COALESCE(SUM(subtotal), 0) AS s FROM credit_notes WHERE void = 0 AND date BETWEEN :a AND :b {cf('company_id')}",
@@ -362,7 +361,7 @@ def pnl_figures(start, end):
     cogs -= sum(int(round(r["qty"] * lv[r["item_id"]]["avg_cost"])) for r in back if r["item_id"] in lv)
     exp = [dict(e) for e in q(f"""SELECT category, SUM(amount) AS s FROM expenses WHERE void = 0 AND date BETWEEN :a AND :b
                                   {cf('company_id')} GROUP BY category ORDER BY s DESC""", args)]
-    salaries = salary_expense(start, end) if (not co or str(co) == settings().get("salary_company")) else 0
+    salaries = salary_expense(start, end) if (not cos or settings().get("salary_company") in [str(c) for c in cos]) else 0
     if salaries:
         exp.insert(0, {"category": "Salaries & wages", "s": salaries})
     net_sales = sales - returns

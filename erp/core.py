@@ -241,8 +241,9 @@ def dashboard():
         purchases = plain_total("purchases", start, end, "total")
         expenses = plain_total("expenses", start, end)
         sup_paid = plain_total("supplier_payments", start, end)
-        co = current_company()
-        pays_salary = not co or str(co) == settings().get("salary_company")
+        from .auth import current_companies
+        cos = current_companies()
+        pays_salary = not cos or settings().get("salary_company") in [str(c) for c in cos]
         sal_paid, adv = (salary_paid(start, end), advances_given(start, end)) if pays_salary else (0, 0)
         cash_in = received["s"]
         cash_out = sup_paid["s"] + expenses["s"] + sal_paid + adv

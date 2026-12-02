@@ -119,7 +119,25 @@ def switch(cid):
     allowed = allowed_companies()
     if allowed and cid not in allowed:
         cid = min(allowed)  # a distributor cannot look at other companies
-    session["co"] = cid or None
+    session["cos"] = [cid] if cid else []
+    session.pop("co", None)
+    return _back()
+
+
+@bp.route("/company/select")
+def select():
+    """Several companies at once: /company/select?c=1&c=3 (the ticked boxes in the company bar). Nothing ticked = all."""
+    from .auth import allowed_companies
+    ids = sorted({i for i in request.args.getlist("c", type=int) if get_company(i)})
+    allowed = allowed_companies()
+    if allowed:
+        ids = [i for i in ids if i in allowed] or [min(allowed)]
+    session["cos"] = ids
+    session.pop("co", None)
+    return _back()
+
+
+def _back():
     back = request.args.get("next") or request.referrer or url_for("core.dashboard")
     if not back.startswith("/") and "://" in back:
         from urllib.parse import urlparse

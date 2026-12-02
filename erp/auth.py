@@ -83,16 +83,38 @@ def is_locked():
     return bool(allowed_companies())
 
 
-def current_company():
-    """The company picked in the company bar (id), or None for 'All companies'. A locked login always gets its own company."""
-    if "co_id" not in g:
-        cid = session.get("co")
+def current_companies():
+    """Ids of the companies ticked in the company bar (sorted list). Empty = 'All companies'. A locked login only gets its own."""
+    if "co_ids" not in g:
+        raw = session.get("cos")
+        if raw is None and session.get("co"):
+            raw = [session["co"]]
+        ids = sorted({int(i) for i in (raw or []) if str(i).isdigit()})
         allowed = allowed_companies()
-        if allowed and cid not in allowed:
-            cid = min(allowed)
-        ok = cid and q("SELECT 1 FROM companies WHERE id = ? AND active = 1", (cid,))
-        g.co_id = cid if ok else None
-    return g.co_id
+        if allowed:
+            ids = [i for i in ids if i in allowed] or [min(allowed)]
+        if ids:
+            ok = {r["id"] for r in q(f"SELECT id FROM companies WHERE active = 1 AND id IN ({','.join('?' * len(ids))})", ids)}
+            ids = [i for i in ids if i in ok]
+            if allowed and not ids:
+                ids = [min(allowed)]
+        g.co_ids = ids
+    return g.co_ids
+
+
+def current_company():
+    """The one company picked in the company bar (id), or None when 'All companies' or several are picked."""
+    ids = current_companies()
+    return ids[0] if len(ids) == 1 else None
+
+
+def co_in(col, prefix="my_co"):
+    """(' AND col IN (:my_co0, ...) ', args) for the ticked companies, or (' ', {}) for all."""
+    ids = current_companies()
+    if not ids:
+        return " ", {}
+    keys = [f"{prefix}{k}" for k in range(len(ids))]
+    return f" AND {col} IN ({', '.join(':' + k for k in keys)}) ", dict(zip(keys, ids))
 
 
 def rep_filter(alias="c"):
@@ -101,17 +123,13 @@ def rep_filter(alias="c"):
     if is_rep():
         where += f" AND {alias}.rep_id = :my_rep "
         args["my_rep"] = g.user["rep_id"] or -1
-    co = current_company()
-    if co:
-        where += f" AND {alias}.company_id = :my_co "
-        args["my_co"] = co
-    return where, args
+    cw, ca = co_in(f"{alias}.company_id")
+    return where + cw, {**args, **ca}
 
 
 def co_filter(col):
     """SQL fragment for tables that carry their own company column (purchases, expenses, supplier payments)."""
-    co = current_company()
-    return (f" AND {col} = :my_co ", {"my_co": co}) if co else (" ", {})
+    return co_in(col)
 
 
 def check_customer_access(customer):

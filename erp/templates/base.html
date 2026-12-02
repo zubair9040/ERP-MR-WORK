@@ -15,9 +15,9 @@
 <div class="shell">
   <aside class="side">
     <a class="brand" href="{{ url_for('core.dashboard') }}">
-      {% set CUR = cur_company() %}
-      <span class="logo" {% if CUR %}style="background:{{ CUR.color }};font-size:{{ '11px' if CUR.code|length > 2 else '14px' }}"{% endif %}>{{ (CUR.code if CUR else S.company_name|initials)[:3] }}</span>
-      <span class="brand-text"><b>{{ CUR.name if CUR else S.company_name }}</b><small>{{ 'Company view' if CUR else ('All companies' if all_companies()|length > 1 else 'Business Suite') }}</small></span>
+      {% set CURS = cur_companies() %}{% set CUR = CURS[0] if CURS|length == 1 else None %}
+      <span class="logo" {% if CUR %}style="background:{{ CUR.color }};font-size:{{ '11px' if CUR.code|length > 2 else '14px' }}"{% endif %}>{{ (CUR.code if CUR else (CURS|length ~ 'co' if CURS else S.company_name|initials))[:3] }}</span>
+      <span class="brand-text"><b>{{ CUR.name if CUR else (CURS|map(attribute='code')|join(' + ') if CURS else S.company_name) }}</b><small>{{ 'Company view' if CUR else (CURS|length ~ ' companies together' if CURS else ('All companies' if all_companies()|length > 1 else 'Business Suite')) }}</small></span>
     </a>
     {% if can('admin.settings') %}<a class="xlbtn" href="{{ url_for('xl.index') }}" title="Download everything to Excel">{{ icon('download', 14) }} Excel</a>{% endif %}
     {% set ep = request.endpoint or '' %}
@@ -105,22 +105,24 @@
   <main class="main">
     <header class="topbar">
       <div class="tb-title"><h1>{{ self.title() }}</h1></div>
-      {% if all_companies()|length > 1 and not is_store() %}{% set CC = cur_company() %}
+      {% if all_companies()|length > 1 and not is_store() %}{% set CCS = cur_companies() %}{% set CC = CCS[0] if CCS|length == 1 else None %}{% set selids = CCS|map(attribute='id')|list %}
       <div class="cosel" id="cosel">
         <button type="button" class="cosel-btn" aria-haspopup="listbox" aria-expanded="false" title="Choose company">
           {% if CC and co_logo(CC.id) %}<img src="{{ co_logo(CC.id) }}" alt="">{% else %}<i style="background:{{ CC.color if CC else 'linear-gradient(135deg,#6366f1,#10b981)' }}"></i>{% endif %}
-          <span><b>{{ CC.name if CC else 'All companies' }}</b><small>{{ (CC.code ~ ' · ' ~ ('GST' if CC.gst_registered else 'non-GST')) if CC else 'Combined view' }}</small></span>
+          <span><b>{{ CC.name if CC else (CCS|map(attribute='name')|join(' + ') if CCS else 'All companies') }}</b><small>{{ (CC.code ~ ' · ' ~ ('GST' if CC.gst_registered else 'non-GST')) if CC else (CCS|length ~ ' companies together' if CCS else 'Combined view') }}</small></span>
           <svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
         </button>
         <div class="cosel-menu" role="listbox">
           <div class="cosel-search">{{ icon('search', 15) }}<input type="text" placeholder="Search…" aria-label="Search companies"></div>
-          <a href="{{ url_for('co.switch', cid=0, next=request.full_path) }}" class="opt {{ 'on' if not CC }}" data-name="all companies combined">
+          <a href="{{ url_for('co.switch', cid=0, next=request.full_path) }}" class="opt {{ 'on' if not CCS }}" data-name="all companies combined">
             <i style="background:linear-gradient(135deg,#6366f1,#10b981)"></i><span><b>All companies</b><small>Everything together, live</small></span>{{ icon('check', 16) }}</a>
           {% for c in all_companies() %}
-          <a href="{{ url_for('co.switch', cid=c.id, next=request.full_path) }}" class="opt {{ 'on' if CC and CC.id == c.id }}" data-name="{{ (c.name ~ ' ' ~ c.code)|lower }}">
+          <div class="optrow"><label class="ckl" title="Tick several companies, then press Show ticked"><input type="checkbox" class="cosel-ck" value="{{ c.id }}" {{ 'checked' if c.id in selids }}></label>
+          <a href="{{ url_for('co.switch', cid=c.id, next=request.full_path) }}" class="opt {{ 'on' if c.id in selids }}" data-name="{{ (c.name ~ ' ' ~ c.code)|lower }}">
             {% if co_logo(c.id) %}<img src="{{ co_logo(c.id) }}" alt="">{% else %}<i style="background:{{ c.color }}"></i>{% endif %}
-            <span><b>{{ c.name }}</b><small>{{ c.code }} · {{ 'GST' if c.gst_registered else 'non-GST' }}{{ ' · NTN ' ~ c.ntn if c.ntn }}</small></span>{{ icon('check', 16) }}</a>
+            <span><b>{{ c.name }}</b><small>{{ c.code }} · {{ 'GST' if c.gst_registered else 'non-GST' }}{{ ' · NTN ' ~ c.ntn if c.ntn }}</small></span>{{ icon('check', 16) }}</a></div>
           {% endfor %}
+          <button type="button" class="cosel-multi" id="coselmulti" disabled>Show ticked companies together</button>
           {% if can('admin.settings') %}<a href="{{ url_for('xl.index') }}" class="cosel-add">{{ icon('download', 15) }} Download to Excel</a>
           <a href="{{ url_for('co.manage') }}#add" class="cosel-add">{{ icon('plus', 15) }} Add company</a>{% endif %}
         </div>
@@ -188,12 +190,17 @@
   nav.addEventListener('scroll', save); window.addEventListener('beforeunload', save);
 })();
 </script>
+<script src="{{ url_for('static', filename='sorttable.js') }}?v=3"></script>
 <script>
 (function () {
   const box = document.getElementById('cosel'); if (!box) return;
   const btn = box.querySelector('.cosel-btn'), inp = box.querySelector('.cosel-search input');
   const open = v => { box.classList.toggle('open', v); btn.setAttribute('aria-expanded', v); if (v) { inp.value = ''; filter(); setTimeout(() => inp.focus(), 20); } };
-  const filter = () => { const t = inp.value.trim().toLowerCase(); box.querySelectorAll('.opt').forEach(o => o.style.display = !t || o.dataset.name.includes(t) ? '' : 'none'); };
+  const filter = () => { const t = inp.value.trim().toLowerCase(); box.querySelectorAll('.opt').forEach(o => { (o.closest('.optrow') || o).style.display = !t || o.dataset.name.includes(t) ? '' : 'none'; }); };
+  const multi = document.getElementById('coselmulti'), cks = [...box.querySelectorAll('.cosel-ck')];
+  const upd = () => { const n = cks.filter(c => c.checked).length; multi.disabled = n === 0; multi.textContent = n > 1 ? 'Show these ' + n + ' companies together' : (n === 1 ? 'Show this company' : 'Tick companies to show them together'); };
+  cks.forEach(c => c.addEventListener('change', upd)); upd();
+  multi.addEventListener('click', () => { const ids = cks.filter(c => c.checked).map(c => 'c=' + c.value); if (ids.length) location = '{{ url_for("co.select") }}?' + ids.join('&') + '&next=' + encodeURIComponent(location.pathname + location.search); });
   btn.addEventListener('click', () => open(!box.classList.contains('open')));
   inp.addEventListener('input', filter);
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') { const f = [...box.querySelectorAll('.opt')].find(o => o.style.display !== 'none'); if (f) location = f.href; } });

@@ -151,6 +151,11 @@ def create_app(test_config=None):
         cid = current_company()
         return get_company(cid) if cid else None
 
+    def _cur_companies():
+        from .auth import current_companies
+        from .companies import get_company
+        return [get_company(i) for i in current_companies()]
+
     def _void_pending(kind, ref_id):
         from .approvals import pending_for
         return pending_for(kind, ref_id)
@@ -164,7 +169,7 @@ def create_app(test_config=None):
         s = db.settings()
         return dict(csrf_field=csrf_field, csrf_token=csrf_token, can=can, is_locked=is_locked, is_rep=is_rep, is_store=is_store, sees_cost=sees_cost, role_name=role_name, void_pending=_void_pending, pending_count=_pending_count, orders_pending=_orders_pending, team_summary=_team_summary, S=s,
                     cur=s.get("currency", "Rs"), today=db.today(), hr_allowed=hr_allowed,
-                    all_companies=_companies, cur_company=_cur_company, co_tag=_co_tag, co_logo=_co_logo)
+                    all_companies=_companies, cur_company=_cur_company, cur_companies=_cur_companies, co_tag=_co_tag, co_logo=_co_logo)
 
     app.jinja_env.filters["money"] = db.fmt
     app.jinja_env.filters["rate"] = db.fmt_rate
