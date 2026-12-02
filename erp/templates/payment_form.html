@@ -111,7 +111,7 @@
         g.overdue = g.overdue || i.overdue;
         return;
       }
-      rows.push({key: String(i.id), id: i.id, label: 'Invoice #' + i.number, date: i.date, due: i.due,
+      rows.push({key: String(i.id), id: i.id, label: 'Invoice #' + i.number + (i.inv_po ? ' · PO ' + i.inv_po : ''), date: i.date, due: i.due,
         overdue: i.overdue, total: num(i.total), open: num(i.open)});
     });
     rows.forEach(r => {

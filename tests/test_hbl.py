@@ -268,7 +268,7 @@ def test_gst_invoice_own_series_linked_to_invoices_and_one_combined_hbl_bill(app
     # preview, then make ONE combined GST invoice for the 3 DC invoices (typed as a range)
     rng = f"{min(nums)}-{max(nums)}"
     pv = admin.post("/gst-invoices/new", data={"_csrf": t, "step": "preview", "numbers": rng, "company_id": str(gst_co), "tax_rate": "18", "date": "2026-12-02"})
-    assert pv.status_code == 200 and "MR-50001" in pv.text and "BALL PEN RED" in pv.text
+    assert pv.status_code == 200 and "MR-50001" in pv.text and "STATIONERY ITEMS" in pv.text and "BALL PEN RED" not in pv.text
     ids = []
     with app.app_context():
         ids = [q("SELECT id FROM invoices WHERE number = ?", (n,), one=True)["id"] for n in nums]
@@ -277,9 +277,8 @@ def test_gst_invoice_own_series_linked_to_invoices_and_one_combined_hbl_bill(app
     with app.app_context():
         gi = q("SELECT * FROM gst_invoices ORDER BY id DESC", one=True)
         assert gi["number"] == 50001 and gi["prefix"] == "MR-" and gi["total"] == gi["subtotal"] + gi["tax"]
-        lines = q("SELECT * FROM gst_invoice_lines WHERE gst_id = ? ORDER BY sort", (gi["id"],))
-        pen = next(l for l in lines if l["code"] == "SE00000581")
-        assert pen["qty"] == 350 and len(lines) == 2                         # 100 + 200 + 50 merged into one line
+        assert gi["desc_text"] == "STATIONERY ITEMS" and gi["qty_text"] == "1 LOT"       # one line, the amount, nothing more
+        assert q("SELECT COUNT(*) AS n FROM gst_invoice_lines WHERE gst_id = ?", (gi["id"],), one=True)["n"] == 0
         assert q("SELECT COUNT(*) AS n FROM gst_invoice_links WHERE gst_id = ?", (gi["id"],), one=True)["n"] == 3
         assert gi["subtotal"] == sum(q("SELECT subtotal FROM invoices WHERE id = ?", (i,), one=True)["subtotal"] for i in ids)
     assert "MR-50001" in admin.get("/invoices").text and "MR-50001" in admin.get("/gst-invoices/").text
@@ -294,3 +293,36 @@ def test_gst_invoice_own_series_linked_to_invoices_and_one_combined_hbl_bill(app
     # prefix / next number can be changed
     admin.post("/gst-invoices/numbering", data={"_csrf": t, "company_id": str(gst_co), "prefix": "MRE-", "next": "70001"})
     assert "MRE-70001" in admin.post("/gst-invoices/new", data={"_csrf": t, "step": "preview", "numbers": str(nums[0]), "company_id": str(gst_co), "tax_rate": "18"}).text
+
+
+def test_hbl_billing_makes_the_linked_sales_tax_invoice_in_the_mr_series(app):
+    with app.app_context():
+        x("DELETE FROM gst_invoice_links")
+        x("DELETE FROM gst_invoices")
+        x("DELETE FROM settings WHERE key LIKE 'gst_%'")
+        c = q("SELECT c.id, c.company_id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 1 AND c.active = 1 ORDER BY c.company_id, c.id LIMIT 1", one=True)
+        x("UPDATE companies SET hbl_enabled = 0")
+        x("UPDATE companies SET hbl_enabled = 1, hbl_customer_id = ? WHERE id = ?", (c["id"], c["company_id"]))
+        set_setting(f"hbl_dc_rule_c{c['company_id']}", "series")
+        set_setting(f"hbl_next_dc_c{c['company_id']}", "88000")
+        commit()
+    admin = _client(app)
+    po = "88888-001"
+    body = {"po": po, "date": "2026-12-01", "header": {"excl": 100, "tax": 18, "incl": 118},
+            "dcs": [_dc("920001", "102", "102-BAHAWALPUR", [("SE00000581", "BALL PEN RED", 100, 6.48)]), _dc("920002", "105", "105-CHISHTIAN", [("SE00000581", "BALL PEN RED", 200, 6.48)])]}
+    assert _post(admin, "/hbl/api/import", body).json["ok"]
+    st = admin.get(f"/hbl/api/po/{po}").json
+    assert st["next_sinv"] == 50001                                          # the HBL pack offers the MR- series number
+    line = lambda qty: {"code": "SE00000581", "name": "BALL PEN RED", "unit": "PCS", "qty": qty, "price": 6.48, "tax": 0.18}
+    dcs = [{"dc": d["dc"], "lines": [line(100 if i == 0 else 200)]} for i, d in enumerate(st["dcs"])]
+    assert _post(admin, "/hbl/api/bill", {"po": po, "date": "2026-12-02", "sumno": "23515", "sinv": "50001", "dcs": dcs}).json["ok"]
+    with app.app_context():
+        gi = q("SELECT * FROM gst_invoices WHERE number = 50001", one=True)
+        assert gi and gi["prefix"] == "MR-" and gi["subtotal"] == 194400 and gi["tax"] == 34992
+        assert gi["po_no"] == po and q("SELECT COUNT(*) AS n FROM gst_invoice_links WHERE gst_id = ?", (gi["id"],), one=True)["n"] == 2
+    # printing the same billing again keeps ONE GST invoice; a different billing cannot take the same number
+    assert _post(admin, "/hbl/api/bill", {"po": po, "date": "2026-12-02", "sumno": "23515", "sinv": "50001", "dcs": dcs}).json["ok"]
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM gst_invoices WHERE number = 50001", one=True)["n"] == 1
+    assert admin.get(f"/hbl/api/po/{po}").json["next_sinv"] == 50002
+    assert admin.get(f"/gst-invoices/{gi['id']}.pdf").status_code == 200

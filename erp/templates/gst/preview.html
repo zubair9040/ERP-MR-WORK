@@ -3,16 +3,16 @@
 {% block content %}
 <p><a href="{{ url_for('gst.new') }}">← change</a></p>
 <div class="card">
-  <h3>GST invoice <b>{{ number }}</b> · {{ company.name }}</h3>
-  <p>For <b>{{ rows[0].cname }}</b> · {{ date|d }} · covers <b>{{ rows|length }}</b> invoice(s): {% for r in rows[:12] %}{{ r.number }}{{ ', ' if not loop.last }}{% endfor %}{% if rows|length > 12 %} … {% endif %}</p>
-  <div class="tablewrap"><table><tr><th>Code</th><th>Item</th><th>Unit</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr>
-  {% for l in lines %}<tr><td>{{ l.code }}</td><td>{{ l.description }}</td><td>{{ l.unit }}</td><td class="n">{{ '%g'|format(l.qty) if l.qty is not none else '' }}</td><td class="n">{{ l.rate|rate if l.rate else '' }}</td><td class="n">{{ l.amount|money }}</td></tr>{% endfor %}
-  <tr class="total"><td colspan="5">Amount</td><td class="n">{{ sub|money }}</td></tr>
-  <tr><td colspan="5">Sales tax {{ '%g'|format(tax_rate) }}%</td><td class="n">{{ tax|money }}</td></tr>
-  <tr class="total"><td colspan="5">Total</td><td class="n">{{ total|money }}</td></tr></table></div>
-  <form method="post" action="{{ url_for('gst.new') }}" style="margin-top:12px">{{ csrf_field() }}<input type="hidden" name="step" value="save">
+  <h3>Sales tax invoice <b>{{ number }}</b> · {{ company.name }}</h3>
+  <p>Buyer <b>{{ rows[0].cname }}</b> · {{ date|d }} · covers <b>{{ rows|length }}</b> invoice(s): {% for r in rows[:12] %}{{ r.number }}{{ ', ' if not loop.last }}{% endfor %}{% if rows|length > 12 %} … {% endif %}</p>
+  <form method="post" action="{{ url_for('gst.new') }}">{{ csrf_field() }}<input type="hidden" name="step" value="save">
     {% for r in rows %}<input type="hidden" name="inv" value="{{ r.id }}">{% endfor %}
     <input type="hidden" name="company_id" value="{{ issue_co }}"><input type="hidden" name="date" value="{{ date }}"><input type="hidden" name="tax_rate" value="{{ tax_rate }}"><input type="hidden" name="notes" value="{{ f.get('notes') or '' }}">
+    <div class="tablewrap"><table><tr><th>Quantity</th><th>Description of goods</th><th class="n">Value excluding sales tax</th><th class="n">Sales tax {{ '%g'|format(tax_rate) }}%</th><th class="n">Value including sales tax</th></tr>
+      <tr><td><input name="qty_text" value="{{ qty_text }}" style="width:90px"></td><td><input name="desc_text" value="{{ desc_text }}" style="width:100%"></td><td class="n">{{ sub|money }}</td><td class="n">{{ tax|money }}</td><td class="n"><b>{{ total|money }}</b></td></tr></table></div>
+    <div class="qb-row2" style="justify-content:start;grid-template-columns:repeat(2,minmax(160px,260px));margin-top:10px">
+      <label>Buyer N.T.N.<input name="buyer_ntn" value="{{ buyer_ntn }}"></label><label>Buyer ST Reg. No.<input name="buyer_gst" value="{{ buyer_gst }}"></label></div>
+    <p class="muted">The sales tax invoice shows only the description and the amount, in the usual sales tax invoice format.</p>
     <button class="btn">Make GST invoice {{ number }}</button> <a class="btn light" href="{{ url_for('gst.new') }}">Cancel</a></form>
 </div>
 {% endblock %}

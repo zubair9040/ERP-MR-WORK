@@ -87,35 +87,24 @@ def pick_invoices(form):
     return rows
 
 
-def combined_lines(inv_rows):
-    """All item lines of the chosen invoices, merged by item + price; discounts become one 'Discount' line."""
-    marks = ",".join("?" * len(inv_rows))
-    lines = q(f"SELECT * FROM invoice_lines WHERE invoice_id IN ({marks}) ORDER BY invoice_id, sort", [r["id"] for r in inv_rows])
-    merged, disc, n = OrderedDict(), 0, 0
-    for l in lines:
-        if l["kind"] == "subtotal":
-            continue
-        if l["percent"] is not None or l["kind"] == "discount":
-            disc += l["amount"]
-            continue
-        key = (l["item_id"], l["code"] or "", l["description"] or "", l["unit"] or "", l["rate"])
-        m = merged.setdefault(key, {"item_id": l["item_id"], "code": l["code"] or "", "description": l["description"] or "", "unit": l["unit"] or "",
-                                    "qty": 0.0, "rate": l["rate"], "amount": 0})
-        m["qty"] += l["qty"] if l["qty"] is not None else 1
-        m["amount"] += l["amount"]
-    out = list(merged.values())
-    if disc:
-        out.append({"item_id": None, "code": "", "description": "Discount", "unit": "", "qty": None, "rate": 0, "amount": disc, "kind": "item"})
-    for i, m in enumerate(out, 1):
-        m["sort"] = i
-        m.setdefault("kind", "item")
-    return out
+def amount_of(inv_rows):
+    """The amount of a GST invoice = the invoices' amounts (before tax) added together. Nothing more."""
+    return sum(r["subtotal"] for r in inv_rows)
 
 
-def totals(lines, tax_rate):
-    sub = sum(l["amount"] for l in lines)
+def totals(sub, tax_rate):
     tax = pct_rnd(sub, tax_rate)
     return sub, tax, sub + tax
+
+
+def buyer_defaults(customer_id, name):
+    """Buyer NTN / ST registration remembered from the last GST invoice of this customer (HBL's NTN is known)."""
+    r = q("SELECT buyer_ntn, buyer_gst FROM gst_invoices WHERE customer_id = ? AND (buyer_ntn != '' OR buyer_gst != '') ORDER BY id DESC LIMIT 1", (customer_id,), one=True)
+    if r:
+        return r["buyer_ntn"], r["buyer_gst"]
+    if re.search(r"\b(hbl|habib)\b", name or "", re.I):
+        return "0698187-9", ""
+    return "", ""
 
 
 # ---- pages ---------------------------------------------------------------------------------------
@@ -196,6 +185,18 @@ def _candidates(f):
                  WHERE {' AND '.join(where)} ORDER BY i.date, i.number LIMIT 400""", args)
 
 
+def save_gst(company_id, date, r0, rows, sub, tax, total, tax_rate, qty_text, desc_text, buyer_ntn, buyer_gst, po_text, notes, number=None, uid=None):
+    """Writes one GST invoice and links it to the invoices it covers. number=None takes the next MR- number."""
+    number = number or next_number(company_id)
+    gid = x("""INSERT INTO gst_invoices (company_id, number, prefix, date, customer_id, customer_name, customer_address, customer_phone, po_no, tax_rate,
+               subtotal, tax, total, notes, created_by, created_at, qty_text, desc_text, buyer_ntn, buyer_gst) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (company_id, number, prefix_of(company_id), date, r0["customer_id"], r0["cname"], r0["caddress"] or "", r0["cphone"] or r0["cwhatsapp"] or "",
+             po_text, tax_rate, sub, tax, total, notes, uid or (g.user["id"] if g.get("user") else None), now(), qty_text, desc_text, buyer_ntn, buyer_gst))
+    for r in rows:
+        x("INSERT OR IGNORE INTO gst_invoice_links (gst_id, invoice_id) VALUES (?,?)", (gid, r["id"]))
+    return gid
+
+
 @bp.route("/new", methods=["GET", "POST"])
 def new():
     comps = gst_companies()
@@ -211,31 +212,29 @@ def new():
         try:
             rows = pick_invoices(f)
             tax_rate = float(f.get("tax_rate") or 0)
-            lines = combined_lines(rows)
-            if not lines:
-                raise ValueError("The chosen invoices have no item lines.")
+            sub = amount_of(rows)
+            if sub <= 0:
+                raise ValueError("The chosen invoices add up to nothing.")
         except (ValueError, TypeError) as e:
             ctx.update(err=str(e), cands=_candidates(f))
             return render_template("gst/new.html", **ctx)
-        sub, tax, total = totals(lines, tax_rate)
+        sub, tax, total = totals(sub, tax_rate)
+        qty_text = (f.get("qty_text") or "1 LOT").strip()[:30]
+        desc_text = (f.get("desc_text") or "STATIONERY ITEMS").strip()[:80]
+        b_ntn, b_gst = f.get("buyer_ntn"), f.get("buyer_gst")
+        if b_ntn is None and b_gst is None:
+            b_ntn, b_gst = buyer_defaults(rows[0]["customer_id"], rows[0]["cname"])
         if step == "preview":
-            return render_template("gst/preview.html", rows=rows, lines=lines, sub=sub, tax=tax, total=total, tax_rate=tax_rate, f=f, issue_co=issue_co,
+            return render_template("gst/preview.html", rows=rows, sub=sub, tax=tax, total=total, tax_rate=tax_rate, f=f, issue_co=issue_co,
                                    comps=comps, company=get_company(issue_co), number=f"{prefix_of(issue_co)}{next_number(issue_co)}",
-                                   date=parse_date(f.get("date")) or today())
-        number = next_number(issue_co)
+                                   date=parse_date(f.get("date")) or today(), qty_text=qty_text, desc_text=desc_text, buyer_ntn=b_ntn or "", buyer_gst=b_gst or "")
         r0 = rows[0]
         pos = sorted({r["po_no"] for r in rows if r["po_no"]})
-        gid = x("""INSERT INTO gst_invoices (company_id, number, prefix, date, customer_id, customer_name, customer_address, customer_phone, po_no, tax_rate,
-                   subtotal, tax, total, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (issue_co, number, prefix_of(issue_co), parse_date(f.get("date")) or today(), r0["customer_id"], r0["cname"], r0["caddress"] or "",
-                 r0["cphone"] or r0["cwhatsapp"] or "", ", ".join(pos), tax_rate, sub, tax, total, (f.get("notes") or "").strip(), g.user["id"], now()))
-        for l in lines:
-            x("""INSERT INTO gst_invoice_lines (gst_id, item_id, code, description, unit, qty, rate, amount, kind, sort) VALUES (?,?,?,?,?,?,?,?,?,?)""",
-              (gid, l["item_id"], l["code"], l["description"], l["unit"], l["qty"], l["rate"], l["amount"], l["kind"], l["sort"]))
-        for r in rows:
-            x("INSERT INTO gst_invoice_links (gst_id, invoice_id) VALUES (?,?)", (gid, r["id"]))
+        gid = save_gst(issue_co, parse_date(f.get("date")) or today(), r0, rows, sub, tax, total, tax_rate, qty_text, desc_text,
+                       (b_ntn or "").strip(), (b_gst or "").strip(), ", ".join(pos), (f.get("notes") or "").strip())
         commit()
-        flash(f"GST invoice {prefix_of(issue_co)}{number} made for {len(rows)} invoice(s): total {settings().get('currency', 'Rs')} {fmt(total)}.", "ok")
+        gi_ = q("SELECT * FROM gst_invoices WHERE id = ?", (gid,), one=True)
+        flash(f"GST invoice {label(gi_)} made for {len(rows)} invoice(s): total {settings().get('currency', 'Rs')} {fmt(total)}.", "ok")
         return redirect(url_for("gst.view", gid=gid))
     pre = [int(i) for i in f.getlist("inv") if str(i).isdigit()]
     ctx["cands"] = _candidates(f)
@@ -258,10 +257,9 @@ def _doc(gid):
 @bp.route("/<int:gid>")
 def view(gid):
     gi = _doc(gid)
-    lines = q("SELECT * FROM gst_invoice_lines WHERE gst_id = ? ORDER BY sort", (gid,))
     invs = q("""SELECT i.id, i.number, i.date, i.po_no, i.total, c.name AS customer FROM gst_invoice_links l JOIN invoices i ON i.id = l.invoice_id
                 JOIN customers c ON c.id = i.customer_id WHERE l.gst_id = ? ORDER BY i.number""", (gid,))
-    return render_template("gst/view.html", gi=gi, label=label(gi), lines=lines, invs=invs, company=get_company(gi["company_id"]))
+    return render_template("gst/view.html", gi=gi, label=label(gi), invs=invs, company=get_company(gi["company_id"]))
 
 
 @bp.route("/<int:gid>/void", methods=["POST"])
@@ -274,23 +272,13 @@ def void(gid):
 
 
 def pdf_for(gid):
-    """Prints through the company's print template (so a letterhead template works too)."""
-    from .companies import co_images, co_settings
-    from .docdata import invoice_data
-    from . import notify, pdfs
+    """The sales tax invoice in the statutory format (the same page the HBL pack prints): one line, the amount, the sales tax, and the total box."""
+    from .companies import co_settings
+    from . import notify
+    from .stipdf import sales_tax_invoice
     gi = _doc(gid)
-    lines = [{"kind": l["kind"] or "item", "qty": l["qty"], "unit": l["unit"], "ctn_qty": "", "code": l["code"], "description": l["description"],
-              "rate": l["rate"], "amount": l["amount"], "percent": None, "item_id": l["item_id"], "sort": l["sort"]}
-             for l in q("SELECT * FROM gst_invoice_lines WHERE gst_id = ? ORDER BY sort", (gid,))]
-    inv = {"number": label(gi), "date": gi["date"], "due_date": None, "bilti_no": "", "via": "", "ref_no": "", "ctn_count": "", "po_no": gi["po_no"],
-           "customer_message": gi["notes"] or "", "tax": gi["tax"], "tax_rate": gi["tax_rate"], "subtotal": gi["subtotal"], "total": gi["total"],
-           "void": gi["void"], "courier": "", "tracking_no": "", "deliver_to": "", "branch_id": None, "rep_id": None, "company_id": gi["company_id"],
-           "customer_id": gi["customer_id"], "discount": 0}
-    cust = {"name": gi["customer_name"], "address": gi["customer_address"], "phone": gi["customer_phone"], "whatsapp": "", "code": ""}
-    s, imgs = co_settings(gi["company_id"]), co_images(gi["company_id"])
-    name = f"GST_{label(gi)}.pdf"
-    return (notify._designed("invoice", gi["company_id"], name, lambda: invoice_data(s, inv, lines, cust, None, None, imgs))
-            or pdfs.invoice(notify._pdf_path(name), s, inv, lines, cust, None, None, imgs))
+    s = co_settings(gi["company_id"])
+    return sales_tax_invoice(notify._pdf_path(f"GST_{label(gi)}.pdf"), gi, label(gi), s)
 
 
 @bp.route("/<int:gid>.pdf")

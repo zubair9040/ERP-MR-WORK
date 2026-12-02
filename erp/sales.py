@@ -298,10 +298,10 @@ def customer_api(cid):
     open_list = []
     ids = [k for k, v in open_by_inv.items() if v]
     if ids:
-        for i in q(f"""SELECT i.id, i.number, i.date, i.due_date, i.total, b.id AS po_id, b.po_no, b.combined_no
+        for i in q(f"""SELECT i.id, i.number, i.date, i.due_date, i.total, i.po_no AS inv_po, b.id AS po_id, b.po_no, b.combined_no
                         FROM invoices i LEFT JOIN po_batches b ON b.id = i.batch_id AND b.void = 0
                         WHERE i.id IN ({','.join('?' * len(ids))}) ORDER BY i.date, i.number""", ids):
-            open_list.append({"id": i["id"], "number": i["number"], "date": nice_date(i["date"]),
+            open_list.append({"id": i["id"], "number": i["number"], "inv_po": i["inv_po"] or "", "date": nice_date(i["date"]),
                               "due": nice_date(i["due_date"]), "overdue": (i["due_date"] or i["date"]) < today(),
                               "total": plain(i["total"]), "open": plain(open_by_inv[i["id"]]),
                               "po": ({"id": i["po_id"], "po_no": i["po_no"], "combined_no": i["combined_no"]}

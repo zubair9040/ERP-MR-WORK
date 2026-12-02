@@ -497,6 +497,9 @@ def _next_billing_numbers(batch_ids=None):
                     s = max(s, int(digits))
                 else:
                     i = max(i, int(digits))
+    if c["gst_registered"]:        # the sales tax invoice number is the GST invoice series (MR-50001 ...)
+        from .gstinv import next_number as gst_next
+        return s + 1 if s else "", gst_next(c["id"])
     return s + 1 if s else "", i + 1 if i else ""
 
 
@@ -676,5 +679,43 @@ def api_bill():
             n += 1
     for iid in touched:
         _sync_invoice(iid)
+    err = _sync_gst(bid, c, sumno, sinv, j.get("date") or today(), po, touched)
+    if err:
+        return jsonify(error=err), 400
     commit()
     return jsonify(ok=True, billing=bid, lines=n)
+
+
+def _sync_gst(bid, cust, sumno, sinv, date, po, invoice_ids):
+    """The sales tax invoice of a billing is a GST invoice in the MR- series, linked to the DC invoices it covers."""
+    comp = co()
+    digits = "".join(ch for ch in str(sinv) if ch.isdigit())
+    if not comp["gst_registered"] or not digits:
+        return ""
+    from .gstinv import buyer_defaults, prefix_of, save_gst
+    num = int(digits)
+    ex = gs = Decimal(0)
+    for l in q("SELECT qty, price, tax FROM hbl_billing_lines WHERE billing_id = ?", (bid,)):
+        e = _dec(l["qty"]) * _dec(l["price"])
+        ex += e
+        gs += e * _dec(l["tax"])
+    sub, tax = rnd(ex * 100), rnd(gs * 100)
+    total, rate = sub + tax, (18.0 if gs > 0 else 0.0)
+    mine = q("SELECT id FROM gst_invoices WHERE hbl_billing_id = ?", (bid,), one=True)
+    other = q("SELECT id FROM gst_invoices WHERE company_id = ? AND number = ? AND (hbl_billing_id IS NULL OR hbl_billing_id != ?)", (comp["id"], num, bid), one=True)
+    if other:
+        return f"GST invoice number {prefix_of(comp['id'])}{num} is already used. Use the next number."
+    ntn, gst_no = buyer_defaults(cust["id"], cust["name"])
+    if mine:
+        x("UPDATE gst_invoices SET number = ?, prefix = ?, date = ?, subtotal = ?, tax = ?, total = ?, tax_rate = ?, po_no = ? WHERE id = ?",
+          (num, prefix_of(comp["id"]), date, sub, tax, total, rate, po, mine["id"]))
+        x("DELETE FROM gst_invoice_links WHERE gst_id = ?", (mine["id"],))
+        gid = mine["id"]
+        for iid in invoice_ids:
+            x("INSERT OR IGNORE INTO gst_invoice_links (gst_id, invoice_id) VALUES (?,?)", (gid, iid))
+    else:
+        r0 = {"customer_id": cust["id"], "cname": cust["name"], "caddress": cust["address"] or "", "cphone": cust["phone"] or "", "cwhatsapp": cust["whatsapp"] or ""}
+        gid = save_gst(comp["id"], date, r0, [{"id": i} for i in invoice_ids], sub, tax, total, rate, "1 LOT", "STATIONERY ITEMS", ntn, gst_no, po,
+                       f"HBL summary {sumno}", number=num)
+        x("UPDATE gst_invoices SET hbl_billing_id = ? WHERE id = ?", (bid, gid))
+    return ""

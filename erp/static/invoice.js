@@ -193,7 +193,7 @@
       const wp = document.getElementById('waphone'); if (wp) wp.value = c.whatsapp || '';
       const open = document.getElementById('s_open');
       open.innerHTML = c.open_invoices.length ? c.open_invoices.map(i =>
-        `<tr><td>${i.date}</td><td><a href="/invoices/${i.id}">#${i.number}</a></td><td class="n ${i.overdue ? 'red' : ''}">${fmt(num(i.open))}</td></tr>`).join('')
+        `<tr><td>${i.date}</td><td><a href="/invoices/${i.id}">#${i.number}</a>${i.inv_po ? ' <small class="muted">PO ' + esc(i.inv_po) + '</small>' : ''}</td><td class="n ${i.overdue ? 'red' : ''}">${fmt(num(i.open))}</td></tr>`).join('')
         : '<tr><td class="muted">None</td></tr>';
       document.getElementById('s_recent').innerHTML = c.recent.map(r =>
         `<tr><td>${r.date}</td><td><a href="${r.url}">${r.type}</a></td><td class="n ${r.type === 'Invoice' ? 'red' : ''}">${fmt(num(r.amount))}</td></tr>`).join('')

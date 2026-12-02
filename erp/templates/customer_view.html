@@ -97,8 +97,8 @@
   </div>
   {% if tab == 'invoices' %}
   <div class="tablewrap"><table>
-  <tr><th>#</th><th>Date</th><th>Due</th><th class="n">Total</th><th class="n">Open</th><th>Status</th><th>WhatsApp</th></tr>
-  {% for r in inv_rows %}<tr class="{{ 'voided' if r.i.void }}"><td><a href="{{ url_for('sales.invoice_view', iid=r.i.id) }}">{{ r.i.number }}</a></td>
+  <tr><th>#</th><th>PO no</th><th>Date</th><th>Due</th><th class="n">Total</th><th class="n">Open</th><th>Status</th><th>WhatsApp</th></tr>
+  {% for r in inv_rows %}<tr class="{{ 'voided' if r.i.void }}"><td><a href="{{ url_for('sales.invoice_view', iid=r.i.id) }}">{{ r.i.number }}</a></td><td>{{ r.i.po_no or '' }}</td>
     <td>{{ r.i.date|d }}</td><td>{{ r.i.due_date|d }}</td><td class="n">{{ r.i.total|money }}</td><td class="n">{{ r.open|money(true) if not r.i.void }}</td>
     <td><span class="tag {{ r.cls }}">{{ r.label }}</span></td><td>{% if r.sent %}<span class="tag sent">sent {{ r.sent[:10]|d }}</span>{% endif %}</td></tr>
   {% else %}<tr><td colspan="7" class="muted">No invoices.</td></tr>{% endfor %}

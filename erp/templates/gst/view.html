@@ -9,9 +9,9 @@
   <p><a class="btn" target="_blank" href="{{ url_for('gst.pdf', gid=gi.id) }}">{{ icon('print', 16) }} Print / PDF</a>
     {% if can('invoices.void') %}<form method="post" action="{{ url_for('gst.void', gid=gi.id) }}" class="inl" onsubmit="return confirm('{{ 'Restore this GST invoice?' if gi.void else 'Void this GST invoice? Its invoices become free again.' }}')">{{ csrf_field() }}<button class="btn light">{{ 'Restore' if gi.void else 'Void' }}</button></form>{% endif %}</p>
 </div>
-<h3>Lines</h3>
-<div class="tablewrap"><table><tr><th>Code</th><th>Item</th><th>Unit</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr>
-{% for l in lines %}<tr><td>{{ l.code }}</td><td>{{ l.description }}</td><td>{{ l.unit }}</td><td class="n">{{ '%g'|format(l.qty) if l.qty is not none else '' }}</td><td class="n">{{ l.rate|rate if l.rate else '' }}</td><td class="n">{{ l.amount|money }}</td></tr>{% endfor %}</table></div>
+<h3>On the sales tax invoice</h3>
+<div class="tablewrap"><table><tr><th>Quantity</th><th>Description of goods</th><th class="n">Value excluding sales tax</th><th class="n">Sales tax {{ '%g'|format(gi.tax_rate) }}%</th><th class="n">Value including sales tax</th></tr>
+<tr><td>{{ gi.qty_text }}</td><td>{{ gi.desc_text }}</td><td class="n">{{ gi.subtotal|money }}</td><td class="n">{{ gi.tax|money }}</td><td class="n"><b>{{ gi.total|money }}</b></td></tr></table></div>
 <h3>Invoices on this GST invoice ({{ invs|length }})</h3>
 <div class="tablewrap"><table><tr><th>Invoice</th><th>Date</th><th>Customer</th><th>PO</th><th class="n">Total</th></tr>
 {% for i in invs %}<tr><td><a href="{{ url_for('sales.invoice_view', iid=i.id) }}">{{ i.number }}</a></td><td>{{ i.date|d }}</td><td>{{ i.customer }}</td><td>{{ i.po_no }}</td><td class="n">{{ i.total|money }}</td></tr>{% endfor %}</table></div>

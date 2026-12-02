@@ -117,9 +117,10 @@ def statement(customer_id, start, end):
     if c["opening_date"] and start <= c["opening_date"] <= end and c["opening_balance"]:
         lines.append({"date": c["opening_date"], "type": "Opening balance", "ref": "", "sort": 0,
                       "debit": max(c["opening_balance"], 0), "credit": max(-c["opening_balance"], 0)})
-    for i in q("""SELECT id, number, date, due_date, total FROM invoices
-                  WHERE customer_id = ? AND void = 0 AND date BETWEEN ? AND ?""", (customer_id, start, end)):
-        lines.append({"date": i["date"], "type": "Invoice", "ref": str(i["number"]), "sort": 1,
+    for i in q("""SELECT i.id, i.number, i.date, i.due_date, i.total, i.po_no, COALESCE(co.gst_registered, 0) AS gst FROM invoices i
+                  JOIN customers c ON c.id = i.customer_id LEFT JOIN companies co ON co.id = c.company_id
+                  WHERE i.customer_id = ? AND i.void = 0 AND i.date BETWEEN ? AND ?""", (customer_id, start, end)):
+        lines.append({"date": i["date"], "type": "Invoice", "ref": str(i["number"]) + (f" · PO {i['po_no']}" if i["po_no"] and i["gst"] else ""), "sort": 1,
                       "debit": i["total"], "credit": 0, "due": i["due_date"], "id": i["id"]})
     for p in q("""SELECT id, number, date, amount, method, reference FROM payments
                   WHERE customer_id = ? AND void = 0 AND date BETWEEN ? AND ?""", (customer_id, start, end)):
