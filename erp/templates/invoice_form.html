@@ -19,12 +19,12 @@
   <button class="tb" form="emailform" title="Email the invoice PDF to the customer's email address">{{ icon('send', 16) }} <span>Email</span></button>
   <span class="sep"></span>
   <a class="tb" href="{{ url_for('sales.payment_new', customer_id=inv.customer_id) }}">{{ icon('cash', 16) }} <span>Payment</span></a>
-  {% set _st = stage_of(inv) %}<button class="tb {{ ['warn', 'info', 'ok'][_st] }}" form="subform" title="{{ ['Click when the bill is made', 'Bill done ' ~ (inv.billed_on|d) ~ '. Click when the bill is submitted', 'Bill submitted ' ~ (inv.submitted_on|d) ~ '. Click to clear'][_st] }}"
-    {% if _st == 2 %}onclick="return confirm('Clear the bill status?')"{% endif %}>
-    {{ icon('check' if _st else 'clock', 16) }} <span>{{ ['Bill not done', 'Bill done ' ~ (inv.billed_on|d)[:6], 'Bill submitted ' ~ (inv.submitted_on|d)[:6]][_st] }}</span></button>
   <button class="tb {{ 'ok' if inv.delivered_on else 'warn' }}" form="delform" title="{{ 'Delivered ' ~ (inv.delivered_on|d) ~ ' by ' ~ inv.delivered_by ~ '. Click to mark NOT delivered.' if inv.delivered_on else 'Click when the goods have been delivered' }}"
     {% if inv.delivered_on %}onclick="return confirm('Mark this invoice as NOT delivered?')"{% endif %}>
     {{ icon('check' if inv.delivered_on else 'clock', 16) }} <span>{{ 'Delivered ' ~ (inv.delivered_on|d)[:6] if inv.delivered_on else 'Not delivered' }}</span></button>
+  {% set _st = stage_of(inv) %}<button class="tb {{ ['warn', 'info', 'ok'][_st] }}" form="subform" title="{{ ['Click when the bill is made', 'Bill done ' ~ (inv.billed_on|d) ~ '. Click when the bill is submitted', 'Bill submitted ' ~ (inv.submitted_on|d) ~ '. Click to clear'][_st] }}"
+    {% if _st == 2 %}onclick="return confirm('Clear the bill status?')"{% endif %}>
+    {{ icon('check' if _st else 'clock', 16) }} <span>{{ ['Bill not done', 'Bill done ' ~ (inv.billed_on|d)[:6], 'Bill submitted ' ~ (inv.submitted_on|d)[:6]][_st] }}</span></button>
   <details class="tb-menu"><summary class="tb">{{ icon('list', 16) }} <span>Statement</span></summary>
     <div class="menu r">
       <a target="_blank" href="{{ url_for('sales.statement_pdf', cid=inv.customer_id, **{'from': '2000-01-01', 'to': today, 'details': '1'}) }}">{{ icon('pdf', 14) }} All activity · PDF</a>
