@@ -9,6 +9,7 @@
     <div></div>
     <label>Item code (typed on invoices)<input name="code" value="{{ v('code') }}" required style="text-transform:uppercase"></label>
     <label>Name<input name="name" value="{{ v('name') }}" required></label>
+    <label title="The code HBL gives this item (the expense code printed on HBL delivery challans). Leave blank if HBL has none.">HBL code / expense code<input name="hbl_code" value="{{ request.form.hbl_code if request.form else (it.hbl_code if it else '') }}" placeholder="e.g. SE00000228" style="text-transform:uppercase"></label>
     <label>Group (e.g. Staplers, Glue sticks)<input name="grp" value="{{ v('grp') }}" list="grplist" placeholder="Type a new group or pick one"></label>
     <datalist id="grplist">{% for g_ in groups %}<option value="{{ g_ }}">{% endfor %}</datalist>
     <label class="wide">Description (printed on invoice)<input name="description" value="{{ v('description') }}"></label>

@@ -37,6 +37,13 @@ def create_app(test_config=None):
         app.config.update(test_config)
     os.makedirs(app.config["PDF_DIR"], exist_ok=True)
     db.init_db(app.config["DATABASE"])
+    if not test_config or test_config.get("LIST_HBL_ITEMS", True):
+        with app.app_context():
+            from .hbl import list_hbl_items
+            try:
+                list_hbl_items()
+            except Exception:  # noqa: BLE001 - the item list is a convenience; never stop the ERP from starting
+                pass
     app.teardown_appcontext(db.close_db)
     if not test_config and os.environ.get("ERP_NO_AUTO_BACKUP") != "1":
         from .backup import start_auto_backup

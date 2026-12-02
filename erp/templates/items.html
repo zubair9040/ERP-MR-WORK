@@ -15,8 +15,9 @@
 {% if can('items.edit') %}<div class="grp-bar" id="grpbar"><b id="grpn">0</b> ticked · put them in group
   <input name="grp" list="grplist2" placeholder="e.g. Staplers" style="width:180px"><datalist id="grplist2">{% for g_ in groups %}<option value="{{ g_ }}">{% endfor %}</datalist>
   <button class="btn small">Set group</button> <span class="muted" style="font-size:12px">(leave empty to remove the group)</span></div>{% endif %}
-<div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Name</th><th>Group</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th><th></th></tr>
+<div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Name</th><th>HBL code</th><th>Group</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th><th></th></tr>
 {% for it in rows %}<tr>{% if can('items.edit') %}<td><input type="checkbox" name="iid" value="{{ it.id }}" class="tick"></td>{% endif %}<td><b>{{ it.code }}</b></td><td>{{ it.name }}{% if not it.active %} <span class="tag">inactive</span>{% endif %}</td>
+  <td class="muted">{{ it.hbl_code or '' }}</td>
   <td>{% if it.grp %}<a class="role-pill" href="?group={{ it.grp|urlencode }}">{{ it.grp }}</a>{% endif %}</td>
   <td>{{ it.description }}</td><td class="muted">{{ kinds.get(it.kind, it.kind) }}</td><td>{{ it.unit }}</td>
   <td class="n">{% if it.kind == 'discount' %}{{ '%g'|format(it.percent) }}%{% elif it.kind == 'subtotal' %}{% else %}{{ it.price|rate }}{% endif %}</td>

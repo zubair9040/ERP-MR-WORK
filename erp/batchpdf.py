@@ -63,7 +63,8 @@ def collect(ids):
                  LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE i.id IN ({marks}) ORDER BY i.date, i.number""", list(ids))
     out = []
     for r in rows:
-        lines = q("SELECT * FROM invoice_lines WHERE invoice_id = ? AND kind != 'subtotal' ORDER BY sort", (r["id"],))
+        lines = q("""SELECT l.*, COALESCE(it.hbl_code, '') AS hcode FROM invoice_lines l LEFT JOIN items it ON it.id = l.item_id
+                     WHERE l.invoice_id = ? AND l.kind != 'subtotal' ORDER BY l.sort""", (r["id"],))
         rate = r["tax_rate"] or 0
         addr = (r["deliver_to"] or "").strip() or r["hbl_loc"] or " ".join(v for v in (r["bname"], r["baddress"]) if v) or r["caddress"] or ""
         out.append({"inv": r, "lines": lines, "dc": r["hbl_dc"] or r["number"], "req": r["hbl_req"] or r["ref_no"] or "",
@@ -175,13 +176,13 @@ class Doc:
             self.text(x0, ay + 0.6, contacts, "Helvetica", 6.8, color=SOFT)
         right = RM
         if qr:
-            self.qr(RM - 25, 8, 25, qr, f"INV {number}")
+            self.qr(RM - 25, 8, 25, qr)
             right = RM - 28
         self.text(right, 9, title, "Helvetica-Bold", 19, "r", color=self.accent)
         if number != "":
             self.text(right, 19.5, f"No. {number}", "Helvetica-Bold", 11, "r")
         if date:
-            self.text(right, 25.5, date, "Helvetica", 8.5, "r", color=SOFT)
+            self.text(right, 25.3, date, "Helvetica-Bold", 10.5, "r")
         self.hline(LM, RM, 39, 1.2, self.accent)
 
     def qr(self, xmm, ytop, size_mm, url, caption=""):
@@ -219,7 +220,7 @@ class Doc:
             self.text(LM + 16.5, y, str(person).upper(), "Helvetica-Bold", 8.8)
         return h
 
-    def keybox(self, ytop, rows, x=None, width=None):
+    def keybox(self, ytop, rows, x=None, width=None, bold_first=False):
         """The key box (INVOICE #, DC #, PO # ...): coloured labels, bold values, cell lines. Returns its height."""
         x = (LM + 116) if x is None else x
         width = (RM - x) if width is None else width
@@ -231,7 +232,7 @@ class Doc:
             if n % 2 == 0:
                 self.rect(x + 0.3, yy + 0.3, width - 0.6, rh - 0.3, fill=self.tint2)
             self.text(x + 2.5, yy + 1.35, k, "Helvetica-Bold", 7, color=self.accent)
-            self.text(x + width - 2.5, yy + 1.1, v, "Helvetica-Bold", 9, "r")
+            self.text(x + width - 2.5, yy + 1.0, v, "Helvetica-Bold", 10.5 if (bold_first and n == 0) else 9, "r")
             if n:
                 self.hline(x, x + width, yy, 0.3, _mix(self.accent, 0.6))
         return h
@@ -356,7 +357,7 @@ def bill_pages(doc, d):
     for pn, idx in enumerate(pages, 1):
         doc.header("BILL", inv["number"], _dmy(inv["date"]), url)
         lh = doc.party(43, "BILL TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"])
-        rh_ = doc.keybox(43, [("INVOICE #", inv["number"]), ("DC #", d["dc"]), ("PO #", _po_for_bill(doc, d)), ("REQ #", d["req"]), ("BR. CODE #", d["cc"])])
+        rh_ = doc.keybox(43, [("DATE", _dmy(inv["date"])), ("INVOICE #", inv["number"]), ("DC #", d["dc"]), ("PO #", _po_for_bill(doc, d)), ("REQ #", d["req"]), ("BR. CODE #", d["cc"])], bold_first=True)
         y = doc.table(_after_info(doc, 43, lh, rh_) if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
         if pn == len(pages):
             ex, gst, net = inv["subtotal"], inv["tax"], inv["total"]
@@ -372,7 +373,7 @@ def bill_pages(doc, d):
 
 def dc_pages(doc, d):
     inv = d["inv"]
-    rows = [[f"{l['qty']:g}" if l["qty"] is not None else "", l["unit"] or "", l["description"] or "", l["code"] or ""] for l in d["lines"] if l["percent"] is None]
+    rows = [[f"{l['qty']:g}" if l["qty"] is not None else "", l["unit"] or "", l["description"] or "", l["hcode"] or ""] for l in d["lines"] if l["percent"] is None]
     widths, head = [9, 9, 60, 22], ["DENO", "UNIT", "NAME OF ITEMS", "EXP CODE"]
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 4)
     top = 76
@@ -381,7 +382,7 @@ def dc_pages(doc, d):
     for pn, idx in enumerate(pages, 1):
         doc.header("DELIVERY CHALLAN", d["dc"], _dmy(inv["date"]), url)
         lh = doc.party(43, "DELIVER TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"])
-        rh_ = doc.keybox(43, [("DC #", d["dc"]), ("INVOICE #", inv["number"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH / COST CODE", d["cc"])])
+        rh_ = doc.keybox(43, [("DATE", _dmy(inv["date"])), ("DC #", d["dc"]), ("INVOICE #", inv["number"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH / COST CODE", d["cc"])], bold_first=True)
         doc.table(_after_info(doc, 43, lh, rh_) if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "c", "l", "l"], bold_cols=(0, 2, 3))
         for lab, x0, wline in (("COURIER ID", LM, 40), ("Parcel Count", 82, 24), ("Dispatch Date", 148, 36)):
             doc.text(x0, 268, lab, "Helvetica-Bold", 7.5, color=doc.accent)
@@ -433,7 +434,7 @@ def item_pages(doc, items, ref=""):
             if l["percent"] is not None:
                 key = ("", "Discount", "", 0, rate)
             else:
-                key = (l["code"] or "", l["description"] or "", l["unit"] or "", l["rate"], rate)
+                key = (l["hcode"] or "", l["description"] or "", l["unit"] or "", l["rate"], rate)
             m = merged.setdefault(key, {"code": key[0], "name": key[1], "unit": key[2], "price": key[3], "rate": key[4], "qty": 0.0, "amt": 0})
             m["qty"] += l["qty"] or 0
             m["amt"] += l["amount"]

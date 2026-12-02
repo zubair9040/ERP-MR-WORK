@@ -412,9 +412,11 @@ def item_form(item_id=None):
         if it:
             x("""UPDATE items SET code=?, name=?, description=?, unit=?, price=?, kind=?, percent=?, active=?, reorder_level=?,
                  opening_cost=?, barcode=?, location=?, pcs_per_ctn=?, grp=? WHERE id=?""", vals + (item_id,))
+            x("UPDATE items SET hbl_code = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), item_id))
         else:
-            x("""INSERT INTO items (code, name, description, unit, price, kind, percent, active, reorder_level,
+            new_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, active, reorder_level,
                  opening_cost, barcode, location, pcs_per_ctn, grp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
+            x("UPDATE items SET hbl_code = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), new_id))
         commit()
         flash("Item saved.", "ok")
         return redirect(url_for("sales.items"))

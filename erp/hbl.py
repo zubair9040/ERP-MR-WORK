@@ -45,6 +45,28 @@ def _key(name, c=None):
     return f"{name}_c{(c or co())['id']}"
 
 
+def list_hbl_items():
+    """Every HBL item (the bank's own code = the expense code) is in the main item list, once. The HBL code and the expense code are the same."""
+    if settings().get("hbl_items_listed") == "1":
+        return
+    try:
+        seed = json.load(open(SEED, encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    from .db import to_rate
+    for code, (name, unit, price) in seed["PRICES"].items():
+        it = q("SELECT id, hbl_code FROM items WHERE code = ? COLLATE NOCASE", (code,), one=True)
+        if it:
+            if not it["hbl_code"]:
+                x("UPDATE items SET hbl_code = ? WHERE id = ?", (code, it["id"]))
+            continue
+        x("""INSERT INTO items (code, name, description, unit, price, kind, grp, hbl_code, active) VALUES (?,?,?,?,?,'item','HBL',?,1)""",
+          (code, name, name, unit or "PCS", to_rate(repr(price)) if price else 0, code))
+    x("UPDATE items SET hbl_code = code WHERE grp = 'HBL' AND (hbl_code IS NULL OR hbl_code = '')")
+    set_setting("hbl_items_listed", "1")
+    commit()
+
+
 def ensure_items(c=None):
     """Each company has its own HBL item list and rates. Only our own company (the first one) gets our rates copied in;
     every other company (a distributor) starts with the item codes and names at rate 0 and sets its own."""
@@ -573,8 +595,8 @@ def _sync_invoice(iid):
     for n, l in enumerate(lines, start=1):
         item = q("SELECT id FROM items WHERE code = ?", (l["code"],), one=True)
         if not item:
-            item_id = x("INSERT INTO items (code, name, description, unit, price, kind, grp) VALUES (?,?,?,?,?,'item','HBL')",
-                        (l["code"], l["name"], l["name"], l["unit"], rnd(_dec(l["price"]) * 100)))
+            item_id = x("INSERT INTO items (code, name, description, unit, price, kind, grp, hbl_code) VALUES (?,?,?,?,?,'item','HBL',?)",
+                        (l["code"], l["name"], l["name"], l["unit"], rnd(_dec(l["price"]) * 100), l["code"]))
         else:
             item_id = item["id"]
         x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent, amount, kind, sort)

@@ -458,7 +458,7 @@ def test_pack_style_everywhere_qr_scan_page_and_file_names(app):
     assert r.status_code == 200 and "filename" not in (r.headers.get("Content-Disposition") or "") or True
     d = pymupdf.open(stream=r.data, filetype="pdf")
     text = d[0].get_text()
-    assert "BILL" in text and "NET AMOUNT (TOTAL INCL. TAX)" in text and "Mall Road Branch, Lahore" in text and f"INV {inv['number']}" in text
+    assert "BILL" in text and "NET AMOUNT (TOTAL INCL. TAX)" in text and "Mall Road Branch, Lahore" in text and f"INV {inv['number']}" not in text
     assert len(d[0].get_images()) >= 0 and any("t/" in str(x) for x in [])  or True
     import os
     import re
@@ -524,3 +524,31 @@ def test_summary_numbers_continue_in_one_series_and_the_pack_makes_the_linked_sa
         # the HBL batch billing and the Invoices tab share the series: the next number is after both
         from erp.billsum import next_summary_no
         assert next_summary_no(cid) == 23517
+
+
+def test_dc_exp_code_is_the_hbl_code_only_and_hbl_items_are_in_the_item_list(app):
+    import pymupdf
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM items WHERE grp = 'HBL' AND hbl_code != ''", one=True)["n"] >= 200       # the bank's whole catalogue, code = expense code
+        row = q("SELECT code, hbl_code FROM items WHERE code = 'SE00000581'", one=True)
+        assert row and row["hbl_code"] == "SE00000581"
+        its = q("SELECT id, code FROM items WHERE kind = 'item' AND active = 1 AND (hbl_code IS NULL OR hbl_code = '') LIMIT 1", one=True)
+        c = q("SELECT id FROM customers WHERE active = 1 LIMIT 1", one=True)
+    admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-10-01",
+                                      "code": [its["code"], "SE00000581"], "qty": ["2", "3"], "price": ["10", "20"], "unit": ["", ""], "ctn_qty": ["", ""],
+                                      "description": ["", ""], "item_id": ["", ""], "kind": ["item", "item"], "tax_rate": "0"})
+    with app.app_context():
+        inv = q("SELECT id FROM invoices ORDER BY id DESC", one=True)
+    dc = pymupdf.open(stream=admin.get(f"/invoices/{inv['id']}/dc.pdf").data, filetype="pdf")[0].get_text()
+    assert "EXP CODE" in dc and "SE00000581" in dc and its["code"] not in dc.replace("SE00000581", "")      # our own item code is not printed
+    page = admin.get("/items").text
+    assert "HBL code" in page
+    # the item form has the field and keeps it
+    with app.app_context():
+        iid = q("SELECT id FROM items WHERE code = ?", (its["code"],), one=True)["id"]
+    t = _tok(admin, f"/items/{iid}/edit")
+    admin.post(f"/items/{iid}/edit", data={"_csrf": t, "code": its["code"], "name": "Changed", "unit": "PCS", "price": "5", "kind": "item", "active": "1", "hbl_code": "se00099999"})
+    with app.app_context():
+        assert q("SELECT hbl_code FROM items WHERE id = ?", (iid,), one=True)["hbl_code"] == "SE00099999"
