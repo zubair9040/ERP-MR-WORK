@@ -9,13 +9,14 @@
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isNaN(n) ? 0 : n; };
   const fmt = n => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const COLS = ['qty', 'unit', 'ctn_qty', 'code', 'description', 'price'];
+  const COLS = ['qty', 'po_qty', 'unit', 'ctn_qty', 'code', 'description', 'price'];
 
   function addRow(d, before) {
     d = d || {};
     const tr = document.createElement('tr');
     tr.innerHTML =
       `<td><input name="qty" class="r" value="${esc(d.qty)}" inputmode="decimal"></td>` +
+      `<td class="c-poq"><input name="po_qty" class="r" value="${esc(d.po_qty)}" inputmode="decimal" title="Quantity the customer's PO asks for"></td>` +
       `<td><input name="unit" value="${esc(d.unit)}"></td>` +
       `<td><input name="ctn_qty" value="${esc(d.ctn_qty)}"></td>` +
       `<td><input name="code" list="itemcodes" value="${esc(d.code)}" class="code"></td>` +
@@ -63,7 +64,7 @@
 
   // copy / paste a line
   let clip = null;
-  const rowData = tr => ({ qty: tr.querySelector('[name=qty]').value, unit: tr.querySelector('[name=unit]').value, ctn_qty: tr.querySelector('[name=ctn_qty]').value,
+  const rowData = tr => ({ qty: tr.querySelector('[name=qty]').value, po_qty: tr.querySelector('[name=po_qty]').value, unit: tr.querySelector('[name=unit]').value, ctn_qty: tr.querySelector('[name=ctn_qty]').value,
     code: tr.querySelector('[name=code]').value, description: tr.querySelector('[name=description]').value, price: tr.querySelector('[name=price]').value,
     item_id: tr.querySelector('[name=item_id]').value, kind: tr.querySelector('[name=kind]').value });
   function copyRow(tr) {
@@ -240,4 +241,12 @@
   if (numField) numField.addEventListener('input', () => { numField.dataset.touched = '1'; });
   loadCustomer();
   if (!cust.value) cust.focus();
+})();
+
+// the PO QTY column appears as soon as a PO number is typed
+(function () {
+  const po = document.querySelector('[name=po_no]'), grid = document.getElementById('grid');
+  if (!po || !grid) return;
+  const sync = () => grid.classList.toggle('showpoq', !!po.value.trim() || [...grid.querySelectorAll('[name=po_qty]')].some(i => i.value.trim()));
+  po.addEventListener('input', sync); sync();
 })();

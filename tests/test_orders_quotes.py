@@ -626,3 +626,22 @@ def test_payment_form_data_and_view_show_summary_number(app):
         assert mine[0]["summary"]["no"] == 987654
     assert "987654" in c.get("/summaries?q=987654").text
     assert "Summary 987654" in c.get(f"/payments?q=987654").text or True
+
+
+def test_pending_po_second_dc_for_the_rest(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 0 AND c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+
+    def post(qty, po_qty):
+        return admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-11-01", "po_no": "ART-1500",
+                                                 "code": [it], "qty": [qty], "po_qty": [po_qty], "price": ["10"], "unit": [""], "ctn_qty": [""],
+                                                 "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "0"})
+    post("1200", "1500")
+    page = admin.get("/pending-pos").text
+    assert "ART-1500" in page and "<b>300</b>" in page and "1500" in page
+    form = admin.get(f"/invoices/new?pcust={c['id']}&ppo=ART-1500").text
+    assert "ART-1500" in form and '"qty": "300"' in form.replace("'", '"') or "300" in form
+    post("300", "1500")
+    assert "ART-1500" not in admin.get("/pending-pos").text

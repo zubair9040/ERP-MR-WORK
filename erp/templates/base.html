@@ -41,6 +41,7 @@
       <div class="navhead">Sales</div>
       {% if can('customers.view') %}<a href="{{ url_for('sales.customers') }}" class="{{ 'on' if ep.startswith('sales.customer') }}">{{ icon('users') }}<span>Customers</span></a>{% endif %}
       {% if can('invoices.view') %}<a href="{{ url_for('sales.invoices') }}" class="{{ 'on' if ep.startswith('sales.invoice') }}">{{ icon('invoice') }}<span>Invoices</span></a>{% endif %}
+      {% if can('invoices.view') %}<a href="{{ url_for('sales.pending_pos') }}" class="{{ 'on' if ep == 'sales.pending_pos' }}">{{ icon('list') }}<span>Pending POs</span></a>{% endif %}
       {% if can('orders.view') or can('orders.create') %}{% set oc = orders_pending() if can('orders.approve') else 0 %}<a href="{{ url_for('orders.index') }}" class="{{ 'on' if ep.startswith('orders.') }}">{{ icon('list') }}<span>Orders</span><em class="nav-badge" id="orders-badge" {% if not oc %}style="display:none"{% endif %}>{{ oc }}</em></a>{% endif %}
       {% if can('quotes.view') %}<a href="{{ url_for('quotes.index') }}" class="{{ 'on' if ep.startswith('quotes.') }}">{{ icon('tag') }}<span>Quotations</span></a>{% endif %}
       {% if can('invoices.view') %}<a href="{{ url_for('po.index') }}" class="{{ 'on' if ep.startswith('po.') }}">{{ icon('layers') }}<span>PO batch billing</span></a>{% endif %}

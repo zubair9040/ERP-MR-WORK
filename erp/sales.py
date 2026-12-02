@@ -530,7 +530,7 @@ def invoices():
                            open_total=sum(r["open"] for r in out))
 
 
-LINE_FIELDS = ("qty", "unit", "ctn_qty", "code", "description", "price", "item_id", "kind")
+LINE_FIELDS = ("qty", "po_qty", "unit", "ctn_qty", "code", "description", "price", "item_id", "kind")
 
 
 def _form_lines(f):
@@ -554,6 +554,7 @@ def _read_lines(f):
         kind = it["kind"] if it else "item"
         try:
             qty = parse_qty(row["qty"])
+            po_qty = parse_qty(row["po_qty"]) if str(row["po_qty"]).strip() else None
             rate, percent = parse_price(row["price"])
         except ValueError as e:
             raise ValueError(f"Line {n}: {e}")
@@ -562,7 +563,7 @@ def _read_lines(f):
         elif kind == "discount" and percent is None and not rate:
             percent = it["percent"]
         lines.append({"item_id": it["id"] if it else None, "code": code, "description": row["description"].strip(),
-                      "unit": row["unit"].strip(), "ctn_qty": row["ctn_qty"].strip(), "qty": qty, "rate": rate,
+                      "unit": row["unit"].strip(), "ctn_qty": row["ctn_qty"].strip(), "qty": qty, "po_qty": po_qty, "rate": rate,
                       "percent": percent, "kind": "subtotal" if kind == "subtotal" else (
                           "discount" if percent is not None else kind), "sort": n})
     compute(lines)
@@ -572,7 +573,7 @@ def _read_lines(f):
 def _grid_rows(iid):
     rows = []
     for l in q("SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY sort", (iid,)):
-        rows.append({"qty": qty_text(l), "unit": l["unit"] or "", "ctn_qty": l["ctn_qty"] or "",
+        rows.append({"qty": qty_text(l), "po_qty": "" if l["po_qty"] is None else f"{l['po_qty']:g}", "unit": l["unit"] or "", "ctn_qty": l["ctn_qty"] or "",
                      "code": l["code"] or "", "description": l["description"] or "", "price": price_text(l),
                      "item_id": l["item_id"] or "", "kind": l["kind"] or "item"})
     return rows
@@ -746,8 +747,8 @@ def invoice_form(iid=None):
                        :branch_id, :batch_id, :courier, :tracking_no, :delivery_mode, :contact_person, :contact_phone, :deliver_to)""",
                     {**vals, "uid": g.user["id"], "co": co["id"]})
         for l in lines:
-            x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent,
-                 amount, kind, sort) VALUES (:iid, :item_id, :code, :description, :unit, :ctn_qty, :qty, :rate,
+            x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, po_qty, rate, percent,
+                 amount, kind, sort) VALUES (:iid, :item_id, :code, :description, :unit, :ctn_qty, :qty, :po_qty, :rate,
                  :percent, :amount, :kind, :sort)""", {**l, "iid": iid})
         if co["gst_registered"]:       # customer-wise prices belong to the GST firms; the non-GST firm sells at catalogue price less a discount
             for l in lines:
@@ -790,12 +791,60 @@ def invoice_form(iid=None):
     if b:
         start.update(customer_id=str(b["customer_id"]), po_no=b["po_no"], batch_id=b["id"],
                      branch_id=request.args.get("branch", type=int) or "")
+    pcid, ppo = request.args.get("pcust", type=int), (request.args.get("ppo") or "").strip()
+    if pcid and ppo and q("SELECT 1 FROM customers WHERE id = ?", (pcid,)):
+        get_customer(pcid)
+        start.update(customer_id=str(pcid), po_no=ppo)
+        rows = [{"qty": f"{p['pending']:g}", "po_qty": f"{p['ordered']:g}", "unit": p["unit"] or "", "ctn_qty": "", "code": p["code"] or "", "description": p["description"] or "",
+                 "price": rate_str(p["rate"]) if p["rate"] else "", "item_id": p["item_id"] or "", "kind": "item"} for p in pending_for(pcid, ppo)]
+        return _render_invoice_form(None, rows, start)
     return _render_invoice_form(None, [], start)
 
 
 @bp.route("/invoices/new", methods=["GET", "POST"])
 def invoice_new():
     return invoice_form()
+
+
+def pending_for(cid, po):
+    """Items of a customer's PO with ordered (PO qty typed on the DC) versus delivered (all DCs of that PO): what is still pending."""
+    out = []
+    for r in q("""SELECT l.item_id, l.code, l.description, l.unit, MAX(l.po_qty) AS ordered, SUM(l.qty) AS delivered, MAX(l.rate) AS rate
+                  FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+                  WHERE i.void = 0 AND i.customer_id = ? AND i.po_no = ? AND l.kind = 'item'
+                  GROUP BY COALESCE(l.item_id, 0), l.code, l.description HAVING MAX(COALESCE(l.po_qty, 0)) > 0""", (cid, po)):
+        pend = (r["ordered"] or 0) - (r["delivered"] or 0)
+        if pend > 0.0001:
+            out.append({**dict(r), "pending": pend})
+    return out
+
+
+@bp.route("/pending-pos")
+def pending_pos():
+    """Customer POs that still owe goods: ordered quantity typed on the DC versus everything delivered so far."""
+    where, args = rep_filter()
+    pairs = q(f"""SELECT DISTINCT i.customer_id, i.po_no, c.name AS customer, MIN(i.date) AS first_date, COUNT(DISTINCT i.id) AS dcs
+                  FROM invoices i JOIN customers c ON c.id = i.customer_id JOIN invoice_lines l ON l.invoice_id = i.id
+                  WHERE i.void = 0 AND i.po_no != '' AND l.po_qty > 0 {where}
+                    AND NOT EXISTS (SELECT 1 FROM po_closed pc WHERE pc.customer_id = i.customer_id AND pc.po_no = i.po_no)
+                  GROUP BY i.customer_id, i.po_no ORDER BY first_date""", args)
+    rows = []
+    for p_ in pairs:
+        items = pending_for(p_["customer_id"], p_["po_no"])
+        if items:
+            rows.append({"p": p_, "lines": items, "days": (date.today() - date.fromisoformat(p_["first_date"])).days})
+    return render_template("pending_pos.html", rows=rows)
+
+
+@bp.route("/pending-pos/close", methods=["POST"])
+def pending_po_close():
+    cid, po = request.form.get("customer_id", type=int), (request.form.get("po_no") or "").strip()
+    if cid and po:
+        get_customer(cid)
+        x("INSERT OR REPLACE INTO po_closed (customer_id, po_no, closed_at, closed_by) VALUES (?,?,?,?)", (cid, po, now(), g.user["name"]))
+        commit()
+        flash(f"PO {po} closed: the pending items are cancelled.", "ok")
+    return redirect(url_for("sales.pending_pos"))
 
 
 @bp.route("/invoices/go/<direction>")

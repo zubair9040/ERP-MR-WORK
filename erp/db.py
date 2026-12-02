@@ -295,6 +295,9 @@ CREATE TABLE IF NOT EXISTS item_sales_hist (
 CREATE INDEX IF NOT EXISTS ix_ish_co ON item_sales_hist(company_id, sale_date);
 CREATE INDEX IF NOT EXISTS ix_ish_code ON item_sales_hist(company_id, code);
 
+CREATE TABLE IF NOT EXISTS po_closed (
+  customer_id INTEGER NOT NULL, po_no TEXT NOT NULL, closed_at TEXT, closed_by TEXT DEFAULT '', PRIMARY KEY (customer_id, po_no));
+
 CREATE TABLE IF NOT EXISTS hbl_billing_lines (
   id INTEGER PRIMARY KEY, billing_id INTEGER NOT NULL REFERENCES hbl_billings(id) ON DELETE CASCADE, invoice_id INTEGER NOT NULL,
   code TEXT, name TEXT, unit TEXT, qty REAL, price REAL, tax REAL);
@@ -381,7 +384,7 @@ MIGRATIONS = {
                  ("ctn_count", "TEXT DEFAULT ''"), ("customer_message", "TEXT DEFAULT ''"),
                  ("submitted_on", "TEXT DEFAULT ''"), ("submitted_by", "TEXT DEFAULT ''"), ("billed_on", "TEXT DEFAULT ''"), ("billed_by", "TEXT DEFAULT ''"), ("dispatched_on", "TEXT DEFAULT ''"), ("dispatched_by", "TEXT DEFAULT ''"), ("contact_person", "TEXT DEFAULT ''"), ("contact_phone", "TEXT DEFAULT ''"), ("delivery_mode", "TEXT DEFAULT ''")],
     "invoice_lines": [("unit", "TEXT DEFAULT ''"), ("ctn_qty", "TEXT DEFAULT ''"), ("code", "TEXT DEFAULT ''"),
-                      ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL")],
+                      ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL"), ("po_qty", "REAL")],
     "items": [("hbl_code", "TEXT DEFAULT ''"), ("grp", "TEXT DEFAULT ''"), ("pcs_per_ctn", "REAL DEFAULT 0"), ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL DEFAULT 0"), ("reorder_level", "REAL DEFAULT 0"),
               ("opening_qty", "REAL DEFAULT 0"), ("opening_cost", "INTEGER DEFAULT 0"), ("track_stock", "INTEGER DEFAULT 1"),
               ("barcode", "TEXT DEFAULT ''"), ("location", "TEXT DEFAULT ''")],

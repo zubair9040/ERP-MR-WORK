@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Pending POs{% endblock %}
+{% block content %}
+<div class="card">
+  <h3>Pending POs</h3>
+  <p class="muted">POs where you delivered less than the customer ordered. Type the PO quantity in the <b>PO QTY</b> column when you make the first DC; the ERP counts what is delivered on every DC of that PO and shows the rest here.</p>
+</div>
+{% for r in rows %}
+<div class="card" style="margin-top:12px">
+  <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+    <div><b>{{ r.p.customer }}</b> · PO <b>{{ r.p.po_no }}</b> <span class="muted">· {{ r.p.dcs }} DC{{ 's' if r.p.dcs != 1 }} so far · pending {{ r.days }} days</span></div>
+    <div style="display:flex;gap:8px">
+      <a class="btn" href="{{ url_for('sales.invoice_new', pcust=r.p.customer_id, ppo=r.p.po_no) }}">Make DC for the pending</a>
+      <form method="post" action="{{ url_for('sales.pending_po_close') }}" onsubmit="return confirm('Close this PO? The pending items will be cancelled.')">{{ csrf_field() }}
+        <input type="hidden" name="customer_id" value="{{ r.p.customer_id }}"><input type="hidden" name="po_no" value="{{ r.p.po_no }}"><button class="btn light">Close PO</button></form>
+    </div>
+  </div>
+  <div class="tablewrap"><table><tr><th>Item</th><th class="n">Ordered</th><th class="n">Delivered</th><th class="n">Pending</th></tr>
+    {% for it in r["lines"] %}<tr><td>{{ it.description }}{% if it.code %} <span class="muted">({{ it.code }})</span>{% endif %}</td><td class="n">{{ '%g'|format(it.ordered) }}</td><td class="n">{{ '%g'|format(it.delivered) }}</td><td class="n"><b>{{ '%g'|format(it.pending) }}</b></td></tr>{% endfor %}</table></div>
+</div>
+{% else %}<div class="card" style="margin-top:12px"><p class="muted">No pending POs.</p></div>{% endfor %}
+{% endblock %}

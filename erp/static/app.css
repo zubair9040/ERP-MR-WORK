@@ -601,3 +601,5 @@ th.sortable.desc::after { content: " \25BC"; opacity: .9; color: var(--accent) }
 th .rz { position: absolute; top: 0; right: -3px; width: 8px; height: 100%; cursor: col-resize; z-index: 3; user-select: none }
 th .rz:hover, th .rz:active { background: var(--accent); opacity: .35 }
 table.rzd td { overflow: hidden; text-overflow: ellipsis }
+
+#grid:not(.showpoq) .c-poq { display: none }
