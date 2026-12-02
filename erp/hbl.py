@@ -497,6 +497,8 @@ def _next_billing_numbers(batch_ids=None):
                     s = max(s, int(digits))
                 else:
                     i = max(i, int(digits))
+    from .billsum import next_summary_no
+    s = max(s, next_summary_no(c["id"]) - 1)          # summaries made from the Invoices tab count too
     if c["gst_registered"]:        # the sales tax invoice number is the GST invoice series (MR-50001 ...)
         from .gstinv import next_number as gst_next
         return s + 1 if s else "", gst_next(c["id"])

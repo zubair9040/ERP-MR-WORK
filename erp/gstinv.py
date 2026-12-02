@@ -197,6 +197,32 @@ def save_gst(company_id, date, r0, rows, sub, tax, total, tax_rate, qty_text, de
     return gid
 
 
+def pack_gst(company_id, items, summary, who_id):
+    """The sales tax invoice of a bill pack: reuse the one these exact invoices are already on, else make the next MR- one. Returns the gst_invoices row."""
+    ids = sorted(d["inv"]["id"] for d in items)
+    marks = ",".join("?" * len(ids))
+    for r in q(f"SELECT DISTINCT l.gst_id FROM gst_invoice_links l JOIN gst_invoices g ON g.id = l.gst_id WHERE g.void = 0 AND l.invoice_id IN ({marks})", ids):
+        have = sorted(c["invoice_id"] for c in q("SELECT invoice_id FROM gst_invoice_links WHERE gst_id = ?", (r["gst_id"],)))
+        if have == ids:
+            x("UPDATE bill_summaries SET gst_id = ? WHERE id = ?", (r["gst_id"], summary["id"]))
+            commit()
+            return q("SELECT * FROM gst_invoices WHERE id = ?", (r["gst_id"],), one=True)
+    if summary["gst_id"]:
+        old = q("SELECT * FROM gst_invoices WHERE id = ? AND void = 0", (summary["gst_id"],), one=True)
+        if old:
+            return old
+    i0 = items[0]["inv"]
+    sub, tax = sum(d["inv"]["subtotal"] for d in items), sum(d["inv"]["tax"] for d in items)
+    rate = items[0]["tax_rate"] or (18.0 if tax else 0.0)
+    ntn, gst_no = buyer_defaults(i0["customer_id"], i0["cname"])
+    r0 = {"customer_id": i0["customer_id"], "cname": i0["cname"], "caddress": i0["caddress"] or "", "cphone": i0["cphone"] or "", "cwhatsapp": i0["cwa"] or ""}
+    pos = ", ".join(sorted({d["po"] for d in items if d["po"]}))
+    gid = save_gst(company_id, today(), r0, [{"id": i} for i in ids], sub, tax, sub + tax, rate, "1 LOT", "STATIONERY ITEMS", ntn, gst_no, pos, f"Summary {summary['number']}", uid=who_id)
+    x("UPDATE bill_summaries SET gst_id = ? WHERE id = ?", (gid, summary["id"]))
+    commit()
+    return q("SELECT * FROM gst_invoices WHERE id = ?", (gid,), one=True)
+
+
 @bp.route("/new", methods=["GET", "POST"])
 def new():
     comps = gst_companies()

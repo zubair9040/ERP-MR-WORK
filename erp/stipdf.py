@@ -29,11 +29,14 @@ def _dmy(iso):
         return str(iso or "")
 
 
-def sales_tax_invoice(path, gi, number, s):
+def sales_tax_invoice(path, gi, number, s, label=""):
     """gi = the gst_invoices row, number = 'MR-50001', s = the issuing company's settings (name, address, phone, NTN, GST no)."""
     c = canvas.Canvas(path, pagesize=A4)
     c.setTitle(f"Sales Tax Invoice {number}")
     CW = W - 2 * M
+    if label:
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(M, H - M + 1 * mm, label)
     # Original / Duplicate tick box (top right)
     bx, by, bw = W - M - 32 * mm, H - M - 12 * mm, 32 * mm
     c.setLineWidth(0.8)

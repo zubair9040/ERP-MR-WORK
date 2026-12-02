@@ -407,7 +407,9 @@ def test_ticked_invoices_print_as_bills_dcs_slips_and_summaries_and_bulk_marks(a
     import pymupdf
     admin = _client(app, "admin", "admin12345")
     with app.app_context():
-        ids = [r["id"] for r in q("SELECT i.id FROM invoices i WHERE i.void = 0 AND EXISTS (SELECT 1 FROM invoice_lines l WHERE l.invoice_id = i.id AND l.kind = 'item') ORDER BY i.id DESC LIMIT 5")]
+        ids = [r["id"] for r in q("""SELECT i.id FROM invoices i WHERE i.void = 0 AND EXISTS (SELECT 1 FROM invoice_lines l WHERE l.invoice_id = i.id AND l.kind = 'item')
+                                    AND i.company_id = (SELECT company_id FROM companies c2 JOIN invoices i2 ON i2.company_id = c2.id WHERE c2.gst_registered = 1 GROUP BY c2.id HAVING COUNT(*) >= 5 LIMIT 1)
+                                    ORDER BY i.id DESC LIMIT 5""")]
     assert len(ids) == 5
     page = admin.get("/invoices").text
     assert 'class="selck"' in page and "Address slips" in page and "Branch summary" in page and "Item summary" in page
@@ -419,9 +421,9 @@ def test_ticked_invoices_print_as_bills_dcs_slips_and_summaries_and_bulk_marks(a
         return pymupdf.open(stream=r.data, filetype="pdf")
     assert len(pdf("slips")) == 5 and len(pdf("dcs")) >= 5 and len(pdf("invoices")) >= 5
     assert len(pdf("summary")) == 1 and len(pdf("items")) == 1
-    assert len(pdf("all")) >= 7              # summary + item summary + a bill for every invoice
+    assert len(pdf("pack")) >= 9              # 2 summaries + 2 sales tax invoices (GST companies) + item summary + a bill for every invoice
     text = pdf("invoices")[0].get_text()
-    assert "NET AMOUNT (TOTAL INCL. TAX)" in text and "SUB TOTAL (TAX ITEMS )" in text           # the totals box at the end, like the HBL pack
+    assert "NET AMOUNT (TOTAL INCL. TAX)" in text and "SUB TOTAL (TAX ITEMS)" in text           # the totals box at the end, like the HBL pack
     assert "DELIVERY CHALLAN" in pdf("dcs")[0].get_text()
     # nothing ticked / unknown kind
     assert admin.post("/invoices/print", data={"_csrf": t, "what": "invoices"}, follow_redirects=True).status_code == 200
@@ -480,3 +482,45 @@ def test_pack_style_everywhere_qr_scan_page_and_file_names(app):
     # the old designs are still there to choose, and the template list offers the pack style
     assert "HBL pack style" in admin.get("/print-designer/templates").text
     assert admin.get(f"/print-designer/templates/pack.pdf?doc=dc&co={inv['company_id']}").status_code == 200
+
+
+def test_summary_numbers_continue_in_one_series_and_the_pack_makes_the_linked_sales_tax_invoice(app):
+    import pymupdf
+    from erp.db import commit, set_setting, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("DELETE FROM hbl_billing_lines")
+        x("DELETE FROM hbl_billings")                                          # other tests billed HBL POs: start this one clean
+        x("DELETE FROM bill_summary_invoices")
+        x("DELETE FROM bill_summaries")
+        x("DELETE FROM gst_invoice_links")
+        x("DELETE FROM gst_invoices")
+        gst_co = q("SELECT company_id FROM companies c2 JOIN invoices i2 ON i2.company_id = c2.id WHERE c2.gst_registered = 1 GROUP BY c2.id HAVING COUNT(*) >= 6 LIMIT 1", one=True)
+        cid = q("SELECT c2.id FROM companies c2 JOIN invoices i2 ON i2.company_id = c2.id WHERE c2.gst_registered = 1 GROUP BY c2.id HAVING COUNT(*) >= 6 LIMIT 1", one=True)["id"]
+        set_setting(f"hbl_next_sumno_c{cid}", "23515")                       # the old HBL record ends at 23514
+        commit()
+        ids = [r["id"] for r in q("SELECT id FROM invoices WHERE void = 0 AND company_id = ? ORDER BY id DESC LIMIT 6", (cid,))]
+    t = _tok(admin, "/invoices")
+
+    def pdf(what, sel):
+        r = admin.post("/invoices/print", data={"_csrf": t, "what": what, "inv": [str(i) for i in sel]})
+        assert r.status_code == 200 and r.data[:4] == b"%PDF", what
+        return pymupdf.open(stream=r.data, filetype="pdf")
+    first = pdf("summary", ids[:3])
+    assert "23515" in first[0].get_text()                                   # continues the old numbers
+    assert "23515" in pdf("items", ids[:3])[0].get_text()                   # the item summary carries the same number
+    assert "23515" in pdf("summary", ids[:3])[0].get_text()                 # same invoices again = same summary number
+    assert "23516" in pdf("summary", ids[3:])[0].get_text()                 # other invoices = the next number
+    assert "23515" in admin.get("/invoices").text and "23516" in admin.get("/invoices").text      # shown in the list (Summary column)
+    pk = pdf("pack", ids[:3])
+    txt = "\n".join(p.get_text() for p in pk)
+    assert "SALES TAX INVOICE" in txt and "MR-50001" in txt and "CUSTOMER COPY" in txt and "OFFICE COPY" in txt and "ITEM SUMMARY" in txt and "BILL" in txt
+    with app.app_context():
+        gi = q("SELECT * FROM gst_invoices", one=True)
+        assert gi["number"] == 50001 and q("SELECT COUNT(*) AS n FROM gst_invoice_links WHERE gst_id = ?", (gi["id"],), one=True)["n"] == 3
+    pdf("pack", ids[:3])                                                       # printing the pack again keeps ONE GST invoice
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM gst_invoices", one=True)["n"] == 1
+        # the HBL batch billing and the Invoices tab share the series: the next number is after both
+        from erp.billsum import next_summary_no
+        assert next_summary_no(cid) == 23517

@@ -269,6 +269,13 @@ CREATE TABLE IF NOT EXISTS gst_invoice_links (
   gst_id INTEGER NOT NULL REFERENCES gst_invoices(id) ON DELETE CASCADE, invoice_id INTEGER NOT NULL, PRIMARY KEY (gst_id, invoice_id));
 CREATE INDEX IF NOT EXISTS ix_gstlink_inv ON gst_invoice_links(invoice_id);
 
+CREATE TABLE IF NOT EXISTS bill_summaries (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, number INTEGER NOT NULL, date TEXT, gst_id INTEGER, created_by INTEGER, created_at TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_billsum_no ON bill_summaries(company_id, number);
+CREATE TABLE IF NOT EXISTS bill_summary_invoices (
+  summary_id INTEGER NOT NULL REFERENCES bill_summaries(id) ON DELETE CASCADE, invoice_id INTEGER NOT NULL, PRIMARY KEY (summary_id, invoice_id));
+CREATE INDEX IF NOT EXISTS ix_billsum_inv ON bill_summary_invoices(invoice_id);
+
 CREATE TABLE IF NOT EXISTS hbl_hist_summaries (
   company_id INTEGER NOT NULL, sno INTEGER NOT NULL, date TEXT, nbills INTEGER, excl REAL, gst REAL, net REAL, bankinv TEXT, po TEXT,
   paid_date TEXT, paid_amt REAL, bal REAL, status TEXT, PRIMARY KEY (company_id, sno));

@@ -457,7 +457,9 @@ def invoices():
     if parse_date(a.get("to")):
         where += " AND i.date <= :to"
         args["to"] = a["to"]
-    rows = q(f"""SELECT i.*, c.name AS customer, r.code AS rep_code, hd.dc_no AS hbl_dc, hd.po_no AS hbl_po FROM invoices i
+    rows = q(f"""SELECT i.*, c.name AS customer, r.code AS rep_code, hd.dc_no AS hbl_dc, hd.po_no AS hbl_po,
+                 COALESCE((SELECT bs.number FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id = i.id ORDER BY bs.id DESC LIMIT 1),
+                          (SELECT CAST(bl.sumno AS INTEGER) FROM hbl_billing_lines l JOIN hbl_billings bl ON bl.id = l.billing_id WHERE l.invoice_id = i.id ORDER BY bl.id DESC LIMIT 1)) AS summary_no FROM invoices i
                  JOIN customers c ON c.id = i.customer_id LEFT JOIN reps r ON r.id = i.rep_id LEFT JOIN hbl_dcs hd ON hd.invoice_id = i.id
                  WHERE 1 = 1 {where} ORDER BY i.date DESC, i.number DESC LIMIT 500""", args)
     cache, out = {}, []
@@ -1001,12 +1003,13 @@ def bulk_submitted():
 
 @bp.route("/invoices/print", methods=["POST"])
 def invoices_print():
-    """Ticked invoices as one PDF in the HBL pack page style: bills (with the totals box), delivery challans, address slips, summary, item summary."""
+    """Ticked invoices as one PDF in the HBL pack page style. Summary / item summary / the bill pack take the next summary number (the same series the
+    HBL batch billing uses); the pack also makes the linked sales tax invoice (MR- number) for GST companies."""
     from flask import Response
-    from . import batchpdf
+    from . import batchpdf, billsum, gstinv
     from .companies import co_images, co_settings
     what = request.form.get("what")
-    if what not in ("invoices", "dcs", "slips", "summary", "items", "all"):
+    if what not in ("invoices", "dcs", "slips", "summary", "items", "pack"):
         abort(400)
     ids = _ticked_ids()
     if not ids:
@@ -1016,16 +1019,38 @@ def invoices_print():
         flash("Tick at most 400 invoices at a time.", "err")
         return _back_to_list()
     items = batchpdf.collect(ids)
-    sums = sorted({r["sumno"] for r in q(f"""SELECT DISTINCT bl.sumno FROM hbl_billing_lines l JOIN hbl_billings bl ON bl.id = l.billing_id
-                                              WHERE l.invoice_id IN ({','.join('?' * len(ids))})""", ids)})
+    cos = {d["inv"]["company_id"] for d in items}
+    if what in ("summary", "items", "pack") and len(cos) > 1:
+        flash("A summary is for one company. Tick the invoices of one company.", "err")
+        return _back_to_list()
     cid = items[0]["inv"]["company_id"]
-    pdf = batchpdf.build(items, what, co_settings(cid), co_images(cid), summary_no=sums[0] if len(sums) == 1 else "")
-    if what in ("invoices", "all"):          # printing the bills = the bills are made: show "Bill done" where nothing was marked yet
+    s_, imgs = co_settings(cid), co_images(cid)
+    summ_no = ""
+    if what in ("summary", "items", "pack"):
+        sm, _created = billsum.summary_for(cid, ids, g.user["id"], today())
+        summ_no = sm["number"]
+    if what == "pack":
+        company = get_company(cid)
+        stis, label_no = [], ""
+        if company["gst_registered"]:
+            gi = gstinv.pack_gst(cid, items, sm, g.user["id"])
+            label_no = gstinv.label(gi)
+            from .stipdf import sales_tax_invoice
+            for lab in ("CUSTOMER COPY", "OFFICE COPY (return signed)"):
+                path = notify._pdf_path(f"_sti_{gi['id']}.pdf")
+                sales_tax_invoice(path, gi, label_no, s_, lab)
+                with open(path, "rb") as fh:
+                    stis.append(fh.read())
+        hbl_c = company["hbl_customer_id"]
+        pdf = batchpdf.build_pack(items, s_, imgs, summ_no, stis, undertaking=bool(hbl_c) and {d["inv"]["customer_id"] for d in items} == {hbl_c}, gst_label=label_no)
+    else:
+        pdf = batchpdf.build(items, what, s_, imgs, summary_no=summ_no)
+    if what in ("invoices", "pack"):          # printing the bills = the bills are made: show "Bill done" where nothing was marked yet
         for d in items:
             if not d["inv"]["void"] and stage_of(d["inv"]) == 0:
                 set_stage(d["inv"]["id"], 1, g.user["name"])
         commit()
-    label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "all": "Bill_pack"}[what]
+    label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "pack": "Bill_pack"}[what]
     nums = sorted(d["inv"]["number"] for d in items)
     names = {d["inv"]["cname"] for d in items}
     span = str(nums[0]) if nums[0] == nums[-1] else f"{nums[0]}-{nums[-1]}"
