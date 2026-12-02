@@ -19,7 +19,8 @@
       <span class="logo" {% if CUR %}style="background:{{ CUR.color }};font-size:{{ '11px' if CUR.code|length > 2 else '14px' }}"{% endif %}>{{ (CUR.code if CUR else (CURS|length ~ 'co' if CURS else S.company_name|initials))[:3] }}</span>
       <span class="brand-text"><b>{{ CUR.name if CUR else (CURS|map(attribute='code')|join(' + ') if CURS else S.company_name) }}</b><small>{{ 'Company view' if CUR else (CURS|length ~ ' companies together' if CURS else ('All companies' if all_companies()|length > 1 else 'Business Suite')) }}</small></span>
     </a>
-    {% if can('admin.settings') %}<a class="xlbtn" href="{{ url_for('xl.index') }}" title="Download everything to Excel">{{ icon('download', 14) }} Excel</a>{% endif %}
+    {% if can('admin.settings') %}<div class="xlrow"><a class="xlbtn" href="{{ url_for('xl.index') }}" title="Download everything to Excel">{{ icon('download', 14) }} Excel</a>
+      <a class="xlbtn" href="{{ url_for('bk.download') }}" title="Download a full backup now (zip)">{{ icon('shield', 14) }} Backup</a></div>{% endif %}
     {% set ep = request.endpoint or '' %}
     <nav>
       {% if is_store() %}
@@ -91,6 +92,7 @@
       <a href="{{ url_for('pd.templates') }}" class="{{ 'on' if ep.startswith('pd.template') }}">{{ icon('layers') }}<span>Print templates</span></a>
       <a href="{{ url_for('pd.editor') }}" class="{{ 'on' if ep in ('pd.editor',) }}">{{ icon('print') }}<span>Print designer</span></a>
       <a href="{{ url_for('core.settings_page') }}" class="{{ 'on' if ep == 'core.settings_page' }}">{{ icon('settings') }}<span>Settings</span></a>{% endif %}
+      {% if can('admin.settings') %}<a href="{{ url_for('bk.index') }}" class="{{ 'on' if ep.startswith('bk.') }}">{{ icon('shield') }}<span>Backup</span></a>{% endif %}
       {% if can('admin.settings') %}<a href="{{ url_for('upd.update') }}" class="{{ 'on' if ep.startswith('upd.') }}">{{ icon('download') }}<span>Update system</span></a>{% endif %}
       {% if can('admin.import') %}<a href="{{ url_for('importer.index') }}" class="{{ 'on' if ep.startswith('importer.') }}">{{ icon('import') }}<span>Import data</span></a>{% endif %}
       {% endif %}

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Backup{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px">
+  <h3>Backup</h3>
+  <p class="muted">A backup is one zip file with all your data (invoices, customers, payments, settings, logos, letterheads). Keep a copy outside the NAS: on your PC, Google Drive or in your Gmail.</p>
+  <p><a class="btn" href="{{ url_for('bk.download') }}">{{ icon('download', 16) }} Download a backup now</a> <span class="muted">Database is {{ '%.1f'|format(db_mb) }} MB.</span></p>
+</div>
+<div class="card" style="max-width:760px;margin-top:14px">
+  <h3>Email me a backup every day</h3>
+  {% if not mail_ready %}<p class="flash err"><span>Email is not set up yet. First add the Gmail address and App Password in <a href="{{ url_for('core.settings_page') }}">Settings → Email</a>.</span></p>{% endif %}
+  <form method="post" action="{{ url_for('bk.save_settings') }}">{{ csrf_field() }}
+    <label class="check"><input type="checkbox" name="backup_email_on" value="1" {{ 'checked' if s.get('backup_email_on') == '1' }}> Send a backup by email every day</label>
+    <label>Send it to (your Gmail)<input name="backup_email_to" value="{{ s.get('backup_email_to') or '' }}" placeholder="you@gmail.com"></label>
+    <label>Send after this hour (0-23, e.g. 21 = 9 pm, after the day's work)<input name="backup_email_hour" value="{{ s.get('backup_email_hour') or 21 }}" inputmode="numeric" style="width:80px"></label>
+    <button class="btn">Save</button>
+  </form>
+  <form method="post" action="{{ url_for('bk.email_now') }}" style="margin-top:10px">{{ csrf_field() }}<button class="btn light">Send a backup email now (test)</button></form>
+  <p class="muted">Gmail accepts files up to 25 MB. If your backup gets bigger, the pictures are left out and only the database is emailed.</p>
+</div>
+<div class="card" style="max-width:760px;margin-top:14px">
+  <h3>Automatic daily copies (kept 30 days on the NAS)</h3>
+  <div class="tablewrap"><table><tr><th>File</th><th>Made</th><th class="n">Size</th><th></th></tr>
+  {% for f in files %}<tr><td>{{ f.name }}</td><td>{{ f.when.strftime('%d-%b-%Y %H:%M') }}</td><td class="n">{{ '%.1f'|format(f.mb) }} MB</td><td><a href="{{ url_for('bk.file', name=f.name) }}">Download</a></td></tr>
+  {% else %}<tr><td colspan="4" class="muted">None yet. The first one is made shortly after the ERP starts.</td></tr>{% endfor %}</table></div>
+  <p class="muted" style="margin-top:10px"><b>To go back to a backup:</b> stop the ERP, put the backup's <code>erp.sqlite3</code> (and the <code>uploads</code> folder) into the ERP <code>data</code> folder, replacing the files there, and start the ERP again. Ask me if you need help.</p>
+</div>
+{% endblock %}

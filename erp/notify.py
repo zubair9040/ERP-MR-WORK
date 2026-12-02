@@ -335,7 +335,7 @@ def _send_mail(to_list, subject, body, pdf_paths, s):
     msg.set_content(body)
     for p in pdf_paths or []:
         with open(p, "rb") as fh:
-            msg.add_attachment(fh.read(), maintype="application", subtype="pdf", filename=os.path.basename(p))
+            msg.add_attachment(fh.read(), maintype="application", subtype="zip" if p.lower().endswith(".zip") else "pdf", filename=os.path.basename(p))
     host, port = s.get("smtp_host") or "smtp.gmail.com", int(s.get("smtp_port") or 587)
     try:
         if port == 465:
