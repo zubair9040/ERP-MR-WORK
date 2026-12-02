@@ -1061,6 +1061,35 @@ def invoices_print():
     return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{fname}"'})
 
 
+@bp.route("/summaries")
+def summaries():
+    """Every summary made from the Invoices tab (and the HBL batch billings), with an Undo for the wrong ones."""
+    from .auth import co_in
+    cw, ca = co_in("s.company_id")
+    rows = q(f"""SELECT s.*, co.code AS cocode,
+                   (SELECT COUNT(*) FROM bill_summary_invoices l WHERE l.summary_id = s.id) AS n,
+                   (SELECT group_concat(number, ', ') FROM (SELECT i.number FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id ORDER BY i.number LIMIT 6)) AS nums,
+                   (SELECT SUM(i.total) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id) AS total,
+                   (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id) AS gst_no
+                 FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE 1 = 1 {cw} ORDER BY s.number DESC LIMIT 300""", ca)
+    hbl = q(f"""SELECT bl.sumno, bl.sinv, bl.po_no, bl.date, b.company_id FROM hbl_billings bl JOIN po_batches b ON b.id = bl.batch_id
+                WHERE 1 = 1 {cw.replace('s.company_id', 'b.company_id')} ORDER BY bl.id DESC LIMIT 100""", ca)
+    return render_template("summaries.html", rows=rows, hbl=hbl)
+
+
+@bp.route("/summaries/<int:sid>/cancel", methods=["POST"])
+def summary_cancel(sid):
+    from . import billsum
+    s = q("SELECT company_id FROM bill_summaries WHERE id = ?", (sid,), one=True)
+    if s:
+        from .auth import allowed_companies
+        al = allowed_companies()
+        if al and s["company_id"] not in al:
+            abort(403)
+    flash(billsum.cancel_summary(sid), "ok")
+    return redirect(url_for("sales.summaries"))
+
+
 @bp.route("/invoices/<int:iid>/submitted", methods=["POST"])
 def invoice_submitted(iid):
     """The bill has (or has not) been submitted to the customer / bank for payment."""

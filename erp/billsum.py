@@ -35,3 +35,23 @@ def summary_for(company_id, invoice_ids, who_id=None, date=None):
         x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, i))
     commit()
     return q("SELECT * FROM bill_summaries WHERE id = ?", (sid,), one=True), True
+
+
+def cancel_summary(summary_id):
+    """Undo a summary made by mistake: its invoices are free again, the sales tax invoice that the pack made with it is voided, and the number is
+    given up (if it was the highest, the next summary takes it again). Returns a message."""
+    s = q("SELECT * FROM bill_summaries WHERE id = ?", (summary_id,), one=True)
+    if not s:
+        return "That summary is not there any more."
+    x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (summary_id,))
+    gst_msg = ""
+    if s["gst_id"]:
+        g = q("SELECT * FROM gst_invoices WHERE id = ?", (s["gst_id"],), one=True)
+        if g and not g["void"] and g["hbl_billing_id"] is None:
+            x("UPDATE gst_invoices SET void = 1 WHERE id = ?", (g["id"],))
+            gst_msg = f" The sales tax invoice {g['prefix'] or ''}{g['number']} made with it was voided."
+    x("DELETE FROM bill_summaries WHERE id = ?", (summary_id,))
+    commit()
+    nxt = next_summary_no(s["company_id"])
+    return (f"Summary {s['number']} was cancelled: its invoices are free again.{gst_msg} "
+            + (f"The next summary will take number {s['number']} again." if nxt == s["number"] else f"The next summary number stays {nxt}."))

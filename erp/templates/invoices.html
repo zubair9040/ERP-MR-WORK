@@ -30,6 +30,7 @@
   <button class="btn light small" formaction="{{ url_for('sales.bulk_bill') }}" name="stage" value="submitted" disabled data-sel>{{ icon('send', 14) }} Bill submitted</button>
   <button class="btn light small" formaction="{{ url_for('sales.bulk_bill') }}" name="stage" value="clear" disabled data-sel>Clear bill status</button>
   <button class="btn light small" formaction="{{ url_for('gst.new') }}" formmethod="get" formtarget="_self" disabled data-sel title="Make ONE combined GST invoice for the ticked invoices">{{ icon('invoice', 14) }} Make ONE GST invoice</button>
+  <a class="btn light small" href="{{ url_for('sales.summaries') }}" title="See the summaries made and undo a wrong one">Summaries (undo)</a>
   {% if any_hbl %}<button class="btn alt small" id="packbtn" formaction="{{ url_for('hbl.app_page') }}" formmethod="get" formtarget="_blank" disabled data-sel>{{ icon('print', 14) }} HBL bill pack (saves the summary no)</button>{% endif %}
 </div>
 <div class="tablewrap"><table>

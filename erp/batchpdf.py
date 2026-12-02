@@ -551,8 +551,12 @@ def slip_page(doc, d):
     doc.hline(x0 + left_w, x0 + bw, mid, 1.0, doc.accent)
     doc.text(cx, y + 2.5, "Branch Code", "Helvetica-Bold", 11, "c", color=doc.accent)
     doc.text(cx, y + 8.5, str(d["cc"]), "Helvetica-Bold", 22, "c")
-    doc.text(cx, mid + 2.5, "DC NO.", "Helvetica-Bold", 11, "c", color=doc.accent)
-    doc.text(cx, mid + 8.5, str(d["dc"]), "Helvetica-Bold", 22, "c")
+    # DC number on the left of its box, the QR code beside it on the right
+    qs = min(21.0, (y0 + bh - 9) - mid - 3)
+    dcx = x0 + left_w + (bw - left_w - qs - 4) / 2
+    doc.text(dcx, mid + 2.5, "DC NO.", "Helvetica-Bold", 11, "c", color=doc.accent)
+    doc.text(dcx, mid + 8.5, str(d["dc"]), "Helvetica-Bold", 22, "c")
+    doc.qr(x0 + bw - qs - 3, mid + 2, qs, track_url(inv["company_id"], inv["number"]))
     doc.hline(x0, x0 + bw, y0 + bh - 9, 1.0, doc.accent)
     frm = f"FROM: {(s.get('company_name') or '').upper()}, {s.get('company_address') or ''}   {s.get('company_phone') or ''}"
     doc.text(105, y0 + bh - 6.6, frm[:150], "Helvetica-Bold", 7.5, "c")

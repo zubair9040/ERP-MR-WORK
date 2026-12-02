@@ -570,3 +570,39 @@ def test_contact_person_and_number_print_in_the_address_box_of_bill_and_dc(app):
     for url in (f"/invoices/{inv['id']}.pdf", f"/invoices/{inv['id']}/dc.pdf"):
         text = pymupdf.open(stream=admin.get(url).data, filetype="pdf")[0].get_text()
         assert "SYED ALI IMRAN ZAIDI" in text and "0336-8805418" in text and "Contact person" in text and "Contact no" in text and "Plot 5, Mall Road, Lahore" in text, url
+
+
+def test_a_wrong_summary_can_be_undone_and_its_number_is_reused(app):
+    import pymupdf
+    from erp.db import commit, set_setting, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("DELETE FROM hbl_billing_lines")
+        x("DELETE FROM hbl_billings")
+        x("DELETE FROM bill_summary_invoices")
+        x("DELETE FROM bill_summaries")
+        x("DELETE FROM gst_invoice_links")
+        x("DELETE FROM gst_invoices")
+        cid = q("SELECT c2.id FROM companies c2 JOIN invoices i2 ON i2.company_id = c2.id WHERE c2.gst_registered = 1 GROUP BY c2.id HAVING COUNT(*) >= 6 LIMIT 1", one=True)["id"]
+        set_setting(f"hbl_next_sumno_c{cid}", "9001")
+        commit()
+        ids = [r["id"] for r in q("SELECT id FROM invoices WHERE void = 0 AND company_id = ? ORDER BY id DESC LIMIT 6", (cid,))]
+    t = _tok(admin, "/invoices")
+    post = lambda what, sel: admin.post("/invoices/print", data={"_csrf": t, "what": what, "inv": [str(i) for i in sel]})
+    assert post("pack", ids[:3]).status_code == 200                       # a wrong tick: summary 9001 + sales tax invoice
+    page = admin.get("/summaries")
+    assert page.status_code == 200 and "9001" in page.text and "Undo" in page.text
+    with app.app_context():
+        sid = q("SELECT id FROM bill_summaries WHERE number = 9001", one=True)["id"]
+        assert q("SELECT COUNT(*) AS n FROM gst_invoices WHERE void = 0", one=True)["n"] == 1
+    r = admin.post(f"/summaries/{sid}/cancel", data={"_csrf": t}, follow_redirects=True)
+    assert "Summary 9001 was cancelled" in r.text and "take number 9001 again" in r.text
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM bill_summaries", one=True)["n"] == 0
+        assert q("SELECT COUNT(*) AS n FROM gst_invoices WHERE void = 0", one=True)["n"] == 0          # the sales tax invoice made with it is voided
+        assert q("SELECT COUNT(*) AS n FROM bill_summary_invoices", one=True)["n"] == 0
+    # the right invoices now get the freed number
+    d = pymupdf.open(stream=post("summary", ids[3:]).data, filetype="pdf")
+    assert "9001" in d[0].get_text()
+    # a slip carries the QR code beside the DC number
+    assert pymupdf.open(stream=post("slips", ids[:1]).data, filetype="pdf")[0].get_text().count("DC NO.") == 1
