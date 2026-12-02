@@ -917,6 +917,69 @@ def invoice_delivered(iid):
     return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.invoice_form", iid=iid))
 
 
+def _ticked_ids():
+    ids = [int(i) for i in request.form.getlist("inv") if str(i).isdigit()]
+    for i in ids:
+        get_invoice(i)               # access check: a rep or a locked login only reaches its own
+    return ids
+
+
+def _back_to_list():
+    back = request.form.get("back", "")
+    return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.invoices"))
+
+
+@bp.route("/invoices/bulk-delivered", methods=["POST"])
+def bulk_delivered():
+    ids, yes = _ticked_ids(), request.form.get("state", "yes") == "yes"
+    for i in ids:
+        if yes:
+            x("UPDATE invoices SET delivered_on = ?, delivered_by = ? WHERE id = ? AND void = 0", (today(), g.user["name"], i))
+        else:
+            x("UPDATE invoices SET delivered_on = '', delivered_by = '' WHERE id = ?", (i,))
+    commit()
+    flash(f"{len(ids)} invoice(s) marked {'delivered' if yes else 'NOT delivered'}.", "ok")
+    return _back_to_list()
+
+
+@bp.route("/invoices/bulk-submitted", methods=["POST"])
+def bulk_submitted():
+    ids, yes = _ticked_ids(), request.form.get("state", "yes") == "yes"
+    for i in ids:
+        if yes:
+            x("UPDATE invoices SET submitted_on = ?, submitted_by = ? WHERE id = ? AND void = 0", (today(), g.user["name"], i))
+        else:
+            x("UPDATE invoices SET submitted_on = '', submitted_by = '' WHERE id = ?", (i,))
+    commit()
+    flash(f"{len(ids)} bill(s) marked {'submitted' if yes else 'NOT submitted'}.", "ok")
+    return _back_to_list()
+
+
+@bp.route("/invoices/print", methods=["POST"])
+def invoices_print():
+    """Ticked invoices as one PDF in the HBL pack page style: bills (with the totals box), delivery challans, address slips, summary, item summary."""
+    from flask import Response
+    from . import batchpdf
+    from .companies import co_images, co_settings
+    what = request.form.get("what")
+    if what not in ("invoices", "dcs", "slips", "summary", "items", "all"):
+        abort(400)
+    ids = _ticked_ids()
+    if not ids:
+        flash("Tick at least one invoice first.", "err")
+        return _back_to_list()
+    if len(ids) > 400:
+        flash("Tick at most 400 invoices at a time.", "err")
+        return _back_to_list()
+    items = batchpdf.collect(ids)
+    sums = sorted({r["sumno"] for r in q(f"""SELECT DISTINCT bl.sumno FROM hbl_billing_lines l JOIN hbl_billings bl ON bl.id = l.billing_id
+                                              WHERE l.invoice_id IN ({','.join('?' * len(ids))})""", ids)})
+    cid = items[0]["inv"]["company_id"]
+    pdf = batchpdf.build(items, what, co_settings(cid), co_images(cid), summary_no=sums[0] if len(sums) == 1 else "")
+    label = {"invoices": "Invoices", "dcs": "Delivery_challans", "slips": "Address_slips", "summary": "Summary", "items": "Item_summary", "all": "Bill_pack"}[what]
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{label}_{today()}.pdf"'})
+
+
 @bp.route("/invoices/<int:iid>/submitted", methods=["POST"])
 def invoice_submitted(iid):
     """The bill has (or has not) been submitted to the customer / bank for payment."""

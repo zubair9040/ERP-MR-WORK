@@ -382,3 +382,40 @@ def test_letterhead_upload_template_and_prints(app, tmp_path):
         pv = admin.get(f"/print-designer/templates/letterhead.pdf?doc={doc}&co={cid}")
         assert pv.status_code == 200 and pv.data[:4] == b"%PDF"
     assert admin.get(f"/print-designer/templates/letterhead.pdf?co={rows[0]['id']}").status_code == 200
+
+
+def test_ticked_invoices_print_as_bills_dcs_slips_and_summaries_and_bulk_marks(app):
+    import io
+
+    import pymupdf
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        ids = [r["id"] for r in q("SELECT i.id FROM invoices i WHERE i.void = 0 AND EXISTS (SELECT 1 FROM invoice_lines l WHERE l.invoice_id = i.id AND l.kind = 'item') ORDER BY i.id DESC LIMIT 5")]
+    assert len(ids) == 5
+    page = admin.get("/invoices").text
+    assert 'class="selck"' in page and "Address slips" in page and "Branch summary" in page and "Item summary" in page
+    t = _tok(admin, "/invoices")
+
+    def pdf(what):
+        r = admin.post("/invoices/print", data={"_csrf": t, "what": what, "inv": [str(i) for i in ids]})
+        assert r.status_code == 200 and r.data[:4] == b"%PDF", what
+        return pymupdf.open(stream=r.data, filetype="pdf")
+    assert len(pdf("slips")) == 5 and len(pdf("dcs")) >= 5 and len(pdf("invoices")) >= 5
+    assert len(pdf("summary")) == 1 and len(pdf("items")) == 1
+    assert len(pdf("all")) >= 7              # summary + item summary + a bill for every invoice
+    text = pdf("invoices")[0].get_text()
+    assert "NET AMOUNT (TOTAL INCL. TAX)" in text and "SUB TOTAL (TAX ITEMS )" in text           # the totals box at the end, like the HBL pack
+    assert "DELIVERY CHALLAN" in pdf("dcs")[0].get_text()
+    # nothing ticked / unknown kind
+    assert admin.post("/invoices/print", data={"_csrf": t, "what": "invoices"}, follow_redirects=True).status_code == 200
+    assert admin.post("/invoices/print", data={"_csrf": t, "what": "nope", "inv": [str(ids[0])]}).status_code == 400
+    # bulk delivered / submitted work for any customer's invoices
+    admin.post("/invoices/bulk-delivered", data={"_csrf": t, "state": "yes", "inv": [str(i) for i in ids[:2]]})
+    admin.post("/invoices/bulk-submitted", data={"_csrf": t, "state": "yes", "inv": [str(i) for i in ids[:2]]})
+    with app.app_context():
+        for i in ids[:2]:
+            r = q("SELECT delivered_on, submitted_on FROM invoices WHERE id = ?", (i,), one=True)
+            assert r["delivered_on"] and r["submitted_on"]
+    admin.post("/invoices/bulk-delivered", data={"_csrf": t, "state": "no", "inv": [str(ids[0])]})
+    with app.app_context():
+        assert q("SELECT delivered_on FROM invoices WHERE id = ?", (ids[0],), one=True)["delivered_on"] == ""
