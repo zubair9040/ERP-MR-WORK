@@ -201,6 +201,8 @@ def create_app(test_config=None):
     app.register_blueprint(sup_bp)
     from .updater import bp as upd_bp
     app.register_blueprint(upd_bp)
+    from .track import bp as track_bp
+    app.register_blueprint(track_bp)
     from .backupview import bp as bk_bp
     app.register_blueprint(bk_bp)
     from .gstinv import bp as gst_bp

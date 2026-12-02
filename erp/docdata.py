@@ -263,6 +263,8 @@ def preset(name, doc, co=None):
         cols = _cols("invoice", {"qty": 7, "unit": 7, "ctn_qty": 8, "code": 14, "description": 38, "price": 12, "amount": 14},
                      **({} if name != "modern" else {"qty": "QTY", "description": "DESCRIPTION", "price": "PRICE", "amount": "TOTAL",
                                                       "code": "ITEM", "unit": "U/M", "ctn_qty": "CTN"}))
+    if name == "pack":      # drawn by erp/batchpdf.py (not by the layout designer): bill / challan like the printed HBL pack, QR code, totals box at the end
+        return _modern(doc, cols) if doc == "receipt" else {"page": "A4", "engine": "pack", "elements": []}
     info = "Date: {date}\n" + {"invoice": "Invoice #: {number}\nDue: {due_date}", "dc": "DC #: {number}",
                                  "receipt": "Receipt #: {number}"}[doc]
     if name == "letterhead":
@@ -392,7 +394,7 @@ def _modern(doc, cols):
     return {"page": "A4", "elements": els}
 
 
-PRESET_NAMES = {"letterhead": "On my letterhead", "modern": "Modern", "bold": "Bold header", "elegant": "Elegant", "corporate": "Corporate", "compact": "Compact",
+PRESET_NAMES = {"pack": "HBL pack style", "letterhead": "On my letterhead", "modern": "Modern", "bold": "Bold header", "elegant": "Elegant", "corporate": "Corporate", "compact": "Compact",
                 "classic": "Classic (QuickBooks)", "minimal": "Minimal"}
 VARIANTS = ("bold", "elegant", "corporate", "compact")
 

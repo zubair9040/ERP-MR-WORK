@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Invoice {{ inv.number }}{% endblock %}
+{% block content %}
+<div class="card" style="max-width:560px;margin:0 auto">
+  <div class="muted">Scanned from the QR code</div>
+  <h2 style="margin:4px 0 2px">Invoice {{ inv.number }}{% if dc and dc.dc_no and dc.dc_no != inv.number %} <small class="muted">· DC {{ dc.dc_no }}</small>{% endif %}</h2>
+  <div><b>{{ cust.name }}</b>{% if inv.po_no %} · PO {{ inv.po_no }}{% endif %}</div>
+  <div class="muted">{{ inv.date|d }} · total {{ inv.total|money }}{% if open_amt %} · <b>{{ open_amt|money }} still to be paid</b>{% endif %}</div>
+  <div style="margin:14px 0;padding:12px 14px;border-radius:12px;background:{{ '#fee2e2' if current == 'VOID' else '#e0ecff' }};font-size:18px;font-weight:700">{{ current }}</div>
+  <ol style="list-style:none;padding:0;margin:0">
+  {% for s in steps %}<li style="display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)">
+    <span style="width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:13px;color:#fff;background:{{ 'var(--ok, #16a34a)' if s.done else '#cbd5e1' }}">{{ '✓' if s.done else '' }}</span>
+    <b style="min-width:120px">{{ s.name }}</b><span class="muted">{% if s.done and s.date %}{{ s.date|d }}{% if s.by %} · {{ s.by }}{% endif %}{% endif %}</span></li>{% endfor %}
+  </ol>
+  {% if inv.courier or inv.tracking_no or inv.delivery_mode == 'self' %}<p class="muted">Delivery: {{ 'Self delivery' if inv.delivery_mode == 'self' else (inv.courier ~ ' CN ' ~ inv.tracking_no) }}</p>{% endif %}
+  {% if not inv.void and (can('invoices.edit') or can('invoices.create') or can('warehouse.work')) %}
+  <div style="display:grid;gap:10px;margin-top:14px">
+    <form method="post" action="{{ url_for('track.dispatch', number=inv.number, c=inv.company_id) }}">{{ csrf_field() }}<button class="btn {{ '' if not inv.dispatched_on else 'light' }}" style="width:100%;padding:14px;font-size:17px">{{ 'Dispatched ✓ (click to undo)' if inv.dispatched_on else 'Mark as DISPATCHED' }}</button></form>
+    <form method="post" action="{{ url_for('sales.invoice_delivered', iid=inv.id) }}">{{ csrf_field() }}<input type="hidden" name="back" value="{{ back }}"><button class="btn {{ 'light' if inv.delivered_on else '' }}" style="width:100%;padding:14px;font-size:17px">{{ 'Delivered ✓ (click to undo)' if inv.delivered_on else 'Mark as DELIVERED' }}</button></form>
+    <form method="post" action="{{ url_for('sales.invoice_billstage', iid=inv.id) }}" {% if inv.submitted_on %}onsubmit="return confirm('Clear the bill status?')"{% endif %}>{{ csrf_field() }}<input type="hidden" name="back" value="{{ back }}"><button class="btn light" style="width:100%;padding:14px;font-size:17px">{{ 'Bill submitted ✓ (click to clear)' if inv.submitted_on else ('Bill done ✓ → click when SUBMITTED' if inv.billed_on else 'Mark BILL DONE') }}</button></form>
+  </div>{% endif %}
+  <p style="margin-top:14px"><a href="{{ url_for('sales.invoice_view', iid=inv.id) }}">Open the full invoice →</a></p>
+</div>
+{% endblock %}

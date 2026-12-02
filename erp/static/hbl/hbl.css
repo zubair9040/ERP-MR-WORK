@@ -70,3 +70,5 @@ table.t thead{display:table-header-group}
 .slb .r{border-bottom:1.5px solid #000;display:flex;align-items:center;padding:1.5mm 3mm}
 .slb .k{width:42mm;font-size:13pt}
 .slb .v{flex:1;text-align:center;font-size:12.5pt;text-decoration:underline}
+
+.qr{position:absolute;left:12mm;top:46mm;width:24mm;text-align:center;font-size:6.5pt;font-weight:bold}.qr img{width:24mm;height:24mm;display:block}

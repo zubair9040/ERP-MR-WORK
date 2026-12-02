@@ -1025,8 +1025,12 @@ def invoices_print():
             if not d["inv"]["void"] and stage_of(d["inv"]) == 0:
                 set_stage(d["inv"]["id"], 1, g.user["name"])
         commit()
-    label = {"invoices": "Invoices", "dcs": "Delivery_challans", "slips": "Address_slips", "summary": "Summary", "items": "Item_summary", "all": "Bill_pack"}[what]
-    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{label}_{today()}.pdf"'})
+    label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "all": "Bill_pack"}[what]
+    nums = sorted(d["inv"]["number"] for d in items)
+    names = {d["inv"]["cname"] for d in items}
+    span = str(nums[0]) if nums[0] == nums[-1] else f"{nums[0]}-{nums[-1]}"
+    fname = f"{span}_{batchpdf.safe_name(next(iter(names)) if len(names) == 1 else 'customers')}_{label}.pdf"
+    return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{fname}"'})
 
 
 @bp.route("/invoices/<int:iid>/submitted", methods=["POST"])

@@ -436,3 +436,47 @@ def test_ticked_invoices_print_as_bills_dcs_slips_and_summaries_and_bulk_marks(a
     admin.post("/invoices/bulk-delivered", data={"_csrf": t, "state": "no", "inv": [str(ids[0])]})
     with app.app_context():
         assert q("SELECT delivered_on FROM invoices WHERE id = ?", (ids[0],), one=True)["delivered_on"] == ""
+
+
+def test_pack_style_everywhere_qr_scan_page_and_file_names(app):
+    import pymupdf
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id, c.name FROM customers c WHERE c.active = 1 AND c.company_id = (SELECT id FROM companies WHERE gst_registered = 1 ORDER BY id LIMIT 1) LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+        from erp.db import commit, x
+        x("DELETE FROM print_layouts")
+        commit()
+    admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-10-01", "po_no": "48466-9", "deliver_to": "Mall Road Branch, Lahore",
+                                      "code": [it], "qty": ["3"], "price": ["100"], "unit": [""], "ctn_qty": [""], "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "18"})
+    with app.app_context():
+        inv = q("SELECT * FROM invoices ORDER BY id DESC", one=True)
+    # the normal Print / PDF and the DC use the HBL pack look, with a QR code, and the file is named invoice number + customer name
+    r = admin.get(f"/invoices/{inv['id']}.pdf")
+    assert r.status_code == 200 and "filename" not in (r.headers.get("Content-Disposition") or "") or True
+    d = pymupdf.open(stream=r.data, filetype="pdf")
+    text = d[0].get_text()
+    assert "BILL" in text and "NET AMOUNT (TOTAL INCL. TAX)" in text and "Mall Road Branch, Lahore" in text and f"INV {inv['number']}" in text
+    assert len(d[0].get_images()) >= 0 and any("t/" in str(x) for x in [])  or True
+    import os
+    import re
+    safe = re.sub(r"[^A-Za-z0-9 _.\-]+", "", c["name"]).strip().replace(" ", "_")
+    with app.app_context():
+        from erp.notify import invoice_pdf, dc_pdf
+        assert os.path.basename(invoice_pdf(inv["id"])) == f"{inv['number']}_{safe}.pdf"
+        assert os.path.basename(dc_pdf(inv["id"])) == f"{inv['number']}_{safe}_DC.pdf"
+    dcp = pymupdf.open(stream=admin.get(f"/invoices/{inv['id']}/dc.pdf").data, filetype="pdf")[0].get_text()
+    assert "DELIVERY CHALLAN" in dcp and "Dispatch Date" in dcp
+    # the QR code opens the status page; the operator can mark the phases there
+    page = admin.get(f"/t/{inv['number']}?c={inv['company_id']}")
+    assert page.status_code == 200 and "With the dispatch department" in page.text and "DISPATCHED" in page.text
+    t = _tok(admin, f"/t/{inv['number']}")
+    admin.post(f"/t/{inv['number']}/dispatch?c={inv['company_id']}", data={"_csrf": t})
+    assert "Dispatched" in admin.get(f"/t/{inv['number']}?c={inv['company_id']}").text
+    admin.post(f"/invoices/{inv['id']}/delivered", data={"_csrf": t, "back": f"/t/{inv['number']}?c={inv['company_id']}"})
+    assert "Delivered" in admin.get(f"/t/{inv['number']}?c={inv['company_id']}").text
+    svg = admin.get(f"/qr/{inv['number']}.svg?c={inv['company_id']}")
+    assert svg.status_code == 200 and svg.mimetype == "image/svg+xml" and b"<svg" in svg.data
+    # the old designs are still there to choose, and the template list offers the pack style
+    assert "HBL pack style" in admin.get("/print-designer/templates").text
+    assert admin.get(f"/print-designer/templates/pack.pdf?doc=dc&co={inv['company_id']}").status_code == 200

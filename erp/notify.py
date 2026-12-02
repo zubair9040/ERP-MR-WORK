@@ -33,16 +33,44 @@ def _pdf_path(name):
     return os.path.join(current_app.config["PDF_DIR"], name)
 
 
+def _use_pack(doc, company_id):
+    """The bill / challan print in the HBL pack style unless a company chose another design (or the old QuickBooks look)."""
+    from .docdata import active_layout
+    lay = active_layout(doc, company_id)
+    if lay:
+        return lay.get("engine") == "pack"
+    return settings().get("print_classic") != "1"
+
+
+def _pack_pdf(iid, what, name):
+    from . import batchpdf
+    from .companies import co_images, co_settings
+    items = batchpdf.collect([iid])
+    cid = items[0]["inv"]["company_id"]
+    data = batchpdf.build(items, what, co_settings(cid), co_images(cid))
+    path = _pdf_path(name)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    return path
+
+
+def _file_name(inv, c, suffix=""):
+    from .batchpdf import safe_name
+    return f"{inv['number']}_{safe_name(c['name'])}{suffix}.pdf"
+
+
 def invoice_pdf(iid):
     inv = q("SELECT * FROM invoices WHERE id = ?", (iid,), one=True)
     c = q("SELECT * FROM customers WHERE id = ?", (inv["customer_id"],), one=True)
+    if _use_pack("invoice", inv["company_id"]):
+        return _pack_pdf(iid, "invoices", _file_name(inv, c))
     rep = q("SELECT * FROM reps WHERE id = ?", (inv["rep_id"],), one=True) if inv["rep_id"] else None
     lines = q("SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY sort", (iid,))
     open_amt = open_items(inv["customer_id"])[0].get(iid, 0)
     from .companies import co_images, co_settings
     from .docdata import invoice_data
     s, imgs = co_settings(inv["company_id"]), co_images(inv["company_id"])
-    name = f"Invoice_{s.get('company_code', '')}_{inv['number']}.pdf"
+    name = _file_name(inv, c)
     return (_designed("invoice", inv["company_id"], name, lambda: invoice_data(s, inv, lines, c, rep, open_amt, imgs))
             or pdfs.invoice(_pdf_path(name), s, inv, lines, c, rep, open_amt, imgs))
 
@@ -86,7 +114,8 @@ def receipt_pdf(pid):
     p = q("SELECT * FROM payments WHERE id = ?", (pid,), one=True)
     c, applied, before, after = receipt_parts(pid)
     s, imgs = co_settings(c["company_id"]), co_images(c["company_id"])
-    name = f"Receipt_{p['number']}.pdf"
+    from .batchpdf import safe_name
+    name = f"Receipt_{p['number']}_{safe_name(c['name'])}.pdf"
     return (_designed("receipt", c["company_id"], name, lambda: receipt_data(s, p, c, applied, before, after, imgs))
             or pdfs.receipt(_pdf_path(name), s, p, c, after, applied, imgs, before))
 
@@ -108,11 +137,13 @@ def dc_pdf(iid):
     from .core import image_path
     inv = q("SELECT * FROM invoices WHERE id = ?", (iid,), one=True)
     c = q("SELECT * FROM customers WHERE id = ?", (inv["customer_id"],), one=True)
+    if _use_pack("dc", inv["company_id"]):
+        return _pack_pdf(iid, "dcs", _file_name(inv, c, "_DC"))
     lines = q("SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY sort", (iid,))
     from .companies import co_images, co_settings
     from .docdata import invoice_data
     s, imgs = co_settings(inv["company_id"]), co_images(inv["company_id"])
-    name = f"DC_{s.get('company_code', '')}_{inv['number']}.pdf"
+    name = _file_name(inv, c, "_DC")
     c = deliver_to(c, inv)
     rep = q("SELECT * FROM reps WHERE id = ?", (inv["rep_id"],), one=True) if inv["rep_id"] else None
     return (_designed("dc", inv["company_id"], name, lambda: invoice_data(s, inv, lines, c, rep, None, imgs, "dc"))

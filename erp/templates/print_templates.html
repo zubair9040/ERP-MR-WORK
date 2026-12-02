@@ -6,8 +6,8 @@
   <p class="muted" style="margin-top:0">Choose a style for each company. One click sets the <b>invoice, delivery challan and receipt</b> together, with that company's logo and colour.
     You can then fine-tune anything in the Print designer.</p>
   <div class="tpl-now">
-    <span><small>All companies</small><b>{{ names[all_current] if all_current in names else ('Custom' if all_current else 'Standard print') }}</b></span>
-    {% for c in companies %}<span><small>{{ c.name }} <span class="muted">{{ c.code }}</span></small><b>{{ names[current[c.id]] if current[c.id] in names else ('Custom' if current[c.id] else 'Standard print') }}</b></span>{% endfor %}
+    <span><small>All companies</small><b>{{ names[all_current] if all_current in names else ('Custom' if all_current else 'HBL pack style (default)') }}</b></span>
+    {% for c in companies %}<span><small>{{ c.name }} <span class="muted">{{ c.code }}</span></small><b>{{ names[current[c.id]] if current[c.id] in names else ('Custom' if current[c.id] else 'HBL pack style (default)') }}</b></span>{% endfor %}
   </div>
 </div>
 <div class="tpl-grid">

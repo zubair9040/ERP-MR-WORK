@@ -10,6 +10,9 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader, simpleSplit
+from reportlab.graphics import renderPDF
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, Table, TableStyle
 from xml.sax.saxutils import escape
@@ -19,6 +22,22 @@ from .db import fmt, q, rnd
 W, H = A4
 LM, RM = 12, 198                                      # left / right edge of the content, in mm
 GREY = colors.HexColor("#e6e6e6")
+
+
+def track_url(company_id, number):
+    """What the QR code holds: a link that opens the invoice's status page (which phase it is in)."""
+    from flask import has_request_context, request
+    from .db import settings
+    base = (settings().get("qr_base_url") or "").strip().rstrip("/")
+    if not base and has_request_context():
+        base = request.host_url.rstrip("/")
+    return f"{base}/t/{number}?c={company_id}"
+
+
+def safe_name(text, limit=40):
+    import re
+    t = re.sub(r"[^A-Za-z0-9 _.\-]+", "", str(text or "")).strip()
+    return re.sub(r"\s+", "_", t)[:limit] or "customer"
 
 
 def money(p):
@@ -46,8 +65,9 @@ def collect(ids):
     for r in rows:
         lines = q("SELECT * FROM invoice_lines WHERE invoice_id = ? AND kind != 'subtotal' ORDER BY sort", (r["id"],))
         rate = r["tax_rate"] or 0
+        addr = (r["deliver_to"] or "").strip() or r["hbl_loc"] or " ".join(v for v in (r["bname"], r["baddress"]) if v) or r["caddress"] or ""
         out.append({"inv": r, "lines": lines, "dc": r["hbl_dc"] or r["number"], "req": r["hbl_req"] or r["ref_no"] or "",
-                    "cc": r["hbl_cc"] or r["bcode"] or "", "loc": r["hbl_loc"] or r["bname"] or "", "po": r["po_no"] or "", "tax_rate": rate,
+                    "cc": r["hbl_cc"] or r["bcode"] or "", "loc": r["hbl_loc"] or r["bname"] or "", "addr": addr, "po": r["po_no"] or "", "tax_rate": rate,
                     "taxable": r["subtotal"] if r["tax"] else 0, "nontax": 0 if r["tax"] else r["subtotal"],
                     "person": r["hbl_person"] or r["ccontact"] or "", "phone": r["hbl_phone"] or r["bphone"] or r["cphone"] or r["cwa"] or ""})
     return out
@@ -83,29 +103,42 @@ class Doc:
     def header(self, title):
         s, c = self.s, self.c
         if title:
-            self.text(105, 9, title, "Helvetica-Oblique", 8, "c", True)
+            self.text(105, 8, title, "Helvetica-Oblique", 8, "c", True)
         logo = self.imgs.get("logo")
         if logo and os.path.exists(logo):
             try:
                 iw, ih = ImageReader(logo).getSize()
-                w = 25 * mm
-                h = min(w * ih / iw, 24 * mm)
-                c.drawImage(logo, LM * mm, self.y(17) - h, w if w * ih / iw <= 24 * mm else h * iw / ih, h, mask="auto", preserveAspectRatio=True)
+                w, h = 26 * mm, 26 * mm * ih / iw
+                if h > 24 * mm:
+                    w, h = 24 * mm * iw / ih, 24 * mm
+                c.drawImage(logo, LM * mm, self.y(15) - h, w, h, mask="auto", preserveAspectRatio=True)
             except Exception:  # noqa: BLE001
                 pass
         name = (s.get("company_name") or "").upper()
-        size = 25
-        while size > 12 and c.stringWidth(name, "Times-Bold", size) > 150 * mm:
+        size = 22
+        while size > 12 and c.stringWidth(name, "Times-Bold", size) > 120 * mm:
             size -= 1
-        self.text(42, 15, name, "Times-Bold", size)
-        self.text(43, 26, s.get("company_address") or "", "Helvetica-Bold", 7)
-        self.hline(43, RM, 30.4, 0.6)
+        self.text(105, 12, name, "Times-Bold", size, "c")
+        self.text(105, 22.5, s.get("company_address") or "", "Helvetica-Bold", 7, "c")
         ids = [f"N.T.NO {s['company_tax_no']}" if s.get("company_tax_no") else "", f"G.S.T.#. {s['company_gst_no']}" if s.get("company_gst_no") else ""]
         for n, t in enumerate(v for v in ids if v):
-            self.text(43, 32 + n * 3.7, t, "Helvetica-Bold", 6.5)
+            self.text(40, 29 + n * 3.8, t, "Helvetica-Bold", 6.5)
         right = [v for v in (s.get("company_phone"), s.get("company_email"), s.get("company_website")) if v]
         for n, t in enumerate(right):
-            self.text(RM, 32 + n * 3.7, t, "Helvetica-Bold", 6.5, "r")
+            self.text(RM, 27 + n * 3.8, t, "Helvetica-Bold", 6.5, "r")
+
+    def qr(self, xmm, ytop, size_mm, url, caption=""):
+        """A QR code (what phase is this invoice in?) with the invoice number under it."""
+        try:
+            w = QrCodeWidget(url, barLevel="M", barBorder=0)
+            b = w.getBounds()
+            d = Drawing(size_mm * mm, size_mm * mm, transform=[size_mm * mm / (b[2] - b[0]), 0, 0, size_mm * mm / (b[3] - b[1]), 0, 0])
+            d.add(w)
+            renderPDF.draw(d, self.c, xmm * mm, self.y(ytop + size_mm))
+        except Exception:  # noqa: BLE001 - a missing QR must never stop a bill from printing
+            return
+        if caption:
+            self.text(xmm + size_mm / 2, ytop + size_mm + 0.8, caption, "Helvetica-Bold", 6.5, "c")
 
     def keytable(self, ytop, rows):
         for n, (k, v) in enumerate(rows):
@@ -206,35 +239,54 @@ def _row_heights(doc, widths_pct, head, rows, aligns, fonts=(7.5, 8), bold_cols=
 
 
 # ---- the pages -----------------------------------------------------------------------------------------------
+def party_block(doc, d, y):
+    """M/S customer, the complete address, the contact number and the person's name (as on the printed HBL challan). Returns the next y."""
+    inv = d["inv"]
+    y = doc.ms(y, inv["cname"])
+    for ln in simpleSplit(d["addr"] or "", "Helvetica-Bold", 10, 175 * mm)[:3]:
+        doc.text(105, y - 1, ln, "Helvetica-Bold", 10, "c", True)
+        y += 4.8
+    for v in (d["phone"], d["person"]):
+        if v:
+            doc.text(105, y, str(v).upper() if v == d["person"] else v, "Helvetica-Bold", 10 if v == d["phone"] else 9.5, "c", True)
+            y += 4.8
+    return y
+
+
+def _po_for_bill(doc, d):
+    """The non-GST firm keeps the PO number off its bills (it is printed on the delivery challan only)."""
+    return d["po"] if doc.s.get("company_gst") == "1" else ""
+
+
 def bill_pages(doc, d):
     inv, rate = d["inv"], d["tax_rate"]
     rows = []
     for l in d["lines"]:
         pct = l["percent"] is not None
-        a = l["amount"]
-        t = rnd(a * rate / 100) if inv["tax"] else 0
+        am = l["amount"]
+        t = rnd(am * rate / 100) if inv["tax"] else 0
         rows.append(["" if pct or l["qty"] is None else f"{l['qty']:g}", (l["description"] or l["code"] or "Discount"), l["unit"] or "",
-                     "" if pct else (f"{l['rate'] / 100:.2f}" if l["rate"] else ""), money(a), f"{rate:g}%" if inv["tax"] else "0%", money(t), money(a + t)])
+                     "" if pct else (f"{l['rate'] / 100:.2f}" if l["rate"] else ""), money(am), f"{rate:g}%" if inv["tax"] else "0%", money(t), money(am + t)])
     widths = [9, 42, 7, 9, 12, 7, 10, 13]
     head = ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT\nEXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL AMOUNT\nINCLS TAX"]
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 8)
-    top = 94
-    pages = _pack(rh, 286 - top - hh - 2, 286 - 20 - hh - 2, 40)
+    top = 100
+    pages = _pack(rh, 286 - top - hh - 2, 286 - 20 - hh - 2, 6)
+    url = track_url(inv["company_id"], inv["number"])
     for pn, idx in enumerate(pages, 1):
         doc.header("BILL")
-        doc.text(RM, 48, _dmy(inv["date"]), "Helvetica-Bold", 8.5, "r")
-        y = doc.keytable(52, [("INVOICE #", inv["number"]), ("DC #", d["dc"]), ("PO #", d["po"]), ("REQ #", d["req"]), ("BR. CODE #", d["cc"])])
-        y = doc.ms(y + 4, inv["cname"])
-        if d["loc"]:
-            doc.text(105, y - 1, d["loc"], "Helvetica-Bold", 10, "c", True)
-        y = doc.table(max(y + 5, top), widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
+        doc.text(RM, 40, _dmy(inv["date"]), "Helvetica-Bold", 8.5, "r")
+        y = doc.keytable(44, [("INVOICE #", inv["number"]), ("DC #", d["dc"]), ("PO #", _po_for_bill(doc, d)), ("REQ #", d["req"]), ("BR. CODE #", d["cc"])])
+        doc.qr(LM, 41, 24, url, f"INV {inv['number']}")
+        y = party_block(doc, d, y + 3)
+        y = doc.table(max(y + 3, top - 6), widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
         if pn == len(pages):
             ex, gst, net = inv["subtotal"], inv["tax"], inv["total"]
             cx = centers(widths)
             doc.text(cx[4], y + 2, money(ex), "Helvetica", 8, "c")
             doc.text(cx[6], y + 2, money(gst), "Helvetica", 8, "c")
             doc.text(cx[7], y + 2, money(net), "Helvetica", 8, "c")
-            doc.box5(y + 6, d["taxable"], d["nontax"], ex, gst, net)
+            doc.box5(max(y + 8, 238), d["taxable"], d["nontax"], ex, gst, net)         # the totals box sits at the end of the page
         doc.footer(pn, len(pages))
         doc.c.showPage()
         doc.pages += 1
@@ -245,21 +297,16 @@ def dc_pages(doc, d):
     rows = [[f"{l['qty']:g}" if l["qty"] is not None else "", l["unit"] or "", l["description"] or "", l["code"] or ""] for l in d["lines"] if l["percent"] is None]
     widths, head = [9, 9, 60, 22], ["DENO", "UNIT", "NAME OF ITEMS", "EXP CODE"]
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 4)
-    top = 98
+    top = 106
     pages = _pack(rh, 270 - top - hh, 270 - 22 - hh, 0)
+    url = track_url(inv["company_id"], inv["number"])
     for pn, idx in enumerate(pages, 1):
         doc.header("DELIVERY CHALLAN")
-        doc.text(LM, 48, _dmy(inv["date"]), "Helvetica-BoldOblique", 9, "l", True)
-        y = doc.keytable(52, [("DC #", d["dc"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH/COST CODE", d["cc"])])
-        y = doc.ms(y + 4, inv["cname"])
-        if d["loc"]:
-            doc.text(105, y - 1, d["loc"], "Helvetica-Bold", 10, "c", True)
-            y += 5
-        for v in (d["phone"], d["person"]):
-            if v:
-                doc.text(105, y - 1, v, "Helvetica-Bold", 10, "c", True)
-                y += 5
-        doc.table(max(y + 2, top), widths, head, [rows[i] for i in idx], ["c", "c", "l", "l"], bold_cols=(0, 2, 3))
+        doc.text(LM, 40, _dmy(inv["date"]), "Helvetica-BoldOblique", 9, "l", True)
+        y = doc.keytable(44, [("DC #", d["dc"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH/COST CODE", d["cc"])])
+        doc.qr(LM, 47, 24, url, f"INV {inv['number']}")
+        y = party_block(doc, d, y + 3)
+        doc.table(max(y + 3, top - 6), widths, head, [rows[i] for i in idx], ["c", "c", "l", "l"], bold_cols=(0, 2, 3))
         for k, (lab, x0, wline) in enumerate((("COURIER ID", LM, 38), ("Parcel Count", 82, 24), ("Dispatch Date", 148, 36))):
             doc.text(x0, 273, lab, "Helvetica", 8)
             doc.hline(x0 + doc.c.stringWidth(lab, "Helvetica", 8) / mm + 1, x0 + doc.c.stringWidth(lab, "Helvetica", 8) / mm + 1 + wline, 276.5, 0.6)

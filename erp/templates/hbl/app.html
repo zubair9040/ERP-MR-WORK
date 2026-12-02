@@ -3,7 +3,7 @@
 <meta name="csrf" content="{{ csrf_token() }}">
 <title>HBL PO to Bill Pack</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="{{ url_for('static', filename='hbl/hbl.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='hbl/hbl.css') }}?v=2">
 </head><body>
 
 <div class="wrap noprint">
@@ -53,5 +53,5 @@
 <script src="{{ url_for('static', filename='hbl/pdf.min.js') }}"></script>
 <script src="{{ url_for('static', filename='hbl/exceljs.min.js') }}"></script>
 <script src="{{ url_for('static', filename='hbl/poparse.js') }}"></script>
-<script src="{{ url_for('static', filename='hbl/hbl_app.js') }}?v=8"></script>
+<script src="{{ url_for('static', filename='hbl/hbl_app.js') }}?v=9"></script>
 </body></html>

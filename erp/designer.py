@@ -43,6 +43,10 @@ def editor():
     if not row and co:
         inherited = _row(doc, None)
     layout = json.loads(row["layout"]) if row else (json.loads(inherited["layout"]) if inherited else preset("modern", doc))
+    if layout.get("engine") == "pack":
+        from flask import flash, redirect, url_for
+        flash("The HBL pack style is made by the system and is not edited in the designer. Pick another style on Print templates to design it yourself.", "info")
+        return redirect(url_for("pd.templates"))
     from .companies import get_company
     co_row = get_company(co) if co else None
     sample = sample_values(doc, co)
@@ -117,6 +121,7 @@ def preview():
 
 
 PRESET_INFO = {
+    "pack": "The same look as the printed HBL pack: centred company header, key box, full address, contact and person name, cell lines like Excel, QR code, and the totals box at the end of the page. The default.",
     "letterhead": "Prints on your own letterhead (upload it in Companies). No header is drawn, the table starts below your letterhead.",
     "modern": "Clean cards, company colour on the band and table. The default.",
     "bold": "Full-width colour header with the logo on a white tile.",
@@ -181,5 +186,15 @@ def template_preview(name):
     co = request.args.get("co", type=int) or None
     path = os.path.join(current_app.config["PDF_DIR"], f"tpl_{name}_{doc}_{co or 0}.pdf")
     from .companies import get_company
+    if name == "pack" and doc in ("invoice", "dc"):
+        from . import batchpdf
+        from .companies import co_images, co_settings
+        inv = q("SELECT id, company_id FROM invoices WHERE void = 0 {} ORDER BY id DESC LIMIT 1".format("AND company_id = ?" if co else ""), (co,) if co else (), one=True)
+        if not inv:
+            abort(404, "Make an invoice first to see a sample.")
+        items = batchpdf.collect([inv["id"]])
+        with open(path, "wb") as fh:
+            fh.write(batchpdf.build(items, "invoices" if doc == "invoice" else "dcs", co_settings(inv["company_id"]), co_images(inv["company_id"])))
+        return send_file(path, mimetype="application/pdf")
     render(path, preset(name, doc, get_company(co) if co else None), sample_values(doc, co))
     return send_file(path, mimetype="application/pdf")

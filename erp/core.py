@@ -305,6 +305,7 @@ SETTING_FIELDS = [
         ("next_payment_number", "Next payment receipt number", "text"),
         ("terms", "Terms box picture (e.g. your Urdu bilti terms, as a PNG/JPG)", "image"),
         ("invoice_terms", "Terms box text (used if no picture)", "textarea"),
+        ("qr_base_url", "Address inside the QR code on bills, so a phone can open it (e.g. https://192.168.18.184:442). Blank = the address you are using now", "text"),
         ("couriers", "Couriers, one per line: Name | tracking link with {no} where the tracking number goes (used for the Track button)", "textarea"),
         ("invoice_note", "Note printed at the bottom-left of invoices", "text"),
         ("invoice_footer", "Small footer line (optional)", "text"),
