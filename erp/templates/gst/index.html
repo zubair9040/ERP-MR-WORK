@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}GST invoices{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+    <h3 style="margin:0">GST invoices</h3>
+    {% if can('invoices.create') %}<a class="btn" href="{{ url_for('gst.new') }}">{{ icon('plus', 16) }} New GST invoice</a>{% endif %}
+  </div>
+  <p class="muted">A GST (sales tax) invoice has its own number and is linked to the invoice it covers. For HBL you can put 30 to 35 DC invoices on ONE combined bill.
+    It is a tax document only: it does not change any customer's balance.</p>
+  <form method="get" class="filters">
+    <label>Search<input name="q" value="{{ request.args.q or '' }}" placeholder="GST no, invoice no, customer, PO"></label>
+    <label>From<input type="date" name="from" value="{{ request.args['from'] or '' }}"></label>
+    <label>To<input type="date" name="to" value="{{ request.args.to or '' }}"></label>
+    <button class="btn grey">Filter</button>
+  </form>
+  {% if can('admin.settings') %}<details style="margin-top:10px"><summary style="cursor:pointer;color:var(--accent);font-weight:600">Numbering (prefix and next number)</summary>
+    {% for n in numbering %}<form method="post" action="{{ url_for('gst.numbering') }}" class="filters" style="margin-top:8px">{{ csrf_field() }}<input type="hidden" name="company_id" value="{{ n.c.id }}">
+      <b style="min-width:180px">{{ n.c.name }} <span class="muted">{{ n.c.code }}</span></b>
+      <label>Prefix<input name="prefix" value="{{ n.prefix }}" style="width:90px"></label>
+      <label>Next number<input name="next" value="{{ n.next }}" inputmode="numeric" style="width:110px"></label>
+      <button class="btn small">Save</button></form>{% endfor %}</details>{% endif %}
+</div>
+<div class="tablewrap"><table>
+<tr><th>GST invoice</th><th>Date</th><th>Customer</th>{% if multi %}<th>Company</th>{% endif %}<th>For invoices</th><th>PO</th><th class="n">Amount</th><th class="n">Tax</th><th class="n">Total</th><th>Status</th></tr>
+{% for g in rows %}<tr class="{{ 'voided' if g.void }}"><td><a href="{{ url_for('gst.view', gid=g.id) }}"><b>{{ label(g) }}</b></a></td><td>{{ g.date|d }}</td><td>{{ g.customer_name }}</td>
+  {% if multi %}<td>{{ g.cocode }}</td>{% endif %}
+  <td>{{ g.inv_nos }}{% if g.n_inv > 4 %} <span class="muted">… {{ g.n_inv }} invoices</span>{% endif %}</td><td>{{ g.po_no }}</td>
+  <td class="n">{{ g.subtotal|money }}</td><td class="n">{{ g.tax|money }}</td><td class="n">{{ g.total|money }}</td><td>{% if g.void %}<span class="tag void">VOID</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="{{ 10 if multi else 9 }}" class="muted">No GST invoices yet.</td></tr>{% endfor %}
+<tr class="total"><td colspan="{{ 8 if multi else 7 }}">{{ rows|length }} GST invoices</td><td class="n">{{ total|money }}</td><td></td></tr>
+</table></div>
+{% endblock %}

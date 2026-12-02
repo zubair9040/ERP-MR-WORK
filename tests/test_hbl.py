@@ -251,3 +251,46 @@ def test_dashboard_shows_total_receivable_and_the_hbl_account(app):
         bal = balance(cid)
         name = q("SELECT name FROM customers WHERE id = ?", (cid,), one=True)["name"]
     assert (f"<b>HBL</b> {name}" in html) or (bal == 0 and f"{name}" in html) or "rh-hbl" in html
+
+
+def test_gst_invoice_own_series_linked_to_invoices_and_one_combined_hbl_bill(app):
+    cid = _setup(app)
+    admin = _client(app)
+    with app.app_context():
+        gst_co = q("SELECT id FROM companies WHERE gst_registered = 1 ORDER BY id LIMIT 1", one=True)["id"]
+    body = {"po": "77777-001", "date": "2026-12-01", "header": {"excl": 100, "tax": 18, "incl": 118},
+            "dcs": [_dc("910001", "102", "102-BAHAWALPUR", [("SE00000581", "BALL PEN RED", 100, 6.48), ("SE00000085", "BALL PEN COUNTER SPRING", 10, 31.29)]),
+                    _dc("910002", "105", "105-CHISHTIAN", [("SE00000581", "BALL PEN RED", 200, 6.48)]),
+                    _dc("910003", "106", "106-OTHER", [("SE00000581", "BALL PEN RED", 50, 6.48)])]}
+    created = _post(admin, "/hbl/api/import", body).json["created"]
+    nums = [c["inv"] for c in created]
+    t = _csrf(admin)
+    # preview, then make ONE combined GST invoice for the 3 DC invoices (typed as a range)
+    rng = f"{min(nums)}-{max(nums)}"
+    pv = admin.post("/gst-invoices/new", data={"_csrf": t, "step": "preview", "numbers": rng, "company_id": str(gst_co), "tax_rate": "18", "date": "2026-12-02"})
+    assert pv.status_code == 200 and "MR-50001" in pv.text and "BALL PEN RED" in pv.text
+    ids = []
+    with app.app_context():
+        ids = [q("SELECT id FROM invoices WHERE number = ?", (n,), one=True)["id"] for n in nums]
+    mk = admin.post("/gst-invoices/new", data={"_csrf": t, "step": "save", "inv": [str(i) for i in ids], "company_id": str(gst_co), "tax_rate": "18", "date": "2026-12-02"})
+    assert mk.status_code == 302
+    with app.app_context():
+        gi = q("SELECT * FROM gst_invoices ORDER BY id DESC", one=True)
+        assert gi["number"] == 50001 and gi["prefix"] == "MR-" and gi["total"] == gi["subtotal"] + gi["tax"]
+        lines = q("SELECT * FROM gst_invoice_lines WHERE gst_id = ? ORDER BY sort", (gi["id"],))
+        pen = next(l for l in lines if l["code"] == "SE00000581")
+        assert pen["qty"] == 350 and len(lines) == 2                         # 100 + 200 + 50 merged into one line
+        assert q("SELECT COUNT(*) AS n FROM gst_invoice_links WHERE gst_id = ?", (gi["id"],), one=True)["n"] == 3
+        assert gi["subtotal"] == sum(q("SELECT subtotal FROM invoices WHERE id = ?", (i,), one=True)["subtotal"] for i in ids)
+    assert "MR-50001" in admin.get("/invoices").text and "MR-50001" in admin.get("/gst-invoices/").text
+    assert admin.get(f"/gst-invoices/{gi['id']}.pdf").status_code == 200 and "Make ONE GST invoice" in admin.get("/invoices").text
+    # the same invoices cannot be put on a second GST invoice
+    dup = admin.post("/gst-invoices/new", data={"_csrf": t, "step": "preview", "numbers": str(nums[0]), "company_id": str(gst_co), "tax_rate": "18"})
+    assert "Already on a GST invoice" in dup.text
+    # voiding frees them; the next GST invoice gets the next number
+    admin.post(f"/gst-invoices/{gi['id']}/void", data={"_csrf": t})
+    ok = admin.post("/gst-invoices/new", data={"_csrf": t, "step": "preview", "numbers": str(nums[0]), "company_id": str(gst_co), "tax_rate": "18"})
+    assert "MR-50002" in ok.text and "Already on a GST invoice" not in ok.text
+    # prefix / next number can be changed
+    admin.post("/gst-invoices/numbering", data={"_csrf": t, "company_id": str(gst_co), "prefix": "MRE-", "next": "70001"})
+    assert "MRE-70001" in admin.post("/gst-invoices/new", data={"_csrf": t, "step": "preview", "numbers": str(nums[0]), "company_id": str(gst_co), "tax_rate": "18"}).text

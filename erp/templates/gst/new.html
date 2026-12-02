@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}New GST invoice{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('gst.index') }}">← GST invoices</a></p>
+{% if err %}<p class="flash err"><span>{{ err }}</span></p>{% endif %}
+<div class="card">
+  <h3>1. Find the invoices this GST invoice covers</h3>
+  <form method="get" class="filters">
+    <label>Customer<select name="customer_id"><option value="">— any —</option>{% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if f.get('customer_id') == c.id|string }}>{{ c.name }}</option>{% endfor %}</select></label>
+    <label>PO no<input name="po" value="{{ f.get('po') or '' }}" placeholder="e.g. 48466-535" style="width:130px"></label>
+    <label>From<input type="date" name="from" value="{{ f.get('from') or '' }}"></label>
+    <label>To<input type="date" name="to" value="{{ f.get('to') or '' }}"></label>
+    {% if all_cos|length > 1 %}<label>Invoices are in<select name="from_company"><option value="">all companies shown</option>{% for c in all_cos %}<option value="{{ c.id }}" {{ 'selected' if f.get('from_company') == c.id|string }}>{{ c.name }} ({{ c.code }})</option>{% endfor %}</select></label>{% endif %}
+    <button class="btn grey">Show invoices</button>
+  </form>
+  <p class="muted" style="margin-top:6px">Only invoices that are not on a GST invoice yet are listed.</p>
+</div>
+<form method="post" action="{{ url_for('gst.new') }}" class="card" style="margin-top:12px">{{ csrf_field() }}<input type="hidden" name="step" value="preview">
+  <h3>2. Choose the invoices</h3>
+  {% if cands %}<div class="tablewrap" style="max-height:360px;overflow:auto"><table>
+    <tr><th><input type="checkbox" id="gall" title="Tick all"></th><th>Invoice</th><th>Date</th><th>Customer</th><th>PO</th><th class="n">Amount</th></tr>
+    {% for r in cands %}<tr><td><input type="checkbox" class="gck" name="inv" value="{{ r.id }}" {{ 'checked' if r.id in pre }}></td><td>{{ r.number }}</td><td>{{ r.date|d }}</td><td>{{ r.customer }}</td><td>{{ r.po_no }}</td><td class="n">{{ r.subtotal|money }}</td></tr>{% endfor %}
+  </table></div>{% else %}<p class="muted">Use the filter above to list invoices, or just type the numbers below.</p>{% endif %}
+  <label>Or type invoice numbers (one, several, or a range such as 30010-30040)<input name="numbers" value="{{ f.get('numbers') or '' }}" placeholder="55225   or   30010-30040, 30052"></label>
+  {% if all_cos|length > 1 %}<label>Typed numbers are in company<select name="from_company"><option value="">any (must be unique)</option>{% for c in all_cos %}<option value="{{ c.id }}" {{ 'selected' if f.get('from_company') == c.id|string }}>{{ c.name }} ({{ c.code }})</option>{% endfor %}</select></label>{% endif %}
+  <h3 style="margin-top:14px">3. GST invoice details</h3>
+  <div class="qb-row2" style="justify-content:start;grid-template-columns:repeat(4,minmax(150px,230px))">
+    <label>Made by (GST company)<select name="company_id">{% for c in comps %}<option value="{{ c.id }}" {{ 'selected' if c.id == issue_co }}>{{ c.name }} ({{ c.code }})</option>{% endfor %}</select></label>
+    <label>Date<input type="date" name="date" value="{{ f.get('date') or today }}"></label>
+    <label>Sales tax %<input name="tax_rate" value="{{ f.get('tax_rate') or ((comps|selectattr('id', 'equalto', issue_co)|first).default_tax_rate or 18)|int }}" inputmode="decimal"></label>
+    <label>Note (printed)<input name="notes" value="{{ f.get('notes') or '' }}"></label>
+  </div>
+  <p style="margin-top:12px"><button class="btn">Preview GST invoice</button></p>
+</form>
+<script>document.getElementById('gall') && document.getElementById('gall').addEventListener('change', e => document.querySelectorAll('.gck').forEach(c => c.checked = e.target.checked));</script>
+{% endblock %}

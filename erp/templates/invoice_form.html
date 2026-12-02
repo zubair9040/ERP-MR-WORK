@@ -12,6 +12,7 @@
   <button class="tb" form="invform" name="action" value="save">{{ icon('save', 16) }} <span>Save</span></button>
   {% if inv %}
   <a class="tb" target="_blank" href="{{ url_for('sales.invoice_pdf', iid=inv.id) }}">{{ icon('print', 16) }} <span>Print / PDF</span></a>
+  {% set _gi = gst_of(inv.id) %}{% if _gi %}<a class="tb ok" href="{{ url_for('gst.view', gid=_gi.id) }}" title="The GST invoice made for this invoice">{{ icon('invoice', 16) }} <span>GST {{ _gi.label }}</span></a>{% endif %}
   <a class="tb" target="_blank" href="{{ url_for('sales.invoice_dc_pdf', iid=inv.id) }}" title="Delivery challan on a separate A4 page (no prices)">{{ icon('truck', 16) }} <span>Print DC</span></a>
   <button class="tb wa" form="waform" name="fmt" value="pdf" title="Send the invoice as a PDF" {% if sent %}onclick="return confirm('Already sent on {{ sent }}. Send again?')"{% endif %}>{{ icon('whatsapp', 16) }} <span>WhatsApp PDF</span></button>
   <button class="tb wa" form="waform" name="fmt" value="image" title="Send the invoice as a picture (saves in the phone gallery)" {% if sent %}onclick="return confirm('Already sent on {{ sent }}. Send again?')"{% endif %}>{{ icon('whatsapp', 16) }} <span>WhatsApp picture</span></button>

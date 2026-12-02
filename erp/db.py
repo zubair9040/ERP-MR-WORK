@@ -256,6 +256,19 @@ CREATE TABLE IF NOT EXISTS hbl_billings (
   date TEXT, created_by INTEGER, created_at TEXT);
 CREATE INDEX IF NOT EXISTS ix_hblbill_batch ON hbl_billings(batch_id);
 
+CREATE TABLE IF NOT EXISTS gst_invoices (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, number INTEGER NOT NULL, prefix TEXT DEFAULT '', date TEXT NOT NULL,
+  customer_id INTEGER, customer_name TEXT DEFAULT '', customer_address TEXT DEFAULT '', customer_phone TEXT DEFAULT '', po_no TEXT DEFAULT '',
+  tax_rate REAL DEFAULT 0, subtotal INTEGER DEFAULT 0, tax INTEGER DEFAULT 0, total INTEGER DEFAULT 0, notes TEXT DEFAULT '',
+  void INTEGER DEFAULT 0, created_by INTEGER, created_at TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_gst_no ON gst_invoices(company_id, number);
+CREATE TABLE IF NOT EXISTS gst_invoice_lines (
+  id INTEGER PRIMARY KEY, gst_id INTEGER NOT NULL REFERENCES gst_invoices(id) ON DELETE CASCADE, item_id INTEGER, code TEXT DEFAULT '',
+  description TEXT DEFAULT '', unit TEXT DEFAULT '', qty REAL, rate INTEGER DEFAULT 0, amount INTEGER DEFAULT 0, kind TEXT DEFAULT 'item', sort INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS gst_invoice_links (
+  gst_id INTEGER NOT NULL REFERENCES gst_invoices(id) ON DELETE CASCADE, invoice_id INTEGER NOT NULL, PRIMARY KEY (gst_id, invoice_id));
+CREATE INDEX IF NOT EXISTS ix_gstlink_inv ON gst_invoice_links(invoice_id);
+
 CREATE TABLE IF NOT EXISTS hbl_hist_summaries (
   company_id INTEGER NOT NULL, sno INTEGER NOT NULL, date TEXT, nbills INTEGER, excl REAL, gst REAL, net REAL, bankinv TEXT, po TEXT,
   paid_date TEXT, paid_amt REAL, bal REAL, status TEXT, PRIMARY KEY (company_id, sno));
