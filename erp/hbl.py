@@ -5,13 +5,14 @@ DC as a normal invoice in the PO batch, and records each billing (summary no + s
 billed in parts: tick the DCs (and lines / quantities) for this summary now, the rest later."""
 import json
 import os
+from datetime import date, timedelta
 from decimal import Decimal
 
 from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, url_for
 
 from .auth import current_company
 from .companies import co_images, default_company_id, get_company, next_invoice_number
-from .db import commit, now, q, rnd, set_setting, settings, today, x
+from .db import commit, get_db, now, q, rnd, set_setting, settings, today, x
 
 bp = Blueprint("hbl", __name__, url_prefix="/hbl")
 
@@ -209,6 +210,149 @@ def read_record():
           + (f", next summary no {sm + 1}" if sm else ", no summary numbers in the record yet")
           + (f", next sales tax invoice no {si + 1}." if si else ", no sales tax invoice numbers in the record yet."), "ok")
     return redirect(url_for("hbl.index"))
+
+
+# ---- history: the whole old record (every summary, bill and bank payment) kept for look-up ---------------
+def _d(v):
+    """Excel date / text -> 'YYYY-MM-DD' or None."""
+    if v in (None, ""):
+        return None
+    if hasattr(v, "date"):
+        try:
+            return v.date().isoformat()
+        except Exception:  # noqa: BLE001
+            return None
+    s = str(v).strip()[:10]
+    return s if len(s) == 10 and s[4] == "-" else None
+
+
+def _n(v):
+    try:
+        return float(str(v).replace(",", "")) if v not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def _i(v):
+    n = _n(v)
+    return int(n) if n is not None else None
+
+
+def load_history(file_obj, cid):
+    """Reads the HBL MASTER workbook (SUMMARY_INVOICES, BILLS, PAYMENTS) into the history tables of company cid and
+    returns the numbers to continue from."""
+    import openpyxl
+    wb = openpyxl.load_workbook(file_obj, data_only=True, read_only=True)
+    names = {w.title.strip().upper(): w for w in wb.worksheets}
+    if "SUMMARY_INVOICES" not in names or "BILLS" not in names:
+        raise ValueError("This is not the HBL MASTER file (it needs the tabs SUMMARY_INVOICES and BILLS).")
+    for t in ("hbl_hist_summaries", "hbl_hist_bills", "hbl_hist_pay"):
+        x(f"DELETE FROM {t} WHERE company_id = ?", (cid,))
+    con = get_db()
+    sums = []
+    for r in names["SUMMARY_INVOICES"].iter_rows(min_row=2, values_only=True):
+        sno = _i(r[0])
+        if sno is None:
+            continue
+        sums.append((cid, sno, _d(r[1]), _i(r[2]), _n(r[3]), _n(r[4]), _n(r[5]), str(r[6] or ""), str(r[7] or ""), _d(r[8]), _n(r[9]), _n(r[10]), str(r[11] or "")))
+    con.executemany("INSERT OR REPLACE INTO hbl_hist_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", sums)
+    bills, dc_max, binv_max, st_max, offs = [], 0, 0, 0, set()
+    for r in names["BILLS"].iter_rows(min_row=2, values_only=True):
+        dc = _i(r[3])
+        if dc is None:
+            continue
+        binv, st = _i(r[4]), _i(r[5])
+        dc_max = max(dc_max, dc)
+        if binv:
+            binv_max = max(binv_max, binv)
+            offs.add(binv - dc)
+        if st:
+            st_max = max(st_max, st)
+        bills.append((cid, _i(r[0]), _d(r[1]), str(r[2] or ""), dc, binv, st, str(r[6] or ""), str(r[7] or ""), str(r[8] or ""),
+                      _n(r[9]), _n(r[10]), _n(r[11]), _n(r[12]), _d(r[13]), str(r[14] or "")))
+    con.executemany("INSERT INTO hbl_hist_bills VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", bills)
+    pays = []
+    if "PAYMENTS" in names:
+        for r in names["PAYMENTS"].iter_rows(min_row=2, values_only=True):
+            if r[0] is None and r[1] is None:
+                continue
+            pays.append((cid, str(_i(r[0]) or r[0] or ""), _i(r[1]), _d(r[2]), _d(r[3]), _n(r[4]), _n(r[5]), _n(r[6]), _n(r[7])))
+        con.executemany("INSERT INTO hbl_hist_pay VALUES (?,?,?,?,?,?,?,?,?)", pays)
+    # the running summary series = the highest number among the most recent summaries (a few odd manual entries have far higher numbers)
+    dates = sorted(s[2] for s in sums if s[2])
+    recent_from = dates[-1][:8] + "01" if dates else ""
+    recent = [s[1] for s in sums if s[2] and s[2] >= (date.fromisoformat(dates[-1]) - timedelta(days=60)).isoformat()] if dates else []
+    return {"summaries": len(sums), "bills": len(bills), "payments": len(pays), "dc_max": dc_max, "binv_max": binv_max, "st_max": st_max,
+            "sm_max": max(recent) if recent else max((s[1] for s in sums), default=0), "offset": offs.pop() if len(offs) == 1 else None}
+
+
+@bp.route("/history/upload", methods=["POST"])
+def history_upload():
+    f = request.files.get("master")
+    company = co()
+    if not f or not f.filename.lower().endswith((".xlsx", ".xlsm")):
+        flash("Choose the HBL MASTER .xlsx file.", "err")
+        return redirect(url_for("hbl.history"))
+    try:
+        r = load_history(f, company["id"])
+    except ValueError as e:
+        flash(str(e), "err")
+        return redirect(url_for("hbl.history"))
+    set_setting(_key("hbl_next_dc"), str(r["dc_max"] + 1))
+    set_setting(_key("hbl_next_sumno"), str(r["sm_max"] + 1))
+    set_setting(_key("hbl_next_sinv"), str(r["st_max"] + 1))
+    if r["binv_max"]:
+        cur = q("SELECT next_invoice_number AS n FROM companies WHERE id = ?", (company["id"],), one=True)["n"] or 1
+        x("UPDATE companies SET next_invoice_number = ? WHERE id = ?", (max(cur, r["binv_max"] + 1), company["id"]))
+    commit()
+    flash(f"History loaded: {r['summaries']:,} summaries, {r['bills']:,} bills, {r['payments']:,} bank payments. "
+          f"Next DC no {r['dc_max'] + 1}, next summary no {r['sm_max'] + 1}, next sales tax invoice no {r['st_max'] + 1}, next invoice no {r['binv_max'] + 1}."
+          + (f" In your record the bill invoice number is always DC + {r['offset']}: choose 'DC = invoice minus 1000' in the setup to continue exactly." if r["offset"] == 1000 else ""), "ok")
+    return redirect(url_for("hbl.history"))
+
+
+@bp.route("/history")
+def history():
+    company = co()
+    if not company:
+        abort(404)
+    a = request.args
+    qtxt = (a.get("q") or "").strip()
+    st = a.get("status", "")
+    where, args = ["s.company_id = ?"], [company["id"]]
+    if qtxt:
+        if qtxt.isdigit():
+            where.append("(s.sno = ? OR s.sno IN (SELECT sno FROM hbl_hist_bills WHERE company_id = s.company_id AND (dc = ? OR binv = ? OR st = ?)))")
+            args += [int(qtxt)] * 4
+        else:
+            where.append("(s.po LIKE ? OR s.sno IN (SELECT sno FROM hbl_hist_bills WHERE company_id = s.company_id AND (po LIKE ? OR bname LIKE ? OR req = ?)))")
+            args += [f"%{qtxt}%", f"%{qtxt}%", f"%{qtxt}%", qtxt]
+    if st == "unpaid":
+        where.append("s.status != 'PAID'")
+    elif st == "paid":
+        where.append("s.status = 'PAID'")
+    rows = q(f"SELECT s.* FROM hbl_hist_summaries s WHERE {' AND '.join(where)} ORDER BY s.date DESC, s.sno DESC LIMIT 300", args)
+    tot = q("SELECT COUNT(*) AS n, SUM(net) AS net, SUM(paid_amt) AS paid FROM hbl_hist_summaries WHERE company_id = ?", (company["id"],), one=True)
+    unpaid = q("SELECT COUNT(*) AS n, SUM(CASE WHEN status = 'PAID - SHORT' THEN bal ELSE net END) AS amt FROM hbl_hist_summaries WHERE company_id = ? AND status != 'PAID'",
+               (company["id"],), one=True)
+    return render_template("hbl/history.html", rows=rows, qtxt=qtxt, status=st, tot=tot, unpaid=unpaid)
+
+
+@bp.route("/history/<int:sno>")
+def history_view(sno):
+    company = co() or abort(404)
+    s = q("SELECT * FROM hbl_hist_summaries WHERE company_id = ? AND sno = ?", (company["id"], sno), one=True) or abort(404)
+    bills = q("SELECT * FROM hbl_hist_bills WHERE company_id = ? AND sno = ? ORDER BY dc", (company["id"], sno))
+    pays = q("SELECT * FROM hbl_hist_pay WHERE company_id = ? AND sno = ? ORDER BY pay_date", (company["id"], sno))
+    return render_template("hbl/history_view.html", s=s, bills=bills, pays=pays)
+
+
+def history_note(po, cid):
+    """If this PO is already in the old record, say where: so the same PO isn't billed twice."""
+    r = q("SELECT sno, COUNT(*) AS n FROM hbl_hist_bills WHERE company_id = ? AND po = ? GROUP BY sno ORDER BY sno", (cid, po))
+    if not r:
+        return ""
+    return f"PO {po} is already in your old HBL record: " + ", ".join(f"summary {x_['sno']} ({x_['n']} bills)" for x_ in r[:6]) + ". Check it is not billed twice."
 
 
 @bp.route("/app")
@@ -445,6 +589,7 @@ def api_import():
         return jsonify(error="Choose the HBL head-office customer first: click 'Setup' above this box, pick the customer and Save."), 400
     if not po or not j.get("dcs"):
         return jsonify(error="Nothing to create."), 400
+    note = history_note(po, co()["id"])
     x("UPDATE customers SET bill_submit = 1 WHERE id = ?", (c["id"],))      # the bank's bills must be handed in: show them on the dashboard until submitted
     comp = co()
     b = _batch(po, c, create=True)
@@ -483,7 +628,7 @@ def api_import():
         _sync_invoice(iid)
         created.append({"req": req, "dc": dc_no, "inv": number})
     commit()
-    return jsonify(ok=True, created=created, skipped=len(j["dcs"]) - len(created), batch_url=url_for("po.view", bid=b["id"]))
+    return jsonify(ok=True, created=created, history=note, skipped=len(j["dcs"]) - len(created), batch_url=url_for("po.view", bid=b["id"]))
 
 
 @bp.route("/api/bill", methods=["POST"])

@@ -170,6 +170,7 @@ def parse_open_invoices(rows):
     c_open = col(cells, "open balance", "amount due", "balance")
     c_amt = col(cells, "amount", exact=True)
     c_name = col(cells, "name", "customer", exact=True)
+    c_memo = col(cells, "memo", exact=True)
     out, customer = [], None
     for row in rows[h + 1:]:
         typ = str(cell(row, c_type) or "").strip()
@@ -186,7 +187,8 @@ def parse_open_invoices(rows):
         if not amt:
             continue
         out.append({"customer": cust, "type": typ, "date": to_date(cell(row, c_date)), "num": str(cell(row, c_num) or "").strip(),
-                    "due": to_date(cell(row, c_due)), "open": amt, "total": money(cell(row, c_amt)) if c_amt is not None else amt})
+                    "due": to_date(cell(row, c_due)), "open": amt, "total": money(cell(row, c_amt)) if c_amt is not None else amt,
+                    "memo": str(cell(row, c_memo) or "").strip() if c_memo is not None else ""})
     return out
 
 
@@ -252,7 +254,10 @@ def do_import(kind, rows, opts):
     elif kind == "open_invoices":
         pay_no = next_number("payments", "next_payment_number")
         for r in rows:
-            cid, created = _customer_id(r["customer"])
+            if opts.get("force_customer") and q("SELECT 1 FROM customers WHERE id = ?", (opts["force_customer"],)):
+                cid, created = opts["force_customer"], False
+            else:
+                cid, created = _customer_id(r["customer"])
             stats["customers_created"] += created
             c = q("SELECT terms_days, rep_id FROM customers WHERE id = ?", (cid,), one=True)
             d = r["date"] or opts.get("cutover") or date.today().isoformat()
@@ -276,12 +281,12 @@ def do_import(kind, rows, opts):
                 continue
             number = num or next_invoice_number(co)
             due = r["due"] or (date.fromisoformat(d) + timedelta(days=c["terms_days"] or 0)).isoformat()
-            label = f"Balance brought forward from QuickBooks {r['type'].lower()} #{r['num']}".strip()
+            label = r.get("memo") or f"Balance brought forward from QuickBooks {r['type'].lower()} #{r['num']}".strip()
             if r["total"] and r["total"] != r["open"]:
                 label += f" (original amount {r['total'] / 100:,.2f})"
             iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, subtotal, total, ref_no,
                        created_by, created_at, company_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (number, d, due, cid, c["rep_id"], "Imported from QuickBooks", r["open"], r["open"],
+                    (number, d, due, cid, c["rep_id"], "Imported (balance brought forward)" if r.get("memo") else "Imported from QuickBooks", r["open"], r["open"],
                      "" if num else r["num"], g.user["id"], now(), co))
             x("""INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort)
                  VALUES (?, '', ?, NULL, ?, ?, 'item', 1)""", (iid, label, r["open"], r["open"]))
@@ -338,7 +343,8 @@ def index():
             flash("No rows found in that file. Check you picked the right import type.", "err")
             return redirect(url_for("importer.index"))
         opts = {"update": bool(request.form.get("update")), "use_balance": bool(request.form.get("use_balance")),
-                "cutover": request.form.get("cutover") or date.today().isoformat()}
+                "cutover": request.form.get("cutover") or date.today().isoformat(),
+                "force_customer": request.form.get("force_customer", type=int) or None}
         token = secrets.token_hex(8)
         json.dump({"kind": kind, "rows": rows, "opts": opts}, open(_stash_path(token), "w"))
         total = sum(r.get("open", r.get("balance", 0)) or 0 for r in rows)
@@ -346,4 +352,5 @@ def index():
                                total=total, opts=opts)
     counts = {k: q(f"SELECT COUNT(*) AS n FROM {t}", one=True)["n"] for k, t in
               (("customers", "customers"), ("items", "items"), ("invoices", "invoices"))}
-    return render_template("import.html", kinds=KINDS, preview=None, counts=counts)
+    return render_template("import.html", kinds=KINDS, preview=None, counts=counts,
+                           custs=q("SELECT id, name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE"))

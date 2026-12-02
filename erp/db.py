@@ -256,6 +256,19 @@ CREATE TABLE IF NOT EXISTS hbl_billings (
   date TEXT, created_by INTEGER, created_at TEXT);
 CREATE INDEX IF NOT EXISTS ix_hblbill_batch ON hbl_billings(batch_id);
 
+CREATE TABLE IF NOT EXISTS hbl_hist_summaries (
+  company_id INTEGER NOT NULL, sno INTEGER NOT NULL, date TEXT, nbills INTEGER, excl REAL, gst REAL, net REAL, bankinv TEXT, po TEXT,
+  paid_date TEXT, paid_amt REAL, bal REAL, status TEXT, PRIMARY KEY (company_id, sno));
+CREATE TABLE IF NOT EXISTS hbl_hist_bills (
+  company_id INTEGER NOT NULL, sno INTEGER, sdate TEXT, bcode TEXT, dc INTEGER, binv INTEGER, st INTEGER, req TEXT, po TEXT, bname TEXT,
+  exempt REAL, excl REAL, gst REAL, net REAL, paid_date TEXT, src TEXT);
+CREATE INDEX IF NOT EXISTS ix_hhb_dc ON hbl_hist_bills(company_id, dc);
+CREATE INDEX IF NOT EXISTS ix_hhb_sno ON hbl_hist_bills(company_id, sno);
+CREATE INDEX IF NOT EXISTS ix_hhb_po ON hbl_hist_bills(company_id, po);
+CREATE TABLE IF NOT EXISTS hbl_hist_pay (
+  company_id INTEGER NOT NULL, bank_inv TEXT, sno INTEGER, inv_date TEXT, pay_date TEXT, inv_amt REAL, paid REAL, ded_pct REAL, short REAL);
+CREATE INDEX IF NOT EXISTS ix_hhp_sno ON hbl_hist_pay(company_id, sno);
+
 CREATE TABLE IF NOT EXISTS hbl_billing_lines (
   id INTEGER PRIMARY KEY, billing_id INTEGER NOT NULL REFERENCES hbl_billings(id) ON DELETE CASCADE, invoice_id INTEGER NOT NULL,
   code TEXT, name TEXT, unit TEXT, qty REAL, price REAL, tax REAL);

@@ -13,6 +13,7 @@
       <label>File (Excel .xlsx or .csv)<input type="file" name="file" accept=".xlsx,.xlsm,.csv" required></label>
       <label>Cut-over date (the day you stop entering in QuickBooks)<input type="date" name="cutover" value="{{ today }}"></label>
       <label class="check"><input type="checkbox" name="update" value="1"> Update records that already exist (otherwise they're skipped)</label>
+      <label>Open invoices only: put every row on this customer (leave blank to use the names in the file)<select name="force_customer"><option value="">— use the names in the file —</option>{% for c in custs %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
       <label class="check" id="ubal"><input type="checkbox" name="use_balance" value="1"> Use the customer's total balance as a single opening balance
         <span class="muted">(only if you are NOT importing Open Invoices; for bill-wise payments import Open Invoices instead)</span></label>
       <button class="btn">Upload and preview</button>

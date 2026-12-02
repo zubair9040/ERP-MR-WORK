@@ -167,3 +167,75 @@ def test_default_dc_number_is_the_invoice_number_and_invoices_screen_ticks_and_d
         assert all(q("SELECT submitted_on FROM invoices WHERE id = ?", (i,), one=True)["submitted_on"] for i in ids)
     pk = admin.get("/hbl/app?" + "&".join(f"inv={i}" for i in ids))
     assert pk.status_code == 200
+
+
+def _master_xlsx():
+    import datetime
+    import io
+
+    import openpyxl
+    wb = openpyxl.Workbook()
+    s = wb.active
+    s.title = "SUMMARY_INVOICES"
+    s.append(["Summary / Invoice No", "Invoice Date", "No. of Bills", "Amount Excl GST", "GST Amount", "Invoice Amount (Net)", "Bank Invoice No", "PO No",
+              "Payment Received Date", "Payment Received Amount", "Balance", "Status"])
+    s.append([100, datetime.datetime(2026, 11, 1), 2, 1000, 180, 1180, None, "48466-1", datetime.datetime(2026, 11, 20), 1127, 53, "PAID"])
+    s.append([101, datetime.datetime(2026, 11, 28), 1, 500, 90, 590, None, "48466-2", None, None, None, "UNPAID"])
+    s.append([49320, datetime.datetime(2026, 1, 5), 1, None, None, 51920, None, "manually", None, None, None, "UNPAID"])   # odd manual number
+    b = wb.create_sheet("BILLS")
+    b.append(["Summary", "Summary Date", "Branch Code", "DC No", "Bill Invoice No", "ST No", "Req", "PO", "Branch", "Exempt", "Excl", "GST", "Net", "Paid", "Source"])
+    b.append([100, datetime.datetime(2026, 11, 1), "102", 700, 1700, 55, "R1", "48466-1", "BAHAWALPUR", 0, 500, 90, 590, None, "x"])
+    b.append([100, datetime.datetime(2026, 11, 1), "105", 701, 1701, 55, "R2", "48466-1", "CHISHTIAN", 0, 500, 90, 590, None, "x"])
+    b.append([101, datetime.datetime(2026, 11, 28), "102", 702, 1702, 56, "R3", "48466-2", "BAHAWALPUR", 0, 500, 90, 590, None, "x"])
+    p = wb.create_sheet("PAYMENTS")
+    p.append(["Bank inv", "Summary", "Inv date", "Pay date", "Inv amt", "Paid", "Ded %", "Short"])
+    p.append([100, 100, datetime.datetime(2026, 11, 1), datetime.datetime(2026, 11, 20), 1180, 1127, 4.5, 53])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def test_old_record_loads_sets_numbers_and_can_be_searched(app):
+    cid = _setup(app)
+    admin = _client(app)
+    t = _csrf(admin)
+    r = admin.post("/hbl/history/upload", data={"_csrf": t, "master": (_master_xlsx(), "m.xlsx")}, content_type="multipart/form-data", follow_redirects=True)
+    assert r.status_code == 200 and "History loaded: 3 summaries, 3 bills, 1 bank payments" in r.text and "next summary no 102" in r.text.replace("Next summary no", "next summary no")
+    with app.app_context():
+        company = q("SELECT id, next_invoice_number FROM companies WHERE id = (SELECT company_id FROM customers WHERE id = ?)", (cid,), one=True)
+        from erp.db import settings
+        s = settings()
+        assert s[f"hbl_next_dc_c{company['id']}"] == "703" and s[f"hbl_next_sumno_c{company['id']}"] == "102" and s[f"hbl_next_sinv_c{company['id']}"] == "57"
+        assert company["next_invoice_number"] >= 1703
+    assert "101" in admin.get("/hbl/history?q=702").text and "48466-2" in admin.get("/hbl/history?q=48466-2").text
+    assert "BAHAWALPUR" in admin.get("/hbl/history/100").text and "4.5" in admin.get("/hbl/history/100").text
+    # a PO that is already in the old record is flagged when imported again
+    body = {"po": "48466-2", "date": "2026-12-01", "header": {"excl": 100, "tax": 18, "incl": 118}, "dcs": [_dc("800010", "102", "102-BAHAWALPUR", [("SE00000581", "BALL PEN RED", 100, 6.48)])]}
+    j = _post(admin, "/hbl/api/import", body).json
+    assert j["ok"] and "already in your old HBL record" in j["history"] and "summary 101" in j["history"]
+
+
+def test_open_invoices_import_with_memo_on_the_chosen_customer(app):
+    import io
+
+    import openpyxl
+    cid = _setup(app)
+    admin = _client(app)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Type", "Date", "Num", "Name", "Due Date", "Amount", "Open Balance", "Memo"])
+    ws.append(["Invoice", "2026-11-28", 91001, "WHOEVER", None, 590, 590, "HBL summary 91001, PO 48466-2, 1 bill"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    t = _csrf(admin)
+    r = admin.post("/import/", data={"_csrf": t, "kind": "open_invoices", "force_customer": str(cid), "cutover": "2026-12-01", "file": (buf, "o.xlsx")},
+                   content_type="multipart/form-data")
+    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    admin.post("/import/", data={"_csrf": t, "step": "confirm", "token": token})
+    with app.app_context():
+        inv = q("SELECT * FROM invoices WHERE number = 91001", one=True)
+        assert inv["customer_id"] == cid and inv["total"] == 59000 and "Imported" in inv["notes"]
+        assert q("SELECT description FROM invoice_lines WHERE invoice_id = ?", (inv["id"],), one=True)["description"] == "HBL summary 91001, PO 48466-2, 1 bill"
+        assert q("SELECT COUNT(*) n FROM customers WHERE name = 'WHOEVER'", one=True)["n"] == 0

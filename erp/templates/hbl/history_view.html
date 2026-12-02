@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}HBL summary {{ s.sno }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('hbl.history') }}">← HBL old record</a></p>
+<div class="card">
+  <h3>Summary {{ s.sno }} <span class="tag {{ 'open' if s.status != 'PAID' else 'paid' }}">{{ s.status }}</span></h3>
+  <dl class="kv"><dt>Date</dt><dd>{{ s.date|d }}</dd><dt>Bills</dt><dd>{{ s.nbills }}</dd><dt>PO</dt><dd>{{ s.po }}</dd>
+    {% if s.bankinv %}<dt>Bank invoice no</dt><dd>{{ s.bankinv }}</dd>{% endif %}
+    <dt>Amount excl GST</dt><dd>{{ '{:,.2f}'.format(s.excl or 0) }}</dd><dt>GST</dt><dd>{{ '{:,.2f}'.format(s.gst or 0) }}</dd><dt>Net amount</dt><dd><b>{{ '{:,.2f}'.format(s.net or 0) }}</b></dd>
+    <dt>Received</dt><dd>{{ '{:,.2f}'.format(s.paid_amt) if s.paid_amt is not none else 'not yet' }}{% if s.paid_date %} on {{ s.paid_date|d }}{% endif %}</dd>
+    {% if s.bal %}<dt>Balance / deduction</dt><dd>{{ '{:,.2f}'.format(s.bal) }}</dd>{% endif %}</dl>
+</div>
+{% if pays %}<h3>Bank payments</h3><div class="tablewrap"><table><tr><th>Bank invoice no</th><th>Invoice date</th><th>Paid on</th><th class="n">Invoice amount</th><th class="n">Paid</th><th class="n">Deduction %</th><th class="n">Short</th></tr>
+{% for p in pays %}<tr><td>{{ p.bank_inv }}</td><td>{{ p.inv_date|d if p.inv_date else '' }}</td><td>{{ p.pay_date|d if p.pay_date else '' }}</td><td class="n">{{ '{:,.2f}'.format(p.inv_amt or 0) }}</td><td class="n">{{ '{:,.2f}'.format(p.paid or 0) }}</td><td class="n">{{ p.ded_pct }}</td><td class="n">{{ '{:,.2f}'.format(p.short or 0) }}</td></tr>{% endfor %}</table></div>{% endif %}
+<h3>Bills ({{ bills|length }})</h3>
+<div class="tablewrap"><table><tr><th>DC no</th><th>Bill inv no</th><th>Sales tax inv</th><th>Req</th><th>Branch</th><th>PO</th><th class="n">Excl GST</th><th class="n">GST</th><th class="n">Net</th></tr>
+{% for b in bills %}<tr><td>{{ b.dc }}</td><td>{{ b.binv or '' }}</td><td>{{ b.st or '' }}</td><td>{{ b.req }}</td><td>{{ b.bcode }} {{ b.bname }}</td><td>{{ b.po }}</td>
+  <td class="n">{{ '{:,.2f}'.format(b.excl or 0) }}</td><td class="n">{{ '{:,.2f}'.format(b.gst or 0) }}</td><td class="n">{{ '{:,.2f}'.format(b.net or 0) }}</td></tr>
+{% else %}<tr><td colspan="9" class="muted">No bill rows for this summary in the record.</td></tr>{% endfor %}</table></div>
+{% endblock %}

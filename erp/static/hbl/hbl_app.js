@@ -181,7 +181,7 @@ async function createInErp(){
     const r=await api('/hbl/api/import',{po,date:$('date').value,header:{excl:P.header.excl,tax:P.header.tax,incl:P.header.incl},dcs});
     PARSED=null;PREVIEW=false;delete byPO[po];await loadServerPO(po);
     if(!PRE)showDone(po,'<b>'+r.created.length+' invoices were created</b> (DC '+r.created[0].dc+' to '+r.created[r.created.length-1].dc+', invoices '+r.created[0].inv+' to '+r.created[r.created.length-1].inv+'). Now go to the <b>Invoices</b> screen: tick the DCs that are delivered and press <b>Make bill pack</b>.');
-    msg(r.created.length+' DCs / invoices created in the ERP (DC '+r.created[0].dc+' to '+r.created[r.created.length-1].dc+', invoices '+r.created[0].inv+' to '+r.created[r.created.length-1].inv+').'+(r.skipped?(' '+r.skipped+' already existed.'):''));
+    msg(r.created.length+' DCs / invoices created in the ERP (DC '+r.created[0].dc+' to '+r.created[r.created.length-1].dc+', invoices '+r.created[0].inv+' to '+r.created[r.created.length-1].inv+').'+(r.skipped?(' '+r.skipped+' already existed.'):'')+(r.history?(' WARNING: '+r.history):''));
   }catch(e){msg(e.message,true);}finally{$('create').disabled=false;}
 }
 async function saveBilling(O,po,date,no,inv,isn){

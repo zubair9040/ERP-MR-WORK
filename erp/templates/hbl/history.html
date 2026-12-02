@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}HBL old record{% endblock %}
+{% block content %}
+<div class="card">
+  <h3>HBL old record</h3>
+  <p class="muted">Every summary, bill and bank payment of your old record, kept here for looking up. Search a summary no, DC no, bill invoice no, sales tax invoice no, PO no or branch name.</p>
+  <form method="get" class="filters"><label>Search<input name="q" value="{{ qtxt }}" placeholder="e.g. 23473, 57336, 48466-535, Mall Road" autofocus></label>
+    <label>Show<select name="status">{% for v, t in [('', 'All'), ('unpaid', 'Not fully paid'), ('paid', 'Paid')] %}<option value="{{ v }}" {{ 'selected' if status == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <button class="btn">Search</button></form>
+  {% if tot.n %}<p class="muted">{{ '{:,}'.format(tot.n) }} summaries · billed {{ '{:,.2f}'.format(tot.net or 0) }} · received {{ '{:,.2f}'.format(tot.paid or 0) }} · not yet received: {{ unpaid.n }} summaries, {{ '{:,.2f}'.format(unpaid.amt or 0) }}</p>{% endif %}
+</div>
+<div class="tablewrap"><table>
+<tr><th>Summary no</th><th>Date</th><th class="n">Bills</th><th class="n">Net amount</th><th>PO</th><th>Paid on</th><th class="n">Received</th><th class="n">Balance</th><th>Status</th></tr>
+{% for r in rows %}<tr><td><a href="{{ url_for('hbl.history_view', sno=r.sno) }}">{{ r.sno }}</a></td><td>{{ r.date|d }}</td><td class="n">{{ r.nbills }}</td>
+  <td class="n">{{ '{:,.2f}'.format(r.net or 0) }}</td><td>{{ r.po }}</td><td>{{ r.paid_date|d if r.paid_date else '' }}</td>
+  <td class="n">{{ '{:,.2f}'.format(r.paid_amt) if r.paid_amt is not none else '' }}</td><td class="n">{{ '{:,.2f}'.format(r.bal) if r.bal is not none else '' }}</td>
+  <td><span class="tag {{ 'open' if r.status != 'PAID' else 'paid' }}">{{ r.status }}</span></td></tr>
+{% else %}<tr><td colspan="9" class="muted">{% if tot.n %}Nothing found.{% else %}The old record is not loaded yet. Upload the HBL MASTER file below.{% endif %}</td></tr>{% endfor %}
+</table></div>
+<div class="card" style="max-width:640px;margin-top:14px">
+  <h3>Load the HBL MASTER file</h3>
+  <form method="post" action="{{ url_for('hbl.history_upload') }}" enctype="multipart/form-data">{{ csrf_field() }}
+    <label>HBL_MASTER_for_ERP.xlsx<input type="file" name="master" accept=".xlsx,.xlsm" required></label>
+    <button class="btn" onclick="this.textContent='Loading, please wait...'">Load</button>
+    <p class="muted">It also sets the next DC, summary and sales tax invoice numbers. Loading it again replaces the old record.</p>
+  </form>
+</div>
+{% endblock %}
