@@ -87,6 +87,15 @@
   </div>
 </div>
 
+{% if hbl_old %}<div class="card" style="border-left:5px solid var(--accent)">
+  <h3 style="margin:0 0 6px">Old HBL record</h3>
+  <p class="muted" style="margin:0 0 8px">{{ '{:,}'.format(hbl_old.n) }} summaries · billed {{ '{:,.2f}'.format(hbl_old.net) }} · received {{ '{:,.2f}'.format(hbl_old.paid) }} · {{ hbl_old.unpaid }} not fully paid.
+    The paid history stays here for looking up and is not part of the balance below. <a href="{{ url_for('hbl.history') }}">Open the old record →</a> · <a href="{{ url_for('hbl.history', status='unpaid') }}">Not fully paid →</a></p>
+  <div class="tablewrap"><table><tr><th>Paid on</th><th>Summary no</th><th>Bank invoice no</th><th>PO</th><th class="n">Paid</th><th class="n">Deduction %</th></tr>
+  {% for p in hbl_old.pays %}<tr><td>{{ p.pay_date|d if p.pay_date else '—' }}</td><td><a href="{{ url_for('hbl.history_view', sno=p.sno) }}">{{ p.sno }}</a></td><td>{{ p.bank_inv }}</td><td>{{ p.po }}</td><td class="n">{{ '{:,.2f}'.format(p.paid or 0) }}</td><td class="n">{{ p.ded_pct }}</td></tr>{% endfor %}</table></div>
+  <p class="muted" style="margin:6px 0 0">Latest 12 payments. All of them: <a href="{{ url_for('sales.payments') }}">Payments tab →</a></p>
+</div>
+{% endif %}
 <div class="card" id="activity">
   <div class="tabs">
     <a href="?tab=statement&from={{ st.start }}&to={{ st.end }}" class="{{ 'on' if tab == 'statement' }}">Account activity</a>

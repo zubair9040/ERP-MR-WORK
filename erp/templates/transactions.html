@@ -3,7 +3,7 @@
 {% block content %}
 <div class="card">
 <form class="filters">
-  <label class="grow-s">Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Customer, code, no., PO, cheque / reference"></label>
+  <label class="grow-s">Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Customer, invoice no, PO, REQ, DC, summary, cheque, amount…"></label>
   <details class="msel"><summary>Type{% if sel_types %} <b>({{ sel_types|length }})</b>{% endif %}</summary><div class="msel-box">
     {% for k in allowed %}<label class="check"><input type="checkbox" name="type" value="{{ k }}" {{ 'checked' if k in sel_types }}> {{ types[k] }}s</label>{% endfor %}</div></details>
   <label>From<input type="date" name="from" value="{{ request.args.get('from', '') }}"></label>

@@ -314,3 +314,34 @@ def test_hbl_billing_makes_the_linked_sales_tax_invoice_in_the_mr_series(app):
         assert q("SELECT COUNT(*) AS n FROM gst_invoices WHERE number = 50001", one=True)["n"] == 1
     assert admin.get(f"/hbl/api/po/{po}").json["next_sinv"] == 50002
     assert admin.get(f"/gst-invoices/{gi['id']}.pdf").status_code == 200
+
+
+def test_search_finds_invoices_and_payments_by_anything_and_old_hbl_payments_show_up(app):
+    cid = _setup(app)
+    admin = _client(app)
+    po = "31313-77"
+    body = {"po": po, "date": "2026-12-01", "header": {"excl": 100, "tax": 18, "incl": 118},
+            "dcs": [_dc("612345", "777", "777-SPECIAL BRANCH", [("SE00000581", "BALL PEN RED", 10, 6.48)])]}
+    created = _post(admin, "/hbl/api/import", body).json["created"]
+    inv = created[0]["inv"]
+    with app.app_context():
+        x("UPDATE invoices SET contact_person = 'Rana Tahir', contact_phone = '0345-1112223', deliver_to = 'Shop 9, Anarkali Bazar Lahore', courier = 'TCS', tracking_no = 'CN-424242' WHERE number = ?", (inv,))
+        commit()
+    for term in (str(inv), po, "612345", "SPECIAL BRANCH", "Rana Tahir", "0345-1112223", "Anarkali", "CN-424242", "BALL PEN RED"):
+        html = admin.get("/invoices", query_string={"q": term}).text
+        assert f">{inv}<" in html, term                                             # PO, REQ, branch, person, phone, address, tracking and item all find it
+        assert f"{inv}" in admin.get("/transactions", query_string={"q": term}).text, term
+    assert f">{inv}<" not in admin.get("/invoices", query_string={"q": "no-such-thing-xyz"}).text
+    # a payment is found by its cheque no, the invoice it paid and the amount
+    with app.app_context():
+        c = q("SELECT customer_id FROM invoices WHERE number = ?", (inv,), one=True)["customer_id"]
+    t = _csrf(admin)
+    admin.post("/payments/new", data={"_csrf": t, "customer_id": str(c), "amount": "12.34", "method": "Cheque", "reference": "CHQ-998877", "date": "2026-12-02", "apply_mode": "auto"})
+    for term in ("CHQ-998877", "12.34", "Cheque"):
+        assert "CHQ-998877" in admin.get("/payments", query_string={"q": term}).text, term
+    # the old HBL record's payments are shown in the Payments tab (searchable) and on the HBL customer's page
+    admin.post("/hbl/history/upload", data={"_csrf": t, "master": (_master_xlsx(), "m.xlsx")}, content_type="multipart/form-data")
+    pay = admin.get("/payments").text
+    assert "Old HBL payments" in pay and "1127.00" in pay.replace(",", "") or "1,127.00" in pay
+    assert "Old HBL payments" in admin.get("/payments", query_string={"q": "100"}).text and "Old HBL payments" not in admin.get("/payments", query_string={"q": "zzz-none"}).text
+    assert "Old HBL record" in admin.get(f"/customers/{cid}").text

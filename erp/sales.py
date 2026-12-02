@@ -212,7 +212,16 @@ def customer_view(cid):
     pays = q("SELECT * FROM payments WHERE customer_id = ? ORDER BY date DESC, number DESC", (cid,))
     branches = q("SELECT * FROM customer_branches WHERE customer_id = ? ORDER BY active DESC, name COLLATE NOCASE", (cid,))
     pos = q("SELECT * FROM po_batches WHERE customer_id = ? AND void = 0 ORDER BY date DESC, id DESC", (cid,))
-    return render_template("customer_view.html", c=c, rep=rep, tab=tab, st=statement(cid, start, end), branches=branches, pos=pos,
+    hbl_old = None
+    comp = get_company(c["company_id"]) if c["company_id"] else None
+    if comp and comp["hbl_customer_id"] == cid and not is_rep() and can("invoices.view"):
+        tot = q("SELECT COUNT(*) AS n, SUM(net) AS net, SUM(paid_amt) AS paid FROM hbl_hist_summaries WHERE company_id = ?", (comp["id"],), one=True)
+        if tot["n"]:
+            hbl_old = {"n": tot["n"], "net": tot["net"] or 0, "paid": tot["paid"] or 0,
+                       "unpaid": q("SELECT COUNT(*) AS n FROM hbl_hist_summaries WHERE company_id = ? AND status != 'PAID'", (comp["id"],), one=True)["n"],
+                       "pays": q("""SELECT p.*, s.po AS po FROM hbl_hist_pay p LEFT JOIN hbl_hist_summaries s ON s.company_id = p.company_id AND s.sno = p.sno
+                                    WHERE p.company_id = ? ORDER BY p.pay_date DESC, p.sno DESC LIMIT 12""", (comp["id"],))}
+    return render_template("customer_view.html", c=c, rep=rep, tab=tab, st=statement(cid, start, end), branches=branches, pos=pos, hbl_old=hbl_old,
                            bal=balance(cid), inv_rows=inv_rows, pays=pays, opening_left=opening_left, credit=credit,
                            wa=notify.normalize(c["whatsapp"]) or "", presets=_period_presets(t))
 
@@ -424,13 +433,35 @@ def item_form(item_id=None):
 
 
 # ---- invoices ----------------------------------------------------------------------------
+# Everything an invoice can be found by (used by the Invoices tab, All transactions and the top search box)
+INV_HAY = """(COALESCE({a}.po_no,'') || ' ' || COALESCE({a}.ref_no,'') || ' ' || COALESCE({a}.notes,'') || ' ' || COALESCE({a}.deliver_to,'') || ' ' ||
+  COALESCE({a}.contact_person,'') || ' ' || COALESCE({a}.contact_phone,'') || ' ' || COALESCE({a}.courier,'') || ' ' || COALESCE({a}.tracking_no,'') || ' ' ||
+  COALESCE({a}.bilti_no,'') || ' ' || COALESCE({a}.via,'') || ' ' || COALESCE({a}.customer_message,'') || ' ' ||
+  COALESCE((SELECT d.req || ' ' || d.dc_no || ' ' || d.cc || ' ' || d.loc || ' ' || COALESCE(d.person,'') || ' ' || COALESCE(d.phone,'') FROM hbl_dcs d WHERE d.invoice_id = {a}.id), '') || ' ' ||
+  COALESCE((SELECT group_concat(bs.number, ' ') FROM bill_summary_invoices l JOIN bill_summaries bs ON bs.id = l.summary_id WHERE l.invoice_id = {a}.id), '') || ' ' ||
+  COALESCE((SELECT group_concat(bl.sumno || ' ' || bl.sinv, ' ') FROM hbl_billing_lines hl JOIN hbl_billings bl ON bl.id = hl.billing_id WHERE hl.invoice_id = {a}.id), '') || ' ' ||
+  COALESCE((SELECT group_concat(g.prefix || g.number, ' ') FROM gst_invoice_links gl JOIN gst_invoices g ON g.id = gl.gst_id WHERE gl.invoice_id = {a}.id), '') || ' ' ||
+  COALESCE((SELECT group_concat(il.description || ' ' || il.code, ' ') FROM invoice_lines il WHERE il.invoice_id = {a}.id), ''))"""
+PAY_HAY = """(COALESCE({a}.reference,'') || ' ' || COALESCE({a}.notes,'') || ' ' || COALESCE({a}.method,'') || ' ' || {a}.date || ' ' ||
+  COALESCE((SELECT group_concat(CAST(ai.number AS TEXT) || ' ' || COALESCE(ai.po_no,'') || ' ' || COALESCE(ai.ref_no,''), ' ') FROM payment_allocations pa JOIN invoices ai ON ai.id = pa.invoice_id WHERE pa.payment_id = {a}.id), ''))"""
+
+
+def _amount_arg(text):
+    """A typed number as paisa to match an amount exactly, or -1."""
+    try:
+        v = to_paisa(str(text).replace(",", ""))
+        return v if v else -1
+    except Exception:  # noqa: BLE001
+        return -1
+
+
 @bp.route("/invoices")
 def invoices():
     where, args = rep_filter()
     a = request.args
     if a.get("q"):
-        where += " AND (c.name LIKE :s OR CAST(i.number AS TEXT) = :n)"
-        args.update(s=f"%{a['q'].strip()}%", n=a["q"].strip())
+        where += (" AND (c.name LIKE :s OR CAST(i.number AS TEXT) LIKE :s OR i.total = :amt OR i.subtotal = :amt OR " + INV_HAY.format(a="i") + " LIKE :s)")
+        args.update(s=f"%{a['q'].strip()}%", amt=_amount_arg(a["q"]))
     if a.get("rep", type=int) and not is_rep():
         where += " AND i.rep_id = :rep"
         args["rep"] = a.get("rep", type=int)
@@ -1142,8 +1173,8 @@ def payments():
     where, args = rep_filter()
     a = request.args
     if a.get("q"):
-        where += " AND (c.name LIKE :s OR p.reference LIKE :s OR CAST(p.number AS TEXT) = :n)"
-        args.update(s=f"%{a['q'].strip()}%", n=a["q"].strip())
+        where += (" AND (c.name LIKE :s OR CAST(p.number AS TEXT) LIKE :s OR p.amount = :amt OR p.wht = :amt OR " + PAY_HAY.format(a="p") + " LIKE :s)")
+        args.update(s=f"%{a['q'].strip()}%", amt=_amount_arg(a["q"]))
     if a.get("method") in METHODS:
         where += " AND p.method = :m"
         args["m"] = a["method"]
@@ -1161,8 +1192,31 @@ def payments():
                  "VOID" if p["void"] else ""] for p in rows]
         return table_response(a["export"], "Payments received", ["Receipt", "Date", "Customer", "Method", "Reference",
                               "Applied", "Amount", ""], data, {6}, ["Total", "", "", "", "", "", sum(d[6] for d in data), ""])
-    return render_template("payments.html", rows=rows, methods=METHODS,
+    return render_template("payments.html", rows=rows, methods=METHODS, old=old_hbl_payments(a),
                            total=sum(p["amount"] for p in rows if not p["void"]))
+
+
+def old_hbl_payments(a, limit=300):
+    """The bank payments of the old HBL record (loaded in HBL > Old HBL record), for looking up. Read-only; not part of any balance."""
+    if is_rep() or not can("payments.view") or a.get("method"):
+        return []
+    from .auth import co_in
+    cw, ca = co_in("p.company_id")
+    where, args = " ", dict(ca)
+    s_ = (a.get("q") or "").strip()
+    if s_:
+        amt = _amount_arg(s_)
+        where += """ AND (CAST(p.sno AS TEXT) LIKE :s OR p.bank_inv LIKE :s OR s.po LIKE :s OR s.bankinv LIKE :s OR p.pay_date LIKE :s OR p.inv_date LIKE :s
+                     OR ABS(p.paid - :amr) < 0.006 OR ABS(p.inv_amt - :amr) < 0.006)"""
+        args.update(s=f"%{s_}%", amr=(amt / 100.0) if amt > 0 else -1)
+    if parse_date(a.get("from")):
+        where += " AND p.pay_date >= :f"
+        args["f"] = a["from"]
+    if parse_date(a.get("to")):
+        where += " AND p.pay_date <= :t"
+        args["t"] = a["to"]
+    return q(f"""SELECT p.*, s.po AS po, s.status AS status FROM hbl_hist_pay p LEFT JOIN hbl_hist_summaries s ON s.company_id = p.company_id AND s.sno = p.sno
+                 WHERE 1 = 1 {cw} {where} ORDER BY p.pay_date DESC, p.sno DESC LIMIT {int(limit)}""", args)
 
 
 TX_TYPES = {"invoice": "Invoice", "payment": "Payment", "credit": "Sales return"}
@@ -1181,22 +1235,22 @@ def _tx_rows(a, limit=1000):
     dt = lambda col: (f" AND {col} >= :from" if "from" in args else "") + (f" AND {col} <= :to" if "to" in args else "")
     if "invoice" in types:
         parts.append(f"""SELECT 'invoice' AS t, i.id, i.number, i.date, c.id AS cid, c.name AS customer, c.code AS ccode, i.total AS amount, i.void,
-                         TRIM(COALESCE(i.po_no, '') || ' ' || COALESCE(i.ref_no, '')) AS ref, '' AS method, i.created_at
+                         TRIM(COALESCE(i.po_no, '') || ' ' || COALESCE(i.ref_no, '')) AS ref, '' AS method, i.created_at, {INV_HAY.format(a='i')} AS hay
                          FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE 1 = 1 {common} {dt('i.date')}""")
     if "payment" in types:
         parts.append(f"""SELECT 'payment' AS t, p.id, p.number, p.date, c.id AS cid, c.name AS customer, c.code AS ccode, p.amount AS amount, p.void,
-                         COALESCE(p.reference, '') AS ref, p.method AS method, p.created_at
+                         COALESCE(p.reference, '') AS ref, p.method AS method, p.created_at, {PAY_HAY.format(a='p')} AS hay
                          FROM payments p JOIN customers c ON c.id = p.customer_id WHERE 1 = 1 {common} {dt('p.date')}""")
     if "credit" in types:
         parts.append(f"""SELECT 'credit' AS t, n.id, n.number, n.date, c.id AS cid, c.name AS customer, c.code AS ccode, n.total AS amount, n.void,
-                         COALESCE(n.invoice_ref, '') AS ref, '' AS method, n.created_at
+                         COALESCE(n.invoice_ref, '') AS ref, '' AS method, n.created_at, COALESCE(n.invoice_ref, '') || ' ' || COALESCE(n.notes, '') AS hay
                          FROM credit_notes n JOIN customers c ON c.id = n.customer_id WHERE 1 = 1 {common} {dt('n.date')}""")
     sql = " UNION ALL ".join(parts)
     outer = []
     s_ = (a.get("q") or "").strip()
     if s_:
         args["qs"], args["qn"] = f"%{s_}%", s_
-        outer.append("(customer LIKE :qs OR ccode LIKE :qs OR ref LIKE :qs OR CAST(number AS TEXT) = :qn OR method LIKE :qs)")
+        outer.append("(customer LIKE :qs OR ccode LIKE :qs OR ref LIKE :qs OR CAST(number AS TEXT) LIKE :qs OR method LIKE :qs OR hay LIKE :qs)")
     amt = (a.get("amount") or "").replace(",", "").strip()
     if amt:
         try:

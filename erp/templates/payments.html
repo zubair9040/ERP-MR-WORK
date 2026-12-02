@@ -4,7 +4,7 @@
 {% block content %}
 <div class="card">
 <form class="filters">
-  <label>Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Customer, reference or #"></label>
+  <label>Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Receipt no, customer, cheque, invoice no, PO, amount, summary…" style="min-width:300px"></label>
   <label>Method<select name="method"><option value="">All</option>{% for m in methods %}<option {{ 'selected' if request.args.method == m }}>{{ m }}</option>{% endfor %}</select></label>
   <label>From<input type="date" name="from" value="{{ request.args.get('from', '') }}"></label>
   <label>To<input type="date" name="to" value="{{ request.args.to or '' }}"></label>
@@ -19,4 +19,15 @@
 {% else %}<tr><td colspan="7" class="muted">No payments found.</td></tr>{% endfor %}
 <tr class="total"><td colspan="5">{{ rows|length }} payments</td><td class="n">{{ cur }} {{ total|money }}</td><td></td></tr>
 </table></div></div>
+{% if old %}
+<div class="card" style="margin-top:16px">
+  <h3>Old HBL payments <span class="muted" style="font-weight:400">· from the old HBL record, for looking up (not counted in any balance)</span></h3>
+  <div class="tablewrap"><table>
+  <tr><th>Paid on</th><th>Summary no</th><th>Bank invoice no</th><th>PO</th><th class="n">Invoice amount</th><th class="n">Paid</th><th class="n">Deduction %</th><th class="n">Short</th></tr>
+  {% for p in old %}<tr><td>{{ p.pay_date|d if p.pay_date else '—' }}</td><td><a href="{{ url_for('hbl.history_view', sno=p.sno) }}">{{ p.sno }}</a></td><td>{{ p.bank_inv }}</td><td>{{ p.po }}</td>
+    <td class="n">{{ '{:,.2f}'.format(p.inv_amt or 0) }}</td><td class="n">{{ '{:,.2f}'.format(p.paid or 0) }}</td><td class="n">{{ p.ded_pct }}</td><td class="n">{{ '{:,.2f}'.format(p.short or 0) }}</td></tr>{% endfor %}
+  </table></div>
+  <p class="muted">{{ old|length }} shown{% if old|length == 300 %} (latest 300 — search or narrow the dates){% endif %}. Click a summary no to open it.</p>
+</div>
+{% endif %}
 {% endblock %}
