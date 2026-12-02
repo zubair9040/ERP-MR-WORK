@@ -239,3 +239,15 @@ def test_open_invoices_import_with_memo_on_the_chosen_customer(app):
         assert inv["customer_id"] == cid and inv["total"] == 59000 and "Imported" in inv["notes"]
         assert q("SELECT description FROM invoice_lines WHERE invoice_id = ?", (inv["id"],), one=True)["description"] == "HBL summary 91001, PO 48466-2, 1 bill"
         assert q("SELECT COUNT(*) n FROM customers WHERE name = 'WHOEVER'", one=True)["n"] == 0
+
+
+def test_dashboard_shows_total_receivable_and_the_hbl_account(app):
+    cid = _setup(app)
+    admin = _client(app)
+    html = admin.get("/").text
+    assert "Total receivable from customers" in html and "customers owe you" in html
+    from erp.ledger import balance
+    with app.app_context():
+        bal = balance(cid)
+        name = q("SELECT name FROM customers WHERE id = ?", (cid,), one=True)["name"]
+    assert (f"<b>HBL</b> {name}" in html) or (bal == 0 and f"{name}" in html) or "rh-hbl" in html
