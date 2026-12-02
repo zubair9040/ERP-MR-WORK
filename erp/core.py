@@ -154,30 +154,6 @@ def _attention(where, args, aging_rows, custs):
     return out
 
 
-def _receivable_detail(custs):
-    """Total receivable split by company, and a card for each company's HBL account (open summaries, oldest one)."""
-    from .ledger import open_items
-    by_co, cos = {}, {r["id"]: r for r in q("SELECT id, name, code, color, hbl_enabled, hbl_customer_id FROM companies WHERE active = 1")}
-    for c in custs:
-        by_co[c["company_id"]] = by_co.get(c["company_id"], 0) + c["balance"]
-    split = sorted(({"name": cos[k]["name"], "code": cos[k]["code"], "color": cos[k]["color"], "amt": v} for k, v in by_co.items() if k in cos and v),
-                   key=lambda r: -r["amt"])
-    hbl = []
-    if not is_rep():
-        ids = {c["id"]: c for c in custs}
-        for co in cos.values():
-            c = ids.get(co["hbl_customer_id"]) if co["hbl_enabled"] else None
-            if not c:
-                continue
-            open_ = open_items(c["id"])[0]
-            ids_open = [i for i, v in open_.items() if v > 0]
-            oldest = None
-            if ids_open:
-                oldest = q(f"SELECT MIN(date) AS d FROM invoices WHERE id IN ({','.join('?' * len(ids_open))})", ids_open, one=True)["d"]
-            hbl.append({"company": co["name"], "customer_id": c["id"], "customer": c["name"], "balance": c["balance"], "n": len(ids_open), "oldest": oldest})
-    return {"recv_split": split if len(split) > 1 else [], "hbl_cards": hbl}
-
-
 def _operator_dashboard(where, args):
     """For logins without the full dashboard (e.g. computer operator): only the work to do."""
     since = (date.today() - timedelta(days=90)).isoformat()
@@ -274,7 +250,7 @@ def dashboard():
                            series=series, peak=peak, recent=recent, recent_pay=recent_pay, top=top, buckets=buckets,
                            greet=greet, customers_count=len([c for c in custs if c["balance"] > 0]),
                            period=period, start=start, end=end, periods=PERIODS, K=K,
-                           attention=_attention(where, args, aging_rows, custs), **_receivable_detail(custs))
+                           attention=_attention(where, args, aging_rows, custs))
 
 
 SETTING_FIELDS = [

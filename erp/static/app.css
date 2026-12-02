@@ -584,3 +584,9 @@ th.sortable:hover { color: var(--accent) }
 th.sortable::after { content: " \2195"; opacity: .25; font-size: .85em }
 th.sortable.asc::after { content: " \25B2"; opacity: .9; color: var(--accent) }
 th.sortable.desc::after { content: " \25BC"; opacity: .9; color: var(--accent) }
+
+.colbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 8px; font-size: 12.5px }
+.colbar .cb-label { color: var(--muted); font-weight: 600; margin-right: 2px }
+.colbar .cb { border: 1.5px solid var(--line2); background: var(--card); color: var(--muted); padding: 3px 11px; border-radius: 999px; cursor: pointer; font-size: 12.5px; text-decoration: line-through }
+.colbar .cb.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; text-decoration: none }
+.colbar .cb.reset { text-decoration: none; border-style: dashed }
