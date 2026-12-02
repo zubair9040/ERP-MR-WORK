@@ -366,7 +366,7 @@ MIGRATIONS = {
     "invoices": [("deliver_to", "TEXT DEFAULT ''"), ("branch_id", "INTEGER"), ("batch_id", "INTEGER"), ("courier", "TEXT DEFAULT ''"), ("tracking_no", "TEXT DEFAULT ''"),
                  ("shipped_on", "TEXT DEFAULT ''"), ("po_no", "TEXT DEFAULT ''"), ("company_id", "INTEGER"), ("delivered_on", "TEXT DEFAULT ''"), ("delivered_by", "TEXT DEFAULT ''"), ("bilti_no", "TEXT DEFAULT ''"), ("via", "TEXT DEFAULT ''"), ("ref_no", "TEXT DEFAULT ''"),
                  ("ctn_count", "TEXT DEFAULT ''"), ("customer_message", "TEXT DEFAULT ''"),
-                 ("submitted_on", "TEXT DEFAULT ''"), ("submitted_by", "TEXT DEFAULT ''"), ("delivery_mode", "TEXT DEFAULT ''")],
+                 ("submitted_on", "TEXT DEFAULT ''"), ("submitted_by", "TEXT DEFAULT ''"), ("billed_on", "TEXT DEFAULT ''"), ("billed_by", "TEXT DEFAULT ''"), ("delivery_mode", "TEXT DEFAULT ''")],
     "invoice_lines": [("unit", "TEXT DEFAULT ''"), ("ctn_qty", "TEXT DEFAULT ''"), ("code", "TEXT DEFAULT ''"),
                       ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL")],
     "items": [("grp", "TEXT DEFAULT ''"), ("pcs_per_ctn", "REAL DEFAULT 0"), ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL DEFAULT 0"), ("reorder_level", "REAL DEFAULT 0"),

@@ -437,6 +437,12 @@ def invoices():
         args["po"] = a["po"].strip()
     if a.get("corp"):
         where += " AND c.bill_submit = 1"
+    if a.get("bill") == "none":
+        where += " AND i.billed_on = '' AND i.submitted_on = '' AND i.void = 0"
+    elif a.get("bill") == "done":
+        where += " AND i.billed_on != '' AND i.submitted_on = ''"
+    elif a.get("bill") == "submitted":
+        where += " AND i.submitted_on != ''"
     if a.get("submitted") == "yes":
         where += " AND i.submitted_on != ''"
     elif a.get("submitted") == "no":
@@ -468,8 +474,8 @@ def invoices():
         data = [[r["i"]["number"], nice_date(r["i"]["date"]), r["i"]["customer"], r["i"]["rep_code"] or "",
                  nice_date(r["i"]["due_date"]), r["i"]["total"], r["open"], r["label"],
                  nice_date(r["i"]["delivered_on"]) if r["i"]["delivered_on"] else "Not delivered",
-                 delivery_text(r["i"]), nice_date(r["i"]["submitted_on"]) if r["i"]["submitted_on"] else "Not submitted"] for r in out]
-        return table_response(a["export"], "Invoices", ["Num", "Date", "Customer", "Rep", "Due", "Total", "Open", "Status", "Delivered", "Delivery", "Bill submitted"],
+                 delivery_text(r["i"]), ("Submitted " + nice_date(r["i"]["submitted_on"])) if r["i"]["submitted_on"] else (("Done " + nice_date(r["i"]["billed_on"])) if r["i"]["billed_on"] else "Not done")] for r in out]
+        return table_response(a["export"], "Invoices", ["Num", "Date", "Customer", "Rep", "Due", "Total", "Open", "Status", "Delivered", "Delivery", "Bill status"],
                               data, {5, 6}, ["Total", "", "", "", "", sum(r["i"]["total"] for r in out if not r["i"]["void"]),
                                              sum(r["open"] for r in out), "", "", "", ""])
     from .hbl import co as hbl_co
@@ -942,6 +948,44 @@ def bulk_delivered():
     return _back_to_list()
 
 
+def stage_of(inv):
+    """0 = bill not done, 1 = bill done, 2 = bill submitted."""
+    return 2 if inv["submitted_on"] else (1 if inv["billed_on"] else 0)
+
+
+def set_stage(iid, stage, who):
+    if stage == 0:
+        x("UPDATE invoices SET billed_on = '', billed_by = '', submitted_on = '', submitted_by = '' WHERE id = ?", (iid,))
+    elif stage == 1:
+        x("UPDATE invoices SET billed_on = ?, billed_by = ?, submitted_on = '', submitted_by = '' WHERE id = ?", (today(), who, iid))
+    else:
+        x("UPDATE invoices SET billed_on = CASE WHEN billed_on = '' THEN ? ELSE billed_on END, billed_by = CASE WHEN billed_on = '' THEN ? ELSE billed_by END, "
+          "submitted_on = ?, submitted_by = ? WHERE id = ?", (today(), who, today(), who, iid))
+
+
+@bp.route("/invoices/<int:iid>/billstage", methods=["POST"])
+def invoice_billstage(iid):
+    """One button: 1st click = bill done, 2nd click = bill submitted, 3rd click = back to not done."""
+    inv = get_invoice(iid)
+    if inv["void"]:
+        abort(400, "A void invoice has no bill status.")
+    nxt = (stage_of(inv) + 1) % 3
+    set_stage(iid, nxt, g.user["name"])
+    commit()
+    flash(f"Invoice {inv['number']}: {('bill not done', 'bill done', 'bill submitted')[nxt]}.", "ok")
+    return _back_to_list() if request.form.get("back") else redirect(url_for("sales.invoice_form", iid=iid))
+
+
+@bp.route("/invoices/bulk-bill", methods=["POST"])
+def bulk_bill():
+    ids, stage = _ticked_ids(), {"done": 1, "submitted": 2, "clear": 0}.get(request.form.get("stage", "done"), 1)
+    for i in ids:
+        set_stage(i, stage, g.user["name"])
+    commit()
+    flash(f"{len(ids)} invoice(s): {('bill not done', 'bill done', 'bill submitted')[stage]}.", "ok")
+    return _back_to_list()
+
+
 @bp.route("/invoices/bulk-submitted", methods=["POST"])
 def bulk_submitted():
     ids, yes = _ticked_ids(), request.form.get("state", "yes") == "yes"
@@ -976,6 +1020,11 @@ def invoices_print():
                                               WHERE l.invoice_id IN ({','.join('?' * len(ids))})""", ids)})
     cid = items[0]["inv"]["company_id"]
     pdf = batchpdf.build(items, what, co_settings(cid), co_images(cid), summary_no=sums[0] if len(sums) == 1 else "")
+    if what in ("invoices", "all"):          # printing the bills = the bills are made: show "Bill done" where nothing was marked yet
+        for d in items:
+            if not d["inv"]["void"] and stage_of(d["inv"]) == 0:
+                set_stage(d["inv"]["id"], 1, g.user["name"])
+        commit()
     label = {"invoices": "Invoices", "dcs": "Delivery_challans", "slips": "Address_slips", "summary": "Summary", "items": "Item_summary", "all": "Bill_pack"}[what]
     return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{label}_{today()}.pdf"'})
 

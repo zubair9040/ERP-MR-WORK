@@ -592,3 +592,7 @@ th.sortable.desc::after { content: " \25BC"; opacity: .9; color: var(--accent) }
 .colbar .cb.reset { text-decoration: none; border-style: dashed }
 
 .xlrow { display: flex; gap: 8px; margin: 0 16px 10px } .xlrow .xlbtn { margin: 0 }
+
+.dl-tag.wait { background: #e0ecff; color: #1d4ed8 }
+
+.tb.info { color: #1d4ed8; border-color: #93b4f5; background: #e0ecff }

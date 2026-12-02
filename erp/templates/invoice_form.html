@@ -19,9 +19,9 @@
   <button class="tb" form="emailform" title="Email the invoice PDF to the customer's email address">{{ icon('send', 16) }} <span>Email</span></button>
   <span class="sep"></span>
   <a class="tb" href="{{ url_for('sales.payment_new', customer_id=inv.customer_id) }}">{{ icon('cash', 16) }} <span>Payment</span></a>
-  <button class="tb {{ 'ok' if inv.submitted_on else 'warn' }}" form="subform" title="{{ 'Bill submitted ' ~ (inv.submitted_on|d) ~ ' by ' ~ inv.submitted_by ~ '. Click to mark NOT submitted.' if inv.submitted_on else 'Click when the bill has been submitted to the customer' }}"
-    {% if inv.submitted_on %}onclick="return confirm('Mark this bill as NOT submitted?')"{% endif %}>
-    {{ icon('check' if inv.submitted_on else 'clock', 16) }} <span>{{ 'Bill submitted ' ~ (inv.submitted_on|d)[:6] if inv.submitted_on else 'Bill not submitted' }}</span></button>
+  {% set _st = stage_of(inv) %}<button class="tb {{ ['warn', 'info', 'ok'][_st] }}" form="subform" title="{{ ['Click when the bill is made', 'Bill done ' ~ (inv.billed_on|d) ~ '. Click when the bill is submitted', 'Bill submitted ' ~ (inv.submitted_on|d) ~ '. Click to clear'][_st] }}"
+    {% if _st == 2 %}onclick="return confirm('Clear the bill status?')"{% endif %}>
+    {{ icon('check' if _st else 'clock', 16) }} <span>{{ ['Bill not done', 'Bill done ' ~ (inv.billed_on|d)[:6], 'Bill submitted ' ~ (inv.submitted_on|d)[:6]][_st] }}</span></button>
   <button class="tb {{ 'ok' if inv.delivered_on else 'warn' }}" form="delform" title="{{ 'Delivered ' ~ (inv.delivered_on|d) ~ ' by ' ~ inv.delivered_by ~ '. Click to mark NOT delivered.' if inv.delivered_on else 'Click when the goods have been delivered' }}"
     {% if inv.delivered_on %}onclick="return confirm('Mark this invoice as NOT delivered?')"{% endif %}>
     {{ icon('check' if inv.delivered_on else 'clock', 16) }} <span>{{ 'Delivered ' ~ (inv.delivered_on|d)[:6] if inv.delivered_on else 'Not delivered' }}</span></button>
@@ -49,7 +49,7 @@
 </div>
 {% if batch %}<div class="po-strip">{{ icon('layers', 16) }} Branch invoice for <b>PO {{ batch.po_no }}</b>.
   <a href="{{ url_for('po.view', bid=batch.id) }}">Open the PO</a> to see all branches and make the combined invoice.</div>{% endif %}
-{% if inv %}<form id="subform" method="post" action="{{ url_for('sales.invoice_submitted', iid=inv.id) }}">{{ csrf_field() }}</form>
+{% if inv %}<form id="subform" method="post" action="{{ url_for('sales.invoice_billstage', iid=inv.id) }}">{{ csrf_field() }}</form>
 <form id="delform" method="post" action="{{ url_for('sales.invoice_delivered', iid=inv.id) }}">{{ csrf_field() }}</form>{% endif %}
 {% if inv %}<form id="emailform" method="post" action="{{ url_for('sales.invoice_email', iid=inv.id) }}">{{ csrf_field() }}
   <input type="hidden" name="back" value="{{ url_for('sales.invoice_form', iid=inv.id) }}"></form>{% endif %}

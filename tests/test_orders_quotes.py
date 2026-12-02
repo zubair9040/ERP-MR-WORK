@@ -299,17 +299,34 @@ def test_bill_submitted_and_delivery_by_courier_or_self(app):
     assert (a["delivery_mode"], a["courier"], a["tracking_no"]) == ("courier", "TCS", "CN-998877")
     assert (b["delivery_mode"], b["courier"], b["tracking_no"]) == ("self", "", "")
     lst = admin.get("/invoices").text
-    assert "TCS CN CN-998877" in lst and "Self delivery" in lst and "Not submitted" in lst
-    r = admin.post(f"/invoices/{a['id']}/submitted", data={"_csrf": _tok(admin, "/invoices/new")})
-    assert r.status_code == 302
-    with app.app_context():
-        assert q("SELECT submitted_on, submitted_by FROM invoices WHERE id = ?", (a["id"],), one=True)["submitted_on"]
-    assert a["number"] and f">{a['number']}<" in admin.get("/invoices?submitted=yes").text and f">{b['number']}<" not in admin.get("/invoices?submitted=yes").text
-    assert f">{b['number']}<" in admin.get("/invoices?submitted=no").text
-    assert "Bill submitted" in admin.get(f"/invoices/{a['id']}/edit").text
-    admin.post(f"/invoices/{a['id']}/submitted", data={"_csrf": _tok(admin, "/invoices/new")})
-    with app.app_context():
-        assert q("SELECT submitted_on FROM invoices WHERE id = ?", (a["id"],), one=True)["submitted_on"] == ""
+    assert "TCS CN CN-998877" in lst and "Self delivery" in lst and "Bill not done" in lst
+    tk = _tok(admin, "/invoices/new")
+
+    def stage(i):
+        with app.app_context():
+            r = q("SELECT billed_on, submitted_on FROM invoices WHERE id = ?", (i,), one=True)
+        return 2 if r["submitted_on"] else (1 if r["billed_on"] else 0)
+    assert stage(a["id"]) == 0
+    # ONE button: 1st click = bill done, 2nd click = bill submitted, 3rd click = cleared
+    assert admin.post(f"/invoices/{a['id']}/billstage", data={"_csrf": tk}).status_code == 302 and stage(a["id"]) == 1
+    assert "Bill done" in admin.get(f"/invoices/{a['id']}/edit").text
+    assert f">{a['number']}<" in admin.get("/invoices?bill=done").text and f">{a['number']}<" not in admin.get("/invoices?bill=none").text
+    admin.post(f"/invoices/{a['id']}/billstage", data={"_csrf": tk})
+    assert stage(a["id"]) == 2 and "Bill submitted" in admin.get(f"/invoices/{a['id']}/edit").text
+    assert f">{a['number']}<" in admin.get("/invoices?bill=submitted").text and f">{b['number']}<" not in admin.get("/invoices?bill=submitted").text
+    assert f">{b['number']}<" in admin.get("/invoices?submitted=no").text and f">{b['number']}<" in admin.get("/invoices?bill=none").text
+    admin.post(f"/invoices/{a['id']}/billstage", data={"_csrf": tk})
+    assert stage(a["id"]) == 0
+    # several at once, and printing the bills marks them "Bill done"
+    admin.post("/invoices/bulk-bill", data={"_csrf": tk, "stage": "submitted", "inv": [str(a["id"]), str(b["id"])]})
+    assert stage(a["id"]) == 2 and stage(b["id"]) == 2
+    admin.post("/invoices/bulk-bill", data={"_csrf": tk, "stage": "clear", "inv": [str(a["id"]), str(b["id"])]})
+    assert stage(a["id"]) == 0 and stage(b["id"]) == 0
+    assert admin.post("/invoices/print", data={"_csrf": tk, "what": "invoices", "inv": [str(a["id"]), str(b["id"])]}).status_code == 200
+    assert stage(a["id"]) == 1 and stage(b["id"]) == 1
+    admin.post("/invoices/bulk-bill", data={"_csrf": tk, "stage": "submitted", "inv": [str(a["id"])]})
+    admin.post("/invoices/print", data={"_csrf": tk, "what": "invoices", "inv": [str(a["id"])]})
+    assert stage(a["id"]) == 2                                   # printing again never moves a bill back
     assert admin.get("/invoices?export=xlsx").status_code == 200
 
 

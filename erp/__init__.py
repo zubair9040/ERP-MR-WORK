@@ -151,6 +151,9 @@ def create_app(test_config=None):
         cid = current_company()
         return get_company(cid) if cid else None
 
+    def _stage_of(inv):
+        return 2 if inv["submitted_on"] else (1 if inv["billed_on"] else 0)
+
     def _gst_of(invoice_id):
         r = db.q("""SELECT g.id, g.prefix, g.number FROM gst_invoice_links l JOIN gst_invoices g ON g.id = l.gst_id
                  WHERE l.invoice_id = ? AND g.void = 0 LIMIT 1""", (invoice_id,), one=True)
@@ -174,7 +177,7 @@ def create_app(test_config=None):
         s = db.settings()
         return dict(csrf_field=csrf_field, csrf_token=csrf_token, can=can, is_locked=is_locked, is_rep=is_rep, is_store=is_store, sees_cost=sees_cost, role_name=role_name, void_pending=_void_pending, pending_count=_pending_count, orders_pending=_orders_pending, team_summary=_team_summary, S=s,
                     cur=s.get("currency", "Rs"), today=db.today(), hr_allowed=hr_allowed,
-                    all_companies=_companies, cur_company=_cur_company, cur_companies=_cur_companies, gst_of=_gst_of, co_tag=_co_tag, co_logo=_co_logo)
+                    all_companies=_companies, stage_of=_stage_of, cur_company=_cur_company, cur_companies=_cur_companies, gst_of=_gst_of, co_tag=_co_tag, co_logo=_co_logo)
 
     app.jinja_env.filters["money"] = db.fmt
     app.jinja_env.filters["rate"] = db.fmt_rate
