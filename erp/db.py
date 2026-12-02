@@ -289,6 +289,12 @@ CREATE TABLE IF NOT EXISTS hbl_hist_pay (
   company_id INTEGER NOT NULL, bank_inv TEXT, sno INTEGER, inv_date TEXT, pay_date TEXT, inv_amt REAL, paid REAL, ded_pct REAL, short REAL);
 CREATE INDEX IF NOT EXISTS ix_hhp_sno ON hbl_hist_pay(company_id, sno);
 
+CREATE TABLE IF NOT EXISTS item_sales_hist (
+  company_id INTEGER NOT NULL, sale_date TEXT, po TEXT DEFAULT '', code TEXT DEFAULT '', name TEXT DEFAULT '', qty REAL DEFAULT 0,
+  price REAL DEFAULT 0, amount REAL DEFAULT 0, branch TEXT DEFAULT '', source TEXT DEFAULT '');
+CREATE INDEX IF NOT EXISTS ix_ish_co ON item_sales_hist(company_id, sale_date);
+CREATE INDEX IF NOT EXISTS ix_ish_code ON item_sales_hist(company_id, code);
+
 CREATE TABLE IF NOT EXISTS hbl_billing_lines (
   id INTEGER PRIMARY KEY, billing_id INTEGER NOT NULL REFERENCES hbl_billings(id) ON DELETE CASCADE, invoice_id INTEGER NOT NULL,
   code TEXT, name TEXT, unit TEXT, qty REAL, price REAL, tax REAL);

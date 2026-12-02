@@ -12,7 +12,7 @@ from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template
 
 from .auth import current_company
 from .companies import co_images, default_company_id, get_company, next_invoice_number
-from .db import commit, get_db, now, q, rnd, set_setting, settings, today, x
+from .db import commit, get_db, nice_date as nice, now, q, rnd, set_setting, settings, today, x
 
 bp = Blueprint("hbl", __name__, url_prefix="/hbl")
 
@@ -331,6 +331,149 @@ def history_upload():
           f"Next DC no {r['dc_max'] + 1}, next summary no {r['sm_max'] + 1}, next sales tax invoice no {r['st_max'] + 1}, next invoice no {r['binv_max'] + 1}."
           + (f" In your record the bill invoice number is always DC + {r['offset']}: choose 'DC = invoice minus 1000' in the setup to continue exactly." if r["offset"] == 1000 else ""), "ok")
     return redirect(url_for("hbl.history"))
+
+
+def load_item_history(file_obj, cid):
+    """Reads HBL_ITEM_HISTORY.xlsx (tab ITEM_LINES: DATE, PO NO, CODE, ITEM, QTY, PRICE, BRANCH, SOURCE, AMOUNT) into item_sales_hist."""
+    import openpyxl
+    wb = openpyxl.load_workbook(file_obj, data_only=True, read_only=True)
+    names = {w.title.strip().upper(): w for w in wb.worksheets}
+    if "ITEM_LINES" not in names:
+        raise ValueError("This is not the HBL item history file (it needs the tab ITEM_LINES).")
+    it = names["ITEM_LINES"].iter_rows(values_only=True)
+    head = [str(h or "").strip().upper() for h in next(it)]
+    ix = {h: i for i, h in enumerate(head)}
+    if any(k not in ix for k in ("DATE", "CODE", "QTY")):
+        raise ValueError("The item history file must have the columns DATE, CODE and QTY.")
+
+    def g_(r, k):
+        return r[ix[k]] if k in ix and ix[k] < len(r) else None
+    rows = []
+    for r in it:
+        d, qty = _d(g_(r, "DATE")), _n(g_(r, "QTY"))
+        if not d or not qty:
+            continue
+        price = _n(g_(r, "PRICE")) or 0
+        amt = _n(g_(r, "AMOUNT"))
+        rows.append((cid, d, str(g_(r, "PO NO") or ""), str(g_(r, "CODE") or "").strip(), str(g_(r, "ITEM") or "").strip(), qty, price,
+                     amt if amt is not None else round(qty * price, 2), str(g_(r, "BRANCH") or ""), str(g_(r, "SOURCE") or "")))
+    x("DELETE FROM item_sales_hist WHERE company_id = ?", (cid,))
+    get_db().executemany("INSERT INTO item_sales_hist VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
+@bp.route("/item-history/upload", methods=["POST"])
+def item_hist_upload():
+    f = request.files.get("file")
+    company = co()
+    if not f or not f.filename.lower().endswith((".xlsx", ".xlsm")):
+        flash("Choose the HBL_ITEM_HISTORY.xlsx file.", "err")
+        return redirect(url_for("hbl.item_report"))
+    try:
+        n = load_item_history(f, company["id"])
+    except ValueError as e:
+        flash(str(e), "err")
+        return redirect(url_for("hbl.item_report"))
+    commit()
+    flash(f"Item sales history loaded: {n:,} item lines.", "ok")
+    return redirect(url_for("hbl.item_report"))
+
+
+def _months_between(a, b):
+    return max(1.0, (b.year - a.year) * 12 + (b.month - a.month) + 1)
+
+
+def movement(cid, start, end):
+    """Every item sold to HBL between two dates: the old history plus the DCs made in this ERP after the history ends."""
+    rows = [dict(r) for r in q("SELECT sale_date AS date, po, code, name, qty, price, amount FROM item_sales_hist WHERE company_id = ? AND sale_date BETWEEN ? AND ?",
+                               (cid, start, end))]
+    last = q("SELECT MAX(sale_date) AS m FROM item_sales_hist WHERE company_id = ?", (cid,), one=True)["m"] or ""
+    for r in q("""SELECT i.date, d.po_no AS po, l.code, l.name, l.qty, l.price FROM hbl_lines l JOIN hbl_dcs d ON d.invoice_id = l.invoice_id
+                  JOIN po_batches b ON b.id = d.batch_id JOIN invoices i ON i.id = l.invoice_id
+                  WHERE b.company_id = ? AND i.void = 0 AND l.cancelled = 0 AND i.date > ? AND i.date BETWEEN ? AND ?""", (cid, last, start, end)):
+        rows.append({"date": r["date"], "po": r["po"], "code": r["code"], "name": r["name"], "qty": r["qty"], "price": r["price"],
+                     "amount": (r["qty"] or 0) * (r["price"] or 0)})
+    return rows, last
+
+
+@bp.route("/item-report")
+def item_report():
+    """Which items go fast and which do not: quantity and value per item per year, ranked, with a status and the last sold date."""
+    from calendar import month_abbr
+    company = co() or abort(404)
+    a = request.args
+    t = date.today()
+    start = a.get("from") or t.replace(year=t.year - 3, day=1).isoformat()
+    end = a.get("to") or t.isoformat()
+    view = a.get("view", "items")
+    show = a.get("show", "")
+    qtxt = (a.get("q") or "").strip().lower()
+    stale = int(a["months"]) if (a.get("months") or "").isdigit() and int(a["months"]) > 0 else 6
+    rows, hist_to = movement(company["id"], start, end)
+    ed, sd = date.fromisoformat(end), date.fromisoformat(start)
+    years = list(range(sd.year, ed.year + 1))
+    if view == "months":
+        by = {}
+        for r in rows:
+            d = by.setdefault(r["date"][:7], {"qty": 0.0, "amt": 0.0, "items": set(), "pos": set()})
+            d["qty"] += r["qty"] or 0
+            d["amt"] += r["amount"] or 0
+            d["items"].add(r["code"])
+            d["pos"].add(r["po"])
+        out = [[f"{month_abbr[int(m[5:])]} {m[:4]}", len(d["pos"]), len(d["items"]), round(d["qty"]), int(round(d["amt"] * 100))] for m, d in sorted(by.items())]
+        headers, money = ["Month", "POs", "Different items", "Qty sold", "Value (excl. tax)"], {4}
+        totals = ["Total", "", "", sum(r[3] for r in out), sum(r[4] for r in out)]
+        title = "HBL sales by month"
+    else:
+        by = {}
+        for r in rows:
+            c = r["code"] or r["name"]
+            d = by.setdefault(c, {"name": r["name"], "code": r["code"], "y": {}, "qty": 0.0, "amt": 0.0, "pos": set(), "first": r["date"], "last": r["date"]})
+            if r["name"] and not d["name"]:
+                d["name"] = r["name"]
+            yr = int(r["date"][:4])
+            d["y"][yr] = d["y"].get(yr, 0) + (r["qty"] or 0)
+            d["qty"] += r["qty"] or 0
+            d["amt"] += r["amount"] or 0
+            d["pos"].add(r["po"])
+            d["first"], d["last"] = min(d["first"], r["date"]), max(d["last"], r["date"])
+        for c in q("SELECT code, name FROM hbl_company_items WHERE company_id = ? AND active = 1", (company["id"],)):
+            if c["code"] not in by:
+                by[c["code"]] = {"name": c["name"], "code": c["code"], "y": {}, "qty": 0.0, "amt": 0.0, "pos": set(), "first": "", "last": ""}
+        total_amt = sum(d["amt"] for d in by.values()) or 1
+        run, ranked = 0.0, sorted(by.values(), key=lambda d: (-d["amt"], d["code"] or ""))
+        for n, d in enumerate(ranked, start=1):
+            before = run
+            run += d["amt"]
+            d["share"] = d["amt"] / total_amt * 100
+            if d["qty"] > 0:
+                gone = (ed.year - int(d["last"][:4])) * 12 + ed.month - int(d["last"][5:7])
+                cls = "A" if before < total_amt * 0.8 else "B" if before < total_amt * 0.95 else "C"
+                d["status"] = "Not selling" if gone >= stale else ("Fast" if cls == "A" else "Normal" if cls == "B" else "Slow")
+                d["permonth"] = d["qty"] / _months_between(max(date.fromisoformat(d["first"]), sd), ed)
+                d["rank"] = n
+            else:
+                d["status"], d["permonth"], d["rank"] = "Never sold", 0.0, ""
+        want = {"fast": "Fast", "normal": "Normal", "slow": "Slow", "dead": "Not selling", "never": "Never sold"}.get(show)
+        out = []
+        for d in ranked:
+            if (want and d["status"] != want) or (qtxt and qtxt not in (d["code"] or "").lower() and qtxt not in (d["name"] or "").lower()):
+                continue
+            out.append([d["rank"], d["code"], d["name"]] + [round(d["y"].get(y, 0)) for y in years]
+                       + [round(d["qty"]), round(d["permonth"], 1), int(round(d["amt"] * 100)), round(d["share"], 1), len(d["pos"]),
+                          nice(d["last"]) if d["last"] else "", d["status"]])
+        k = len(years)
+        headers = ["#", "Code", "Item"] + [str(y) for y in years] + ["Total qty", "Qty / month", "Value (excl. tax)", "% of value", "POs", "Last sold", "Status"]
+        money = {k + 5}
+        totals = ["", "", f"{len(out)} items"] + [round(sum(r[3 + j] for r in out)) for j in range(k)] + [round(sum(r[3 + k] for r in out)), "",
+                  sum(r[k + 5] for r in out), "", "", "", ""]
+        title = "HBL item movement"
+    if a.get("export") in ("xlsx", "pdf"):
+        from .export import table_response
+        return table_response(a["export"], title, headers, out, money, totals, f"{nice(start)} to {nice(end)}")
+    have = q("SELECT COUNT(*) AS n, MIN(sale_date) AS a, MAX(sale_date) AS b FROM item_sales_hist WHERE company_id = ?", (company["id"],), one=True)
+    return render_template("hbl/item_report.html", title=title, headers=headers, rows=out, money=money, totals=totals, start=start, end=end, view=view,
+                           show=show, qtxt=a.get("q", ""), months=stale, have=have, nlines=len(rows), hist_to=hist_to)
 
 
 @bp.route("/history")

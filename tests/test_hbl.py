@@ -345,3 +345,40 @@ def test_search_finds_invoices_and_payments_by_anything_and_old_hbl_payments_sho
     assert "Old HBL payments" in pay and "1127.00" in pay.replace(",", "") or "1,127.00" in pay
     assert "Old HBL payments" in admin.get("/payments", query_string={"q": "100"}).text and "Old HBL payments" not in admin.get("/payments", query_string={"q": "zzz-none"}).text
     assert "Old HBL record" in admin.get(f"/customers/{cid}").text
+
+
+def _item_hist_xlsx():
+    import io
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "ITEM_LINES"
+    ws.append(["DATE", "PO NO", "CODE", "ITEM", "QTY", "PRICE", "BRANCH", "SOURCE", "AMOUNT"])
+    ws.append(["2025-01-10", "48466-1", "SE1", "BALL PEN BLUE", 1000, 10, "0106", "PO sheet", 10000])
+    ws.append(["2025-06-10", "48466-9", "SE1", "BALL PEN BLUE", 3000, 10, "0106", "PO sheet", 30000])
+    ws.append(["2026-01-10", "48466-20", "SE2", "FILE COVER", 50, 20, "0107", "PO sheet", 1000])
+    ws.append(["2023-01-10", "11111", "SE3", "OLD ITEM", 5, 100, "", "Record", 500])
+    b = io.BytesIO()
+    wb.save(b)
+    b.seek(0)
+    return b
+
+
+def test_item_movement_report(app):
+    admin = _client(app)
+    _setup(app)
+    t = _csrf(admin)
+    with app.app_context():
+        cid = q("SELECT id FROM companies WHERE hbl_enabled = 1", one=True)["id"]
+        x("DELETE FROM hbl_company_items WHERE company_id = ?", (cid,))
+        x("INSERT INTO hbl_company_items (company_id, code, name) VALUES (?, 'SE9', 'NEVER SOLD ITEM')", (cid,))
+        commit()
+    r = admin.post("/hbl/item-history/upload", data={"_csrf": t, "file": (_item_hist_xlsx(), "h.xlsx")}, content_type="multipart/form-data", follow_redirects=True)
+    assert "4 item lines" in r.text
+    page = admin.get("/hbl/item-report?from=2023-01-01&to=2026-06-30").text
+    assert "BALL PEN BLUE" in page and "4,000" in page and "NEVER SOLD ITEM" in page and "Never sold" in page
+    assert "Not selling" in admin.get("/hbl/item-report?from=2023-01-01&to=2026-06-30&show=dead").text
+    assert "BALL PEN BLUE" not in admin.get("/hbl/item-report?from=2023-01-01&to=2026-06-30&show=never").text
+    assert "Jan 2025" in admin.get("/hbl/item-report?from=2023-01-01&to=2026-06-30&view=months").text
+    x_ = admin.get("/hbl/item-report?from=2023-01-01&to=2026-06-30&export=xlsx")
+    assert x_.status_code == 200 and x_.data[:2] == b"PK"

@@ -17,6 +17,7 @@
     <p><a href="{{ url_for('reports.sales', by='item') }}">Sales by item summary</a> · <a href="{{ url_for('reports.sales_detail', by='item') }}">detail</a></p>
     <p><a href="{{ url_for('reports.sales', by='rep') }}">Sales by rep summary</a> · <a href="{{ url_for('reports.sales_detail', by='rep') }}">detail</a></p>
     <p><a href="{{ url_for('reports.sales', by='group') }}">Sales by item group summary</a> · <a href="{{ url_for('reports.sales_detail', by='group') }}">detail</a></p>
+    {% if CUR and CUR.hbl_enabled %}<p><a href="{{ url_for('hbl.item_report') }}">HBL item movement (fast / slow items, year by year)</a></p>{% endif %}
     <p class="muted" style="font-size:12.5px">Every report has filter boxes: customer, item, item group, rep and city. Pick one customer to see only their lines.</p>
     <h3 style="margin-top:18px">{{ icon('cash', 16) }} Money received</h3>
     <p><a href="{{ url_for('reports.payments') }}">Payments received</a> (by method, day or customer)</p>

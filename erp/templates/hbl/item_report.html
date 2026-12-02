@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block actions %}{% set qs = request.query_string.decode() %}
+<a class="btn grey" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>
+<a class="btn grey" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>{% endblock %}
+{% block content %}
+<div class="card">
+  <h3>{{ title }}</h3>
+  <p class="muted">What you sold to HBL, item by item. Fast = the items that bring 80% of the value, Normal = the next 15%, Slow = the rest, Not selling = nothing sold in the last {{ months }} months.</p>
+  <form class="filters" method="get">
+    <label>From<input type="date" name="from" value="{{ start }}"></label>
+    <label>To<input type="date" name="to" value="{{ end }}"></label>
+    <label>View<select name="view"><option value="items" {{ 'selected' if view == 'items' }}>Item by item</option><option value="months" {{ 'selected' if view == 'months' }}>Month by month</option></select></label>
+    {% if view == 'items' %}
+    <label>Show<select name="show">{% for v, t in [('', 'All items'), ('fast', 'Fast movers'), ('normal', 'Normal'), ('slow', 'Slow movers'), ('dead', 'Not selling now'), ('never', 'Never sold')] %}<option value="{{ v }}" {{ 'selected' if show == v }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Not selling after (months)<input type="number" min="1" name="months" value="{{ months }}" style="width:70px"></label>
+    <label>Find<input name="q" value="{{ qtxt }}" placeholder="code or name" style="width:150px"></label>
+    {% endif %}
+    <button class="btn grey">Show</button>
+    {% if request.args.keys()|reject('in', ['view'])|list|length %}<a class="btn light clearf" href="{{ request.path }}{{ ('?view=' ~ request.args.view) if request.args.view }}">✕ Clear filter</a>{% endif %}
+  </form>
+  {% if have.n %}<p class="muted">History loaded: {{ '{:,}'.format(have.n) }} item lines from {{ have.a|d }} to {{ have.b|d }}; the DCs made in the ERP after that are added automatically.</p>
+  {% else %}<p class="muted"><b>The old item history is not loaded yet.</b> Upload HBL_ITEM_HISTORY.xlsx below.</p>{% endif %}
+</div>
+<div class="tablewrap"><table>
+  <tr>{% for h in headers %}<th class="{{ 'n' if loop.index0 in money or h.isdigit() or h in ('Total qty', 'Qty / month', '% of value', 'POs', 'Qty sold', 'Different items', '#') }}">{{ h }}</th>{% endfor %}</tr>
+  {% for r in rows %}<tr>{% for v in r %}<td class="{{ 'n' if loop.index0 in money or (v is number) }}">{% if loop.index0 in money %}{{ v|money(true) }}{% elif v is number and v != v|int %}{{ '{:,.1f}'.format(v) }}{% elif v is number %}{{ '{:,}'.format(v|int) }}{% elif v == 'Fast' %}<span class="tag paid">Fast</span>{% elif v == 'Slow' or v == 'Not selling' or v == 'Never sold' %}<span class="tag open">{{ v }}</span>{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>
+  {% else %}<tr><td colspan="{{ headers|length }}" class="muted">Nothing found for these dates.</td></tr>{% endfor %}
+  {% if totals and rows %}<tr class="subtot">{% for v in totals %}<td class="{{ 'n' if loop.index0 in money or (v is number) }}"><b>{% if loop.index0 in money %}{{ v|money(true) }}{% elif v is number %}{{ '{:,}'.format(v|int) }}{% else %}{{ v }}{% endif %}</b></td>{% endfor %}</tr>{% endif %}
+</table></div>
+<div class="card" style="max-width:640px;margin-top:14px">
+  <h3>Load the old item history</h3>
+  <form method="post" action="{{ url_for('hbl.item_hist_upload') }}" enctype="multipart/form-data">{{ csrf_field() }}
+    <label>HBL_ITEM_HISTORY.xlsx<input type="file" name="file" accept=".xlsx,.xlsm" required></label>
+    <button class="btn" onclick="this.textContent='Loading, please wait...'">Load</button>
+    <p class="muted">Loading it again replaces the old item history (your invoices and balances are not touched).</p>
+  </form>
+</div>
+{% endblock %}
