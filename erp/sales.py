@@ -699,6 +699,13 @@ def invoice_form(iid=None):
             batch_id = f.get("batch_id", type=int)
             if batch_id and not q("SELECT 1 FROM po_batches WHERE id = ? AND customer_id = ? AND void = 0", (batch_id, cid)):
                 batch_id = None
+            new_po = (f.get("po_no") or "").strip()
+            if new_po and (not inv or (inv["po_no"] or "") != new_po or inv["customer_id"] != cid) and not f.get("confirm_po"):
+                dup = po_duplicates(cid, new_po, iid)
+                if dup["dcs"] or dup["history"]:
+                    nums = ", ".join(f"#{d['number']} ({d['date']})" for d in dup["dcs"][:6])
+                    raise ValueError(f"PO {new_po} is already in the ERP" + (f": {nums}" if nums else "") + (". " + dup["history"] if dup["history"] else ".")
+                                     + " Tick \"Yes, this is another delivery of the same PO\" if that is what you want, otherwise check you are not entering the same PO twice.")
             if inv and not batch_id and "batch_id" not in f:
                 batch_id = inv["batch_id"]
             number = None
@@ -809,6 +816,35 @@ def invoice_form(iid=None):
 @bp.route("/invoices/new", methods=["GET", "POST"])
 def invoice_new():
     return invoice_form()
+
+
+def po_duplicates(cid, po, exclude_id=None):
+    """Everything already in the ERP under this customer's PO number: live invoices / DCs, and (HBL) the old record."""
+    po = (po or "").strip()
+    if not po:
+        return {"dcs": [], "pending": [], "history": ""}
+    dcs = [{"id": r["id"], "number": r["number"], "date": nice_date(r["date"]), "total": plain(r["total"])}
+           for r in q("SELECT id, number, date, total FROM invoices WHERE customer_id = ? AND po_no = ? AND void = 0 AND id != ? ORDER BY date, number",
+                      (cid, po, exclude_id or -1))]
+    hist = ""
+    co_id = customer_company(cid)
+    if co_id:
+        from .hbl import history_note
+        try:
+            hist = history_note(po, co_id)
+        except Exception:  # noqa: BLE001
+            hist = ""
+    pend = [{"item": p_["description"] or p_["code"], "ordered": p_["ordered"], "delivered": p_["delivered"], "pending": p_["pending"]} for p_ in pending_for(cid, po)]
+    return {"dcs": dcs, "pending": pend, "history": hist}
+
+
+@bp.route("/api/po-check")
+def po_check_api():
+    cid, po = request.args.get("customer_id", type=int), (request.args.get("po") or "").strip()
+    if not cid or not po:
+        return jsonify(dcs=[], pending=[], history="")
+    get_customer(cid)
+    return jsonify(po_duplicates(cid, po, request.args.get("exclude", type=int)))
 
 
 def _signature(iid):

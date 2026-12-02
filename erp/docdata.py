@@ -37,9 +37,9 @@ FIELDS = {
     ],
 }
 COLUMNS = {
-    "invoice": [("sn", "#"), ("qty", "QTY."), ("unit", "U/M"), ("ctn_qty", "CTN QTY"), ("code", "Item Code"),
+    "invoice": [("sn", "#"), ("qty", "QTY."), ("unit", "U/M"), ("code", "Item Code"),
                 ("description", "Description"), ("price", "Price Each"), ("amount", "Amount")],
-    "dc": [("sn", "#"), ("description", "Description"), ("qty", "Qty"), ("unit", "U/M"), ("ctn_qty", "CTN qty")],
+    "dc": [("sn", "#"), ("description", "Description"), ("qty", "Qty"), ("unit", "U/M")],
     "receipt": [("bill", "Bill paid"), ("date", "Bill date"), ("bill_amount", "Bill amount"), ("paid", "Paid now"),
                 ("left", "Still due")],
 }
@@ -258,11 +258,11 @@ def preset(name, doc, co=None):
     if doc == "receipt":
         cols = _cols("receipt", {"bill": 30, "date": 22, "bill_amount": 22, "paid": 22, "left": 22})
     elif doc == "dc":
-        cols = _cols("dc", {"sn": 6, "description": 64, "qty": 10, "unit": 10, "ctn_qty": 10})
+        cols = _cols("dc", {"sn": 6, "description": 74, "qty": 10, "unit": 10})
     else:
-        cols = _cols("invoice", {"qty": 7, "unit": 7, "ctn_qty": 8, "code": 14, "description": 38, "price": 12, "amount": 14},
+        cols = _cols("invoice", {"qty": 7, "unit": 7, "code": 14, "description": 46, "price": 12, "amount": 14},
                      **({} if name != "modern" else {"qty": "QTY", "description": "DESCRIPTION", "price": "PRICE", "amount": "TOTAL",
-                                                      "code": "ITEM", "unit": "U/M", "ctn_qty": "CTN"}))
+                                                      "code": "ITEM", "unit": "U/M"}))
     if name == "pack":      # drawn by erp/batchpdf.py (not by the layout designer): bill / challan like the printed HBL pack, QR code, totals box at the end
         return _modern(doc, cols) if doc == "receipt" else {"page": "A4", "engine": "pack", "elements": []}
     info = "Date: {date}\n" + {"invoice": "Invoice #: {number}\nDue: {due_date}", "dc": "DC #: {number}",

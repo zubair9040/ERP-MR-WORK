@@ -44,8 +44,8 @@
 </div>
 <div class="card">
   <div class="tablewrap"><table>
-  <tr><th class="n">Qty</th><th>U/M</th><th>CTN qty</th><th>Item code</th><th>Description</th><th class="n">Price each</th><th class="n">Amount</th></tr>
-  {% for l in lines %}<tr style="{{ 'font-weight:700' if l.kind == 'subtotal' }}"><td class="n">{{ qty_text(l) }}</td><td>{{ l.unit or '' }}</td><td>{{ l.ctn_qty or '' }}</td>
+  <tr><th class="n">Qty</th><th>U/M</th><th>Item code</th><th>Description</th><th class="n">Price each</th><th class="n">Amount</th></tr>
+  {% for l in lines %}<tr style="{{ 'font-weight:700' if l.kind == 'subtotal' }}"><td class="n">{{ qty_text(l) }}</td><td>{{ l.unit or '' }}</td>
     <td>{{ l.code or '' }}</td><td>{{ l.description }}</td><td class="n">{{ price_text(l) }}</td><td class="n">{{ l.amount|money }}</td></tr>{% endfor %}
   </table></div>
   <table class="totals">

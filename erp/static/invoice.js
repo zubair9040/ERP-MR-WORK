@@ -9,7 +9,7 @@
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isNaN(n) ? 0 : n; };
   const fmt = n => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const COLS = ['qty', 'po_qty', 'unit', 'ctn_qty', 'code', 'description', 'price'];
+  const COLS = ['qty', 'po_qty', 'unit', 'code', 'description', 'price'];
 
   function addRow(d, before) {
     d = d || {};
@@ -17,7 +17,6 @@
     tr.innerHTML =
       `<td><input name="qty" class="r" value="${esc(d.qty)}" inputmode="decimal"></td>` +
       `<td><input name="unit" value="${esc(d.unit)}"></td>` +
-      `<td><input name="ctn_qty" value="${esc(d.ctn_qty)}"></td>` +
       `<td><input name="code" list="itemcodes" value="${esc(d.code)}" class="code"></td>` +
       `<td><input name="description" value="${esc(d.description)}"></td>` +
       `<td><input name="price" class="r" value="${esc(d.price)}" inputmode="decimal"></td>` +
@@ -65,7 +64,7 @@
 
   // copy / paste a line
   let clip = null;
-  const rowData = tr => ({ qty: tr.querySelector('[name=qty]').value, po_qty: tr.querySelector('[name=po_qty]').value, unit: tr.querySelector('[name=unit]').value, ctn_qty: tr.querySelector('[name=ctn_qty]').value,
+  const rowData = tr => ({ qty: tr.querySelector('[name=qty]').value, po_qty: tr.querySelector('[name=po_qty]').value, unit: tr.querySelector('[name=unit]').value,
     code: tr.querySelector('[name=code]').value, description: tr.querySelector('[name=description]').value, price: tr.querySelector('[name=price]').value,
     item_id: tr.querySelector('[name=item_id]').value, kind: tr.querySelector('[name=kind]').value });
   function copyRow(tr) {
@@ -93,7 +92,7 @@
   });
 
   function rowEmpty(tr) {
-    return ['qty', 'ctn_qty', 'code', 'description', 'price'].every(n => !tr.querySelector(`[name=${n}]`).value.trim());
+    return ['qty', 'code', 'description', 'price'].every(n => !tr.querySelector(`[name=${n}]`).value.trim());
   }
 
   function ensureBlank() {
@@ -270,4 +269,29 @@ function fillPoQty(tr) {
     }).catch(() => {});
   };
   po.addEventListener('change', load); cust.addEventListener('change', load); load();
+})();
+
+// duplicate PO: if this customer's PO number is already in the ERP, say so at once and ask for a tick before saving
+(function () {
+  const po = document.querySelector('[name=po_no]'), cust = document.getElementById('customer'), box = document.getElementById('pobox');
+  if (!po || !cust || !box) return;
+  const inv = JSON.parse(document.getElementById('invdata').textContent);
+  const first = { po: po.value.trim(), cust: cust.value };
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const check = () => {
+    const p = po.value.trim();
+    box.style.display = 'none';
+    if (!p || !cust.value || (inv.id && p === first.po && cust.value === first.cust)) return;      // an invoice already saved with this PO is not asked again
+    fetch('/api/po-check?customer_id=' + encodeURIComponent(cust.value) + '&po=' + encodeURIComponent(p) + (inv.id ? '&exclude=' + inv.id : '')).then(r => r.json()).then(j => {
+      if (!(j.dcs && j.dcs.length) && !j.history) return;
+      let t = '<b>PO ' + esc(p) + ' is already in the ERP.</b> ';
+      if (j.dcs.length) t += j.dcs.map(d => '<a href="/invoices/' + d.id + '" target="_blank">#' + d.number + '</a> (' + d.date + ')').join(', ') + '. ';
+      if (j.history) t += esc(j.history) + ' ';
+      if (j.pending && j.pending.length) t += '<br>Still pending: ' + j.pending.map(x => esc(x.item) + ' ' + x.pending).join(', ') + '. ';
+      else t += '<br>Check you are not entering the same PO twice. ';
+      document.getElementById('potext').innerHTML = t;
+      box.style.display = '';
+    }).catch(() => {});
+  };
+  po.addEventListener('change', check); cust.addEventListener('change', check); check();
 })();

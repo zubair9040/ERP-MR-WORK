@@ -30,7 +30,7 @@
   {% endif %}
 </div>
 <div class="card"><div class="tablewrap"><table>
-  <tr><th class="n">Qty</th><th>U/M</th><th>CTN</th><th>Code</th><th>Description</th><th class="n">Rate</th><th class="n">Amount</th></tr>
-  {% for l in lines %}<tr><td class="n">{{ '%g'|format(l.qty) }}</td><td>{{ l.unit }}</td><td>{{ l.ctn_qty }}</td><td><b>{{ l.code }}</b></td><td>{{ l.description }}</td><td class="n">{{ l.rate|rate }}</td><td class="n">{{ l.amount|money }}</td></tr>{% endfor %}
+  <tr><th class="n">Qty</th><th>U/M</th><th>Code</th><th>Description</th><th class="n">Rate</th><th class="n">Amount</th></tr>
+  {% for l in lines %}<tr><td class="n">{{ '%g'|format(l.qty) }}</td><td>{{ l.unit }}</td><td><b>{{ l.code }}</b></td><td>{{ l.description }}</td><td class="n">{{ l.rate|rate }}</td><td class="n">{{ l.amount|money }}</td></tr>{% endfor %}
   <tr class="total"><td colspan="6">Total {{ cur }}</td><td class="n">{{ o.total|money }}</td></tr></table></div></div>
 {% endblock %}

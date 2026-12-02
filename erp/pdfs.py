@@ -257,14 +257,14 @@ def invoice(path, s, inv, lines, customer, rep, open_amt=None, images=None):
 
     # --- item grid with vertical lines, padded to a fixed height
     SM = ParagraphStyle("sm", parent=B, fontSize=8, leading=9.5)
-    rows = [["QTY.", "U/M", "CTN QTY", "Item Code", "Description", "Price Each", "Amount"]]
+    rows = [["QTY.", "U/M", "Item Code", "Description", "Price Each", "Amount"]]
     for l in lines:
-        rows.append([qty_text(l), P(l["unit"], SM), Paragraph(escape(l["ctn_qty"] or ""), SM), Paragraph(escape(l["code"] or ""), SM),
+        rows.append([qty_text(l), P(l["unit"], SM), Paragraph(escape(l["code"] or ""), SM),
                      Paragraph(escape(l["description"] or ""), SM), price_text(l).replace("%", ".00%") if l["percent"] is not None and float(l["percent"]).is_integer() else price_text(l),
                      fmt(l["amount"])])
     filler = max(0, 22 - len(rows))
-    rows += [[""] * 7 for _ in range(filler)]
-    grid = Table(rows, colWidths=[13 * mm, 12 * mm, 15 * mm, 24 * mm, 70 * mm, 22 * mm, 24 * mm], repeatRows=1)
+    rows += [[""] * 6 for _ in range(filler)]
+    grid = Table(rows, colWidths=[14 * mm, 13 * mm, 26 * mm, 82 * mm, 22 * mm, 24 * mm], repeatRows=1)
     st = [("BOX", (0, 0), (-1, -1), 0.7, colors.black), ("LINEAFTER", (0, 0), (-2, -1), 0.7, colors.black),
           ("LINEBELOW", (0, 0), (-1, 0), 0.7, colors.black), ("FONTSIZE", (0, 0), (-1, -1), 8),
           ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"), ("ALIGN", (0, 0), (-1, 0), "CENTER"),
@@ -422,9 +422,9 @@ def delivery_challan(path, s, inv, lines, customer, images=None):
         n += 1
         q_ = l["qty"] or 0
         total_qty += q_
-        rows.append([str(n), P(l["description"]), f"{q_:g}" if q_ else "", P(l["unit"]), P(l["ctn_qty"])])
-    rows.append(["", f"{n} items", f"{total_qty:g}", "", ""])
-    story.append(_grid(rows, [9 * mm, 110 * mm, 20 * mm, 20 * mm, 21 * mm], [2], 1))
+        rows.append([str(n), P(l["description"]), f"{q_:g}" if q_ else "", P(l["unit"])])
+    rows.append(["", f"{n} items", f"{total_qty:g}", ""])
+    story.append(_grid(rows, [9 * mm, 131 * mm, 20 * mm, 20 * mm], [2], 1))
     story += [Spacer(1, 6 * mm), P("Received the above goods in good condition.", N), Spacer(1, 16 * mm),
               _signatures(["Prepared by", "Checked / packed by", "Driver", "Received by (sign & stamp)"])]
     _doc(path, f"Delivery challan {inv['number']}").build(story)

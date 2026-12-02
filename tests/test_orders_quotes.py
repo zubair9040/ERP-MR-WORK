@@ -637,7 +637,7 @@ def test_pending_po_second_dc_for_the_rest(app):
     def post(qty, po_qty):
         return admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-11-01", "po_no": "ART-1500",
                                                  "code": [it], "qty": [qty], "po_qty": [po_qty], "price": ["10"], "unit": [""], "ctn_qty": [""],
-                                                 "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "0"})
+                                                 "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "0", "confirm_po": "1"})
     post("1200", "1500")
     page = admin.get("/pending-pos").text
     assert "ART-1500" in page and "<b>300</b>" in page and "1500" in page
@@ -656,7 +656,7 @@ def test_pending_on_dashboard_tag_autofill_and_duplicate_warning(app):
     def post(qty, po_qty, po="DUP-9"):
         return admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-11-05", "po_no": po,
                                                  "code": [it], "qty": [qty], "po_qty": [po_qty], "price": ["10"], "unit": [""], "ctn_qty": [""],
-                                                 "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "0"}, follow_redirects=True)
+                                                 "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "0", "confirm_po": "1"}, follow_redirects=True)
     post("100", "500")
     assert "POs with pending items" in admin.get("/").text
     assert "Pending items" in admin.get("/invoices").text
@@ -667,3 +667,25 @@ def test_pending_on_dashboard_tag_autofill_and_duplicate_warning(app):
     r = post("50", "500")                                         # a different quantity is a normal second DC
     assert "looks the same" not in r.text
     assert "DUP-9" in admin.get("/duplicates").text
+
+
+def test_same_po_twice_needs_a_tick_and_ctn_column_is_gone(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 0 AND c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+
+    def post(qty, **extra):
+        return admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-11-06", "po_no": "TWICE-1",
+                                                 "code": [it], "qty": [qty], "price": ["10"], "unit": [""], "description": [""], "item_id": [""], "kind": ["item"],
+                                                 "tax_rate": "0", **extra}, follow_redirects=True)
+    assert "is already in the ERP" not in post("5").text
+    r = post("7")                                                 # the same PO typed again by mistake
+    assert "PO TWICE-1 is already in the ERP" in r.text
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM invoices WHERE po_no = 'TWICE-1' AND void = 0", one=True)["n"] == 1
+    assert "is already in the ERP" not in post("7", confirm_po="1").text
+    j = admin.get(f"/api/po-check?customer_id={c['id']}&po=TWICE-1").get_json()
+    assert len(j["dcs"]) == 2
+    page = admin.get("/invoices/new").text
+    assert "CTN QTY" not in page and "NO. OF CTN" in page

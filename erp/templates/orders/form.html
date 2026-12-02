@@ -15,7 +15,7 @@
     </div>
     <div class="grid-wrap">
       <table class="grid" id="grid">
-        <thead><tr><th class="c-qty">QTY</th><th class="c-um">U/M</th><th class="c-ctn">CTN QTY</th><th class="c-code">ITEM CODE</th><th>DESCRIPTION</th>
+        <thead><tr><th class="c-qty">QTY</th><th class="c-um">U/M</th><th class="c-code">ITEM CODE</th><th>DESCRIPTION</th>
           <th class="c-price">PRICE EACH</th><th class="c-amt">AMOUNT</th><th class="c-x"></th></tr></thead>
         <tbody></tbody>
       </table>
@@ -52,7 +52,7 @@
   function addRow(d) {
     d = d || {}; const tr = document.createElement('tr');
     tr.innerHTML = `<td><input name="qty" class="r" value="${esc(d.qty)}" inputmode="decimal"></td><td><input name="unit" value="" readonly tabindex="-1"></td>` +
-      `<td><input name="ctn_qty" value="${esc(d.ctn_qty)}"></td><td><input name="code" list="itemcodes" class="code" value="${esc(d.code)}"></td>` +
+      `<td><input name="code" list="itemcodes" class="code" value="${esc(d.code)}"></td>` +
       `<td><input name="description" value="" readonly tabindex="-1"></td><td><input name="price" class="r" value="${esc(d.price)}" inputmode="decimal" ${CAN_PRICE ? '' : 'readonly tabindex="-1"'}></td>` +
       `<td class="amt"></td><td><button type="button" class="del" title="Delete line" tabindex="-1">✕</button></td>`;
     const code = tr.querySelector('[name=code]');

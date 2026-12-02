@@ -296,7 +296,7 @@ class Renderer:
 
     # ---- items table ------------------------------------------------------------------------------
     def items_rows(self, e):
-        cols = [c for c in (e.get("columns") or []) if c.get("show", True)]
+        cols = [c for c in (e.get("columns") or []) if c.get("show", True) and c.get("key") != "ctn_qty"]      # the carton column is gone from every print
         st = e.get("style") or {}
         tb = e.get("table") or {}
         hs = {**st, "bold": True, "color": tb.get("header_color") or "#ffffff", "align": "center"}

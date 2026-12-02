@@ -113,14 +113,18 @@
       <datalist id="vias">{% for x in vias %}<option value="{{ x }}">{% endfor %}</datalist>
       <datalist id="itemcodes">{% for it in item_data %}<option value="{{ it.code }}">{{ it.name }}{{ ' · in stock ' ~ it.stock if it.stock != '' }}</option>{% endfor %}</datalist>
 
+      <div id="pobox" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #fca5a5;background:#fef2f2;color:#7f1d1d;border-radius:8px">
+        <div id="potext"></div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:600"><input type="checkbox" name="confirm_po" value="1" id="confirmpo" style="width:auto"> Yes, this is another delivery of the same PO</label>
+      </div>
       <div class="grid-wrap">
       <table class="grid" id="grid">
-        <thead><tr><th class="c-qty">QTY</th><th class="c-um">U/M</th><th class="c-ctn">CTN QTY</th><th class="c-code">ITEM CODE</th>
+        <thead><tr><th class="c-qty">QTY</th><th class="c-um">U/M</th><th class="c-code">ITEM CODE</th>
           <th>DESCRIPTION</th><th class="c-price">PRICE EACH</th><th class="c-amt">AMOUNT</th><th class="c-qty c-poq" title="What the customer's PO asks for in total. The ERP keeps track of what is still pending.">PO QTY</th><th class="c-x"></th></tr></thead>
         <tbody></tbody>
       </table>
       </div>
-      <div class="imp-row"><button type="button" class="btn light small" id="pastebtn" title="Paste the line you copied with the ⧉ button (or Ctrl+Shift+V)">Paste line</button><label class="btn light small" for="impfile" title="Excel or CSV with columns: Item code, Qty, Price (optional: Description, U/M, CTN qty)">{{ icon('upload', 14) }} Import lines from Excel</label>
+      <div class="imp-row"><button type="button" class="btn light small" id="pastebtn" title="Paste the line you copied with the ⧉ button (or Ctrl+Shift+V)">Paste line</button><label class="btn light small" for="impfile" title="Excel or CSV with columns: Item code, Qty, Price (optional: Description, U/M)">{{ icon('upload', 14) }} Import lines from Excel</label>
         <input type="file" id="impfile" accept=".xlsx,.xls,.csv" style="display:none"> <a href="{{ url_for('sales.invoice_import_template') }}" class="muted" style="font-size:12.5px">Download sample file</a> <span id="impmsg" class="muted" style="font-size:12.5px"></span></div>
       <p class="muted" style="margin:6px 0 0">Type an item code, press <b>Tab</b> to move across and <b>Enter</b> for the next line. <b>Esc</b> closes the invoice, <b>Ctrl+P</b> saves and prints, <b>⧉</b> copies a line (Ctrl+Shift+C / V). Use <b>SUB TOTAL</b>, then a discount code like <b>5%</b> or type <b>-5%</b> in PRICE EACH.</p>
 
