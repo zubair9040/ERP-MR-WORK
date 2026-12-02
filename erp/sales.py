@@ -306,13 +306,22 @@ def customer_api(cid):
     open_by_inv, opening_left, credit = open_items(cid, exclude_payment=request.args.get("exclude", type=int))
     open_list = []
     ids = [k for k, v in open_by_inv.items() if v]
+    sums = {}
+    if ids:
+        for r in q(f"""SELECT bi.invoice_id, s.number, s.id,
+                         COALESCE((SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id AND g.void = 0),
+                                  (SELECT bl.sinv FROM hbl_billings bl JOIN hbl_dcs d ON d.batch_id = bl.batch_id WHERE d.invoice_id = bi.invoice_id
+                                   AND bl.sumno = CAST(s.number AS TEXT) LIMIT 1), '') AS gst
+                       FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
+                       WHERE bi.invoice_id IN ({','.join('?' * len(ids))})""", ids):
+            sums[r["invoice_id"]] = {"no": r["number"], "id": r["id"], "gst": r["gst"] or ""}
     if ids:
         for i in q(f"""SELECT i.id, i.number, i.date, i.due_date, i.total, i.po_no AS inv_po, b.id AS po_id, b.po_no, b.combined_no
                         FROM invoices i LEFT JOIN po_batches b ON b.id = i.batch_id AND b.void = 0
                         WHERE i.id IN ({','.join('?' * len(ids))}) ORDER BY i.date, i.number""", ids):
             open_list.append({"id": i["id"], "number": i["number"], "inv_po": i["inv_po"] or "", "date": nice_date(i["date"]),
                               "due": nice_date(i["due_date"]), "overdue": (i["due_date"] or i["date"]) < today(),
-                              "total": plain(i["total"]), "open": plain(open_by_inv[i["id"]]),
+                              "total": plain(i["total"]), "open": plain(open_by_inv[i["id"]]), "summary": sums.get(i["id"]),
                               "po": ({"id": i["po_id"], "po_no": i["po_no"], "combined_no": i["combined_no"]}
                                      if i["po_id"] and i["combined_no"] else None)})
     recent = q("""SELECT * FROM (
@@ -443,7 +452,7 @@ INV_HAY = """(COALESCE({a}.po_no,'') || ' ' || COALESCE({a}.ref_no,'') || ' ' ||
   COALESCE((SELECT group_concat(g.prefix || g.number, ' ') FROM gst_invoice_links gl JOIN gst_invoices g ON g.id = gl.gst_id WHERE gl.invoice_id = {a}.id), '') || ' ' ||
   COALESCE((SELECT group_concat(il.description || ' ' || il.code, ' ') FROM invoice_lines il WHERE il.invoice_id = {a}.id), ''))"""
 PAY_HAY = """(COALESCE({a}.reference,'') || ' ' || COALESCE({a}.notes,'') || ' ' || COALESCE({a}.method,'') || ' ' || {a}.date || ' ' ||
-  COALESCE((SELECT group_concat(CAST(ai.number AS TEXT) || ' ' || COALESCE(ai.po_no,'') || ' ' || COALESCE(ai.ref_no,''), ' ') FROM payment_allocations pa JOIN invoices ai ON ai.id = pa.invoice_id WHERE pa.payment_id = {a}.id), ''))"""
+  COALESCE((SELECT group_concat(CAST(ai.number AS TEXT) || ' ' || COALESCE(ai.po_no,'') || ' ' || COALESCE(ai.ref_no,'') || ' summary ' || COALESCE((SELECT group_concat(bs.number, ' ') FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id = ai.id), ''), ' ') FROM payment_allocations pa JOIN invoices ai ON ai.id = pa.invoice_id WHERE pa.payment_id = {a}.id), ''))"""
 
 
 def _amount_arg(text):
@@ -1097,12 +1106,17 @@ def summaries():
     """Every summary made from the Invoices tab (and the HBL batch billings), with an Undo for the wrong ones."""
     from .auth import co_in
     cw, ca = co_in("s.company_id")
+    sq = (request.args.get("q") or "").strip()
+    sq_w, sq_a = " ", {}
+    if sq.isdigit():
+        sq_w = " AND s.number = :sq "
+        sq_a = {"sq": int(sq)}
     rows = q(f"""SELECT s.*, co.code AS cocode,
                    (SELECT COUNT(*) FROM bill_summary_invoices l WHERE l.summary_id = s.id) AS n,
                    (SELECT group_concat(number, ', ') FROM (SELECT i.number FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id ORDER BY i.number LIMIT 6)) AS nums,
                    (SELECT SUM(i.total) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id) AS total,
                    (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id) AS gst_no
-                 FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE 1 = 1 {cw} ORDER BY s.number DESC LIMIT 300""", ca)
+                 FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE 1 = 1 {cw} {sq_w} ORDER BY s.number DESC LIMIT 300""", dict(ca, **sq_a))
     hbl = q(f"""SELECT bl.sumno, bl.sinv, bl.po_no, bl.date, b.company_id FROM hbl_billings bl JOIN po_batches b ON b.id = bl.batch_id
                 WHERE 1 = 1 {cw.replace('s.company_id', 'b.company_id')} ORDER BY bl.id DESC LIMIT 100""", ca)
     return render_template("summaries.html", rows=rows, hbl=hbl)
@@ -1475,7 +1489,13 @@ def payment_view(pid):
     prev_id, next_id = _pay_nav(pid)
     applied = apply_payments(p["customer_id"])["applied"].get(pid, [])
     nums = {r["id"]: r for r in q("SELECT id, number, date, total FROM invoices WHERE customer_id = ?", (p["customer_id"],))}
-    went = [{"inv": nums.get(i), "amount": a} for i, a in applied]
+    sm = {r["invoice_id"]: f"{r['number']}" + (f" · Sales tax invoice {r['gst']}" if r["gst"] else "")
+          for r in q("""SELECT bi.invoice_id, s.number, COALESCE((SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id AND g.void = 0),
+                          (SELECT bl.sinv FROM hbl_billings bl JOIN hbl_dcs d ON d.batch_id = bl.batch_id WHERE d.invoice_id = bi.invoice_id
+                           AND bl.sumno = CAST(s.number AS TEXT) LIMIT 1), '') AS gst
+                        FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
+                        WHERE bi.invoice_id IN (SELECT id FROM invoices WHERE customer_id = ?)""", (p["customer_id"],))}
+    went = [{"inv": nums.get(i), "amount": a, "summary": sm.get(i)} for i, a in applied]
     c_email = q("SELECT email FROM customers WHERE id = ?", (p["customer_id"],), one=True)["email"]
     return render_template("payment_view.html", c_email=c_email, p=p, bal=balance(p["customer_id"]), msgs=msgs, went=went,
                            unapplied=p["amount"] - sum(a for _, a in applied),

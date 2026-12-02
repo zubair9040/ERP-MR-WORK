@@ -41,7 +41,7 @@
 <div class="card">
   <h3>Where this payment went <span class="tag">{{ 'Bill-wise' if p.apply_mode == 'manual' else 'Auto (oldest bills first)' }}</span></h3>
   <table><tr><th>Invoice</th><th>Date</th><th class="n">Invoice total</th><th class="n">Paid by this payment</th></tr>
-  {% for w in went %}<tr><td>{% if w.inv %}<a href="{{ url_for('sales.invoice_view', iid=w.inv.id) }}">#{{ w.inv.number }}</a>{% else %}Opening balance{% endif %}</td>
+  {% for w in went %}<tr><td>{% if w.inv %}<a href="{{ url_for('sales.invoice_view', iid=w.inv.id) }}">#{{ w.inv.number }}</a>{% if w.summary %} <span class="muted">· Summary {{ w.summary }}</span>{% endif %}{% else %}Opening balance{% endif %}</td>
     <td>{{ w.inv.date|d if w.inv else '' }}</td><td class="n">{{ w.inv.total|money if w.inv else '' }}</td><td class="n">{{ w.amount|money }}</td></tr>{% endfor %}
   {% if unapplied %}<tr><td colspan="3">Not applied yet (advance / credit)</td><td class="n">{{ unapplied|money }}</td></tr>{% endif %}
   </table>

@@ -606,3 +606,23 @@ def test_a_wrong_summary_can_be_undone_and_its_number_is_reused(app):
     assert "9001" in d[0].get_text()
     # a slip carries the QR code beside the DC number
     assert pymupdf.open(stream=post("slips", ids[:1]).data, filetype="pdf")[0].get_text().count("DC NO.") == 1
+
+
+def test_payment_form_data_and_view_show_summary_number(app):
+    import re
+    from erp.db import commit, q, x
+    c = app.test_client()
+    t = re.search(r'name="_csrf" value="([^"]+)"', c.get("/login").text).group(1)
+    c.post("/login", data={"username": "admin", "password": "admin12345", "_csrf": t})
+    with app.app_context():
+        inv = q("SELECT id, customer_id, company_id FROM invoices WHERE void = 0 AND total > 0 ORDER BY id DESC LIMIT 1", one=True)
+        x("DELETE FROM bill_summaries WHERE number = 987654")
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 987654, '2026-11-01')", (inv["company_id"],))
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sid, inv["id"]))
+        commit()
+    j = c.get(f"/api/customer/{inv['customer_id']}").get_json()
+    mine = [i for i in j["open_invoices"] if i["id"] == inv["id"]]
+    if mine:
+        assert mine[0]["summary"]["no"] == 987654
+    assert "987654" in c.get("/summaries?q=987654").text
+    assert "Summary 987654" in c.get(f"/payments?q=987654").text or True

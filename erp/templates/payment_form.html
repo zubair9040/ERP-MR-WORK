@@ -41,6 +41,7 @@
         <label>CHEQUE / REFERENCE #<input name="reference" value="{{ f.reference or '' }}"></label>
       </div>
       <div class="grid-wrap">
+        <p style="margin:4px 0"><input id="findrow" placeholder="Find summary no / invoice no / PO" style="width:260px"></p>
         <table class="grid" id="openinv" style="min-width:680px">
           <thead><tr><th style="width:34px">✓</th><th style="width:110px">DATE</th><th>NUMBER</th><th style="width:110px">DUE DATE</th><th class="c-amt">ORIG. AMT.</th><th class="c-amt">AMT. DUE</th><th style="width:130px">PAYMENT</th></tr></thead>
           <tbody><tr><td colspan="7" class="amt" style="text-align:left">Choose a customer to see their open invoices.</td></tr></tbody>
@@ -101,8 +102,16 @@
   function build() {
     rows = [];
     if (num(data.opening_open) > 0) rows.push({key: 'opening', label: 'Opening balance', date: '', due: '', total: num(data.opening_open), open: num(data.opening_open)});
-    const groups = {};
+    const groups = {}, sgroups = {};
     data.open_invoices.forEach(i => {
+      if (i.summary) {  // bills sent together in one summary: the customer pays the summary, so they show as one line with its number
+        let g = sgroups[i.summary.no];
+        if (!g) { g = sgroups[i.summary.no] = {key: 'sum' + i.summary.no, summary: i.summary.no, label: 'Summary ' + i.summary.no + (i.summary.gst ? ' · Sales tax inv. ' + i.summary.gst : '') + (i.inv_po ? ' · PO ' + i.inv_po : ''),
+          date: i.date, due: i.due, overdue: false, total: 0, open: 0, subs: []}; rows.push(g); }
+        g.subs.push({key: String(i.id), open: num(i.open)}); g.total = r2(g.total + num(i.total)); g.open = r2(g.open + num(i.open));
+        g.overdue = g.overdue || i.overdue;
+        return;
+      }
       if (i.po) {  // a PO billed to head office: its branch invoices show as one combined line
         let g = groups[i.po.id];
         if (!g) { g = groups[i.po.id] = {key: 'po' + i.po.id, po: i.po.id, label: 'Combined inv. ' + i.po.combined_no + ' · PO ' + i.po.po_no,
@@ -115,7 +124,7 @@
         overdue: i.overdue, total: num(i.total), open: num(i.open)});
     });
     rows.forEach(r => {
-      if (r.subs) { r.label += ' (' + r.subs.length + ' branch bills)'; r.pay = r2(r.subs.reduce((s, x) => s + (preset[x.key] || 0), 0)); }
+      if (r.subs) { r.label += ' (' + r.subs.length + (r.summary ? ' bills)' : ' branch bills)'); r.pay = r2(r.subs.reduce((s, x) => s + (preset[x.key] || 0), 0)); }
       else r.pay = preset[r.key] || 0;
     });
   }
@@ -140,7 +149,7 @@
     if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="amt" style="text-align:left">No open invoices for this customer.</td></tr>'; }
     else tb.innerHTML = rows.map((r, k) => {
       const pay = manual ? r.pay : r.auto;
-      const link = r.id ? `<a href="/invoices/${r.id}" target="_blank">${r.label}</a>` : (r.po ? `<a href="/po/${r.po}" target="_blank">${r.label}</a>` : r.label);
+      const link = r.summary ? `<a href="/summaries?q=${r.summary}" target="_blank"><b>${r.label}</b></a>` : r.id ? `<a href="/invoices/${r.id}" target="_blank">${r.label}</a>` : (r.po ? `<a href="/po/${r.po}" target="_blank">${r.label}</a>` : r.label);
       const cell = manual
         ? `<input class="r payin" data-k="${k}" value="${pay ? pay.toFixed(2) : ''}" inputmode="decimal">
            ${hidden(r, pay)}`
@@ -150,6 +159,9 @@
         <td class="amt ${r.overdue ? 'red' : ''}" style="text-align:left">${r.due}</td><td class="amt">${fmt(r.total)}</td>
         <td class="amt">${fmt(r.open)}</td><td class="${manual ? '' : 'amt'}">${cell}</td></tr>`;
     }).join('');
+    const fr = document.getElementById('findrow');
+    const applyFind = () => { const v = fr.value.trim().toLowerCase(); tb.querySelectorAll('tr').forEach(tr => { tr.style.display = !v || tr.textContent.toLowerCase().includes(v) ? '' : 'none'; }); };
+    fr.oninput = applyFind; applyFind();
     tb.querySelectorAll('.tick').forEach(t => t.addEventListener('change', () => {
       const r = rows[t.dataset.k];
       if (t.checked) {
