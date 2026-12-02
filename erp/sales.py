@@ -443,14 +443,15 @@ def item_form(item_id=None):
 
 # ---- invoices ----------------------------------------------------------------------------
 # Everything an invoice can be found by (used by the Invoices tab, All transactions and the top search box)
-INV_HAY = """(COALESCE({a}.po_no,'') || ' ' || COALESCE({a}.ref_no,'') || ' ' || COALESCE({a}.notes,'') || ' ' || COALESCE({a}.deliver_to,'') || ' ' ||
-  COALESCE({a}.contact_person,'') || ' ' || COALESCE({a}.contact_phone,'') || ' ' || COALESCE({a}.courier,'') || ' ' || COALESCE({a}.tracking_no,'') || ' ' ||
-  COALESCE({a}.bilti_no,'') || ' ' || COALESCE({a}.via,'') || ' ' || COALESCE({a}.customer_message,'') || ' ' ||
-  COALESCE((SELECT d.req || ' ' || d.dc_no || ' ' || d.cc || ' ' || d.loc || ' ' || COALESCE(d.person,'') || ' ' || COALESCE(d.phone,'') FROM hbl_dcs d WHERE d.invoice_id = {a}.id), '') || ' ' ||
-  COALESCE((SELECT group_concat(bs.number, ' ') FROM bill_summary_invoices l JOIN bill_summaries bs ON bs.id = l.summary_id WHERE l.invoice_id = {a}.id), '') || ' ' ||
-  COALESCE((SELECT group_concat(bl.sumno || ' ' || bl.sinv, ' ') FROM hbl_billing_lines hl JOIN hbl_billings bl ON bl.id = hl.billing_id WHERE hl.invoice_id = {a}.id), '') || ' ' ||
-  COALESCE((SELECT group_concat(g.prefix || g.number, ' ') FROM gst_invoice_links gl JOIN gst_invoices g ON g.id = gl.gst_id WHERE gl.invoice_id = {a}.id), '') || ' ' ||
-  COALESCE((SELECT group_concat(il.description || ' ' || il.code, ' ') FROM invoice_lines il WHERE il.invoice_id = {a}.id), ''))"""
+# Invoice ids that match a typed text on any field: each source table is scanned once (fast), instead of building one long text per invoice
+INV_IDS = """(SELECT id FROM invoices WHERE (COALESCE(po_no,'') || ' ' || COALESCE(ref_no,'') || ' ' || COALESCE(notes,'') || ' ' || COALESCE(deliver_to,'') || ' ' ||
+    COALESCE(contact_person,'') || ' ' || COALESCE(contact_phone,'') || ' ' || COALESCE(courier,'') || ' ' || COALESCE(tracking_no,'') || ' ' ||
+    COALESCE(bilti_no,'') || ' ' || COALESCE(via,'') || ' ' || COALESCE(customer_message,'')) LIKE {p}
+  UNION SELECT invoice_id FROM hbl_dcs WHERE (COALESCE(req,'') || ' ' || COALESCE(dc_no,'') || ' ' || COALESCE(cc,'') || ' ' || COALESCE(loc,'') || ' ' || COALESCE(person,'') || ' ' || COALESCE(phone,'')) LIKE {p}
+  UNION SELECT l.invoice_id FROM bill_summary_invoices l JOIN bill_summaries bs ON bs.id = l.summary_id WHERE CAST(bs.number AS TEXT) LIKE {p}
+  UNION SELECT hl.invoice_id FROM hbl_billing_lines hl JOIN hbl_billings bl ON bl.id = hl.billing_id WHERE (bl.sumno || ' ' || bl.sinv) LIKE {p}
+  UNION SELECT gl.invoice_id FROM gst_invoice_links gl JOIN gst_invoices g ON g.id = gl.gst_id WHERE (COALESCE(g.prefix,'') || g.number) LIKE {p}
+  UNION SELECT invoice_id FROM invoice_lines WHERE description LIKE {p} OR code LIKE {p})"""
 PAY_HAY = """(COALESCE({a}.reference,'') || ' ' || COALESCE({a}.notes,'') || ' ' || COALESCE({a}.method,'') || ' ' || {a}.date || ' ' ||
   COALESCE((SELECT group_concat(CAST(ai.number AS TEXT) || ' ' || COALESCE(ai.po_no,'') || ' ' || COALESCE(ai.ref_no,'') || ' summary ' || COALESCE((SELECT group_concat(bs.number, ' ') FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id = ai.id), ''), ' ') FROM payment_allocations pa JOIN invoices ai ON ai.id = pa.invoice_id WHERE pa.payment_id = {a}.id), ''))"""
 
@@ -469,7 +470,7 @@ def invoices():
     where, args = rep_filter()
     a = request.args
     if a.get("q"):
-        where += (" AND (c.name LIKE :s OR CAST(i.number AS TEXT) LIKE :s OR i.total = :amt OR i.subtotal = :amt OR " + INV_HAY.format(a="i") + " LIKE :s)")
+        where += (" AND (c.name LIKE :s OR CAST(i.number AS TEXT) LIKE :s OR i.total = :amt OR i.subtotal = :amt OR i.id IN " + INV_IDS.format(p=":s") + ")")
         args.update(s=f"%{a['q'].strip()}%", amt=_amount_arg(a["q"]))
     if a.get("rep", type=int) and not is_rep():
         where += " AND i.rep_id = :rep"
@@ -499,11 +500,13 @@ def invoices():
     if parse_date(a.get("to")):
         where += " AND i.date <= :to"
         args["to"] = a["to"]
+    # the 500 rows to show are picked first (cheap), and only those get their summary number etc. (that is what keeps a 100,000-invoice list fast)
     rows = q(f"""SELECT i.*, c.name AS customer, r.code AS rep_code, hd.dc_no AS hbl_dc, hd.po_no AS hbl_po,
                  COALESCE((SELECT bs.number FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id = i.id ORDER BY bs.id DESC LIMIT 1),
-                          (SELECT CAST(bl.sumno AS INTEGER) FROM hbl_billing_lines l JOIN hbl_billings bl ON bl.id = l.billing_id WHERE l.invoice_id = i.id ORDER BY bl.id DESC LIMIT 1)) AS summary_no FROM invoices i
+                          (SELECT CAST(bl.sumno AS INTEGER) FROM hbl_billing_lines l JOIN hbl_billings bl ON bl.id = l.billing_id WHERE l.invoice_id = i.id ORDER BY bl.id DESC LIMIT 1)) AS summary_no
+                 FROM (SELECT i.* FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE 1 = 1 {where} ORDER BY i.date DESC, i.number DESC LIMIT 500) i
                  JOIN customers c ON c.id = i.customer_id LEFT JOIN reps r ON r.id = i.rep_id LEFT JOIN hbl_dcs hd ON hd.invoice_id = i.id
-                 WHERE 1 = 1 {where} ORDER BY i.date DESC, i.number DESC LIMIT 500""", args)
+                 ORDER BY i.date DESC, i.number DESC""", args)
     cache, out = {}, []
     status = a.get("status", "")
     for i in rows:
@@ -1402,7 +1405,7 @@ def _tx_rows(a, limit=1000):
     dt = lambda col: (f" AND {col} >= :from" if "from" in args else "") + (f" AND {col} <= :to" if "to" in args else "")
     if "invoice" in types:
         parts.append(f"""SELECT 'invoice' AS t, i.id, i.number, i.date, c.id AS cid, c.name AS customer, c.code AS ccode, i.total AS amount, i.void,
-                         TRIM(COALESCE(i.po_no, '') || ' ' || COALESCE(i.ref_no, '')) AS ref, '' AS method, i.created_at, {INV_HAY.format(a='i')} AS hay
+                         TRIM(COALESCE(i.po_no, '') || ' ' || COALESCE(i.ref_no, '')) AS ref, '' AS method, i.created_at, '' AS hay
                          FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE 1 = 1 {common} {dt('i.date')}""")
     if "payment" in types:
         parts.append(f"""SELECT 'payment' AS t, p.id, p.number, p.date, c.id AS cid, c.name AS customer, c.code AS ccode, p.amount AS amount, p.void,
@@ -1417,7 +1420,7 @@ def _tx_rows(a, limit=1000):
     s_ = (a.get("q") or "").strip()
     if s_:
         args["qs"], args["qn"] = f"%{s_}%", s_
-        outer.append("(customer LIKE :qs OR ccode LIKE :qs OR ref LIKE :qs OR CAST(number AS TEXT) LIKE :qs OR method LIKE :qs OR hay LIKE :qs)")
+        outer.append("(customer LIKE :qs OR ccode LIKE :qs OR ref LIKE :qs OR CAST(number AS TEXT) LIKE :qs OR method LIKE :qs OR hay LIKE :qs OR (t = 'invoice' AND id IN " + INV_IDS.format(p=":qs") + "))")
     amt = (a.get("amount") or "").replace(",", "").strip()
     if amt:
         try:

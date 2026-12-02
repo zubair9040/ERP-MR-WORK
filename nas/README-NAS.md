@@ -37,3 +37,10 @@ Your data is not touched by an update. Old program copies are kept in `docker/er
 - In the office: phones on the same Wi-Fi can open the same `http://NAS-IP:8000` link.
 - From outside, without buying a VPS or domain: install the free **Tailscale** package on the NAS and the Tailscale app on the phone or laptop. It gives a private link to the NAS only for your own devices.
 - Note: "Add to home screen" as an app needs a secure (https) address; the plain office link works as a normal web page.
+
+
+## How many people can use it?
+
+The ERP runs 3 programs x 8 threads (24 people at the same moment). Tested with 100 simulated staff on a database of 32,000 invoices: no errors, normal pages open in under half a second, the dashboard about a third of a second (up to 2 seconds in the busiest moments).
+To change it, add `ERP_WORKERS` and `ERP_THREADS` to the environment in docker-compose.yml (for example `ERP_WORKERS=4`) and restart the container.
+Heavy jobs (a big Excel export, a backup, printing 100+ bills) take a few seconds: do them outside the busiest hour.

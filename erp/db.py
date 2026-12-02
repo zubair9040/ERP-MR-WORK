@@ -365,9 +365,13 @@ DEFAULT_SETTINGS = {
 
 def get_db():
     if "db" not in g:
-        con = sqlite3.connect(current_app.config["DATABASE"], timeout=15)
+        con = sqlite3.connect(current_app.config["DATABASE"], timeout=30)       # many staff saving at once wait their turn instead of failing
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA foreign_keys = ON")
+        con.execute("PRAGMA busy_timeout = 30000")
+        con.execute("PRAGMA synchronous = NORMAL")          # safe with WAL, much faster saves
+        con.execute("PRAGMA cache_size = -65536")           # 64 MB page cache per connection
+        con.execute("PRAGMA temp_store = MEMORY")
         g.db = con
     return g.db
 
@@ -526,6 +530,11 @@ def _migrate_companies(con):
         for ix in ("CREATE INDEX IF NOT EXISTS ix_inv_cust ON invoices(customer_id, date)",):
             con.execute(ix)
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_inv_co_num ON invoices(company_id, number)")
+    for ix in ("CREATE INDEX IF NOT EXISTS ix_lines_poqty ON invoice_lines(invoice_id) WHERE po_qty > 0",
+               "CREATE INDEX IF NOT EXISTS ix_inv_po ON invoices(customer_id, po_no)",
+               "CREATE INDEX IF NOT EXISTS ix_inv_date ON invoices(date, number)",
+               "CREATE INDEX IF NOT EXISTS ix_inv_co_date ON invoices(company_id, date)"):
+        con.execute(ix)
     for k, v in (("default_purchase_company", str(first)), ("salary_company", str(first))):
         con.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
     # Safety net: anything saved without a company gets the customer's company (sales) or the default company.

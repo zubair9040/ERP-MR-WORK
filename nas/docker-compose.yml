@@ -11,6 +11,8 @@ services:
       - ERP_DATA_DIR=/data
       - ERP_HTTPS=0
       - ERP_AUTORESTART=1
+      - ERP_WORKERS=3     # 3 programs x 8 threads = 24 people at the same moment (about 100 staff). Raise to 4 only if the NAS has spare power.
+      - ERP_THREADS=8
       - TZ=Asia/Karachi
     volumes:
       - ../app:/app     # program files (replaced by "Update system"); the folder next to this one called app

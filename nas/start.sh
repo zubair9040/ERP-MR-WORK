@@ -9,4 +9,4 @@ NEW=$(md5sum requirements.txt | cut -d' ' -f1)
 if [ "$NEW" != "$(cat /opt/req.md5 2>/dev/null)" ]; then
   pip install --no-cache-dir -r requirements.txt && echo "$NEW" > /opt/req.md5
 fi
-exec gunicorn -w 2 --threads 4 --timeout 600 -b 0.0.0.0:8000 wsgi:app
+exec gunicorn -w ${ERP_WORKERS:-3} --threads ${ERP_THREADS:-8} --timeout 600 -b 0.0.0.0:8000 wsgi:app
