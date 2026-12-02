@@ -45,6 +45,46 @@ def co_settings(cid):
     return s
 
 
+def save_letterhead(cid, fs):
+    """Your own letterhead (PDF or picture) becomes the page background of this company's papers.
+    Also works out how much room the header and the footer take, so the table starts below the header."""
+    from PIL import Image
+    from .core import upload_dir
+    name = (fs.filename or "").lower()
+    dest = os.path.join(upload_dir(), f"lh_c{cid}.png")
+    if name.endswith(".pdf"):
+        import pymupdf
+        try:
+            doc = pymupdf.open(stream=fs.read(), filetype="pdf")
+            pix = doc[0].get_pixmap(dpi=110)
+            pix.save(dest)
+            page_h_mm = doc[0].rect.height / 72 * 25.4
+            page_w_mm = doc[0].rect.width / 72 * 25.4
+        except Exception:  # noqa: BLE001
+            raise ValueError("Could not read that PDF. Save the letterhead again as a PDF or a PNG picture.")
+    elif name.endswith((".png", ".jpg", ".jpeg")):
+        fs.save(dest + ".tmp")
+        with Image.open(dest + ".tmp") as im:
+            im.convert("RGB").save(dest)
+        os.remove(dest + ".tmp")
+        page_w_mm = page_h_mm = None
+    else:
+        raise ValueError("The letterhead must be a PDF, PNG or JPG file.")
+    with Image.open(dest) as im:
+        g = im.convert("L")
+        w, h = g.size
+        mm_h = 210 / w * h                   # shown at A4 width
+        px = g.load()
+
+        def inked(row):
+            return any(px[x_, row] < 215 for x_ in range(int(w * 0.03), int(w * 0.97), 2))   # edges are ignored (thin page borders)
+        top_rows = [r for r in range(int(h * 0.01), int(h * 0.45)) if inked(r)]
+        foot_rows = [r for r in range(int(h * 0.99), int(h * 0.88), -1) if inked(r)]
+    top = round((max(top_rows) / h * mm_h + 5) if top_rows else 40, 1)
+    foot = round(((h - min(foot_rows)) / h * mm_h + 4) if foot_rows else 12, 1)
+    x("UPDATE companies SET lh_top = ?, lh_foot = ? WHERE id = ?", (top, max(foot, 10), cid))
+
+
 def pdf_settings(cid=None):
     """Settings for a PDF: the given company, else the one picked in the company bar, else the first company."""
     cid = cid or default_company_id()
@@ -55,7 +95,8 @@ def pdf_settings(cid=None):
 
 def co_images(cid):
     from .core import image_path
-    return {"logo": (image_path(f"logo_c{cid}") if cid else None) or image_path("logo"), "terms": image_path("terms")}
+    return {"logo": (image_path(f"logo_c{cid}") if cid else None) or image_path("logo"), "terms": image_path("terms"),
+            "letterhead": image_path(f"lh_c{cid}") if cid else None}
 
 
 def next_invoice_number(cid):
@@ -129,6 +170,24 @@ def manage():
                 save_image(f"logo_c{cid}", fs)
             except ValueError as e:
                 flash(str(e), "err")
+        fl = request.files.get("letterhead")
+        if fl and fl.filename:
+            try:
+                save_letterhead(cid, fl)
+            except ValueError as e:
+                flash(str(e), "err")
+        if f.get("remove_letterhead"):
+            from .core import image_path
+            p = image_path(f"lh_c{cid}")
+            if p:
+                os.remove(p)
+        if f.get("lh_top") or f.get("lh_foot"):
+            try:
+                x("UPDATE companies SET lh_top = COALESCE(?, lh_top), lh_foot = COALESCE(?, lh_foot) WHERE id = ?",
+                  (float(f["lh_top"]) if f.get("lh_top") else None, float(f["lh_foot"]) if f.get("lh_foot") else None, cid))
+            except ValueError:
+                flash("Header and footer room must be numbers (millimetres).", "err")
+        commit()
         if f.get("remove_logo"):
             from .core import image_path
             p = image_path(f"logo_c{cid}")

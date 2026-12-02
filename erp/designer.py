@@ -43,10 +43,12 @@ def editor():
     if not row and co:
         inherited = _row(doc, None)
     layout = json.loads(row["layout"]) if row else (json.loads(inherited["layout"]) if inherited else preset("modern", doc))
+    from .companies import get_company
+    co_row = get_company(co) if co else None
     sample = sample_values(doc, co)
     imgs = {k: bool(v) for k, v in (sample.get("images") or {}).items()}
     cfg = {
-        "doc": doc, "co": co or 0, "layout": layout, "presets": presets(doc), "fields": FIELDS[doc], "columns": COLUMNS[doc],
+        "doc": doc, "co": co or 0, "layout": layout, "presets": presets(doc, co_row), "fields": FIELDS[doc], "columns": COLUMNS[doc],
         "totalRows": TOTAL_ROWS[doc], "sample": {"fields": sample["fields"], "items": sample["items"][:30], "totals": sample["totals"]},
         "images": imgs, "fonts": font_families(), "accent": sample.get("accent") or "#4f46e5",
         "presetNames": PRESET_NAMES,
@@ -115,6 +117,7 @@ def preview():
 
 
 PRESET_INFO = {
+    "letterhead": "Prints on your own letterhead (upload it in Companies). No header is drawn, the table starts below your letterhead.",
     "modern": "Clean cards, company colour on the band and table. The default.",
     "bold": "Full-width colour header with the logo on a white tile.",
     "elegant": "Centred letterhead, serif type, thin rules. Good for corporate clients.",
@@ -140,14 +143,14 @@ def _current_preset(doc, co):
 def templates():
     """Pick a ready-made print style for each company in one click (invoice, delivery challan and receipt together)."""
     from flask import flash, redirect, url_for
-    from .companies import companies
+    from .companies import companies, get_company
     if request.method == "POST":
         name = request.form.get("preset")
         co = request.form.get("co", type=int) or None
         if name not in PRESET_NAMES:
             abort(400, "Unknown template.")
         for doc in DOCS:
-            lay = preset(name, doc)
+            lay = preset(name, doc, get_company(co) if co else None)
             lay["preset"] = name
             row = _row(doc, co)
             if row:
@@ -177,5 +180,6 @@ def template_preview(name):
     doc = request.args.get("doc", "invoice") if request.args.get("doc") in DOCS else "invoice"
     co = request.args.get("co", type=int) or None
     path = os.path.join(current_app.config["PDF_DIR"], f"tpl_{name}_{doc}_{co or 0}.pdf")
-    render(path, preset(name, doc), sample_values(doc, co))
+    from .companies import get_company
+    render(path, preset(name, doc, get_company(co) if co else None), sample_values(doc, co))
     return send_file(path, mimetype="application/pdf")

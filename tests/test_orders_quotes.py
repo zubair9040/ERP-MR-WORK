@@ -346,3 +346,39 @@ def test_customer_prices_last_discount_and_unsubmitted_bills_on_dashboard(app):
         x("UPDATE customers SET bill_submit = 1 WHERE id = ?", (gst["id"],))
         commit()
     assert "Bills not submitted" in admin.get("/").text
+
+
+def test_letterhead_upload_template_and_prints(app, tmp_path):
+    import io
+    import pymupdf
+    admin = _client(app, "admin", "admin12345")
+    # a small A4 and a Letter size letterhead made on the spot
+    pdfs = {}
+    for name, size in (("a4", (595, 842)), ("letter", (612, 792))):
+        d = pymupdf.open()
+        pg = d.new_page(width=size[0], height=size[1])
+        pg.draw_rect(pymupdf.Rect(30, 30, size[0] - 30, 110), color=(0.1, 0.2, 0.5), fill=(0.1, 0.2, 0.5))
+        pg.draw_rect(pymupdf.Rect(0, size[1] - 25, size[0], size[1]), color=(0.5, 0.1, 0.1), fill=(0.5, 0.1, 0.1))
+        pdfs[name] = d.tobytes()
+    with app.app_context():
+        co = q("SELECT * FROM companies ORDER BY id", one=False)
+    for n, (c, key) in enumerate(zip(co[:2], ("a4", "letter"))):
+        data = {"_csrf": _tok(admin, "/settings/companies"), "id": str(c["id"]), "code": c["code"], "name": c["name"], "ntn": c["ntn"] or "",
+                "gst_no": c["gst_no"] or "", "address": c["address"] or "", "phone": c["phone"] or "", "email": c["email"] or "", "website": c["website"] or "",
+                "invoice_note": c["invoice_note"] or "", "color": c["color"] or "#4f46e5", "hbl_lines": "", "active": "1", "sort": str(c["sort"] or 0),
+                "next_invoice_number": str(c["next_invoice_number"] or 1), "default_tax_rate": str(c["default_tax_rate"] or 0),
+                "letterhead": (io.BytesIO(pdfs[key]), "lh.pdf")}
+        if c["gst_registered"]:
+            data["gst_registered"] = "1"
+        admin.post("/settings/companies", data=data, content_type="multipart/form-data")
+    with app.app_context():
+        rows = q("SELECT id, lh_top, lh_foot FROM companies ORDER BY id")
+        assert rows[0]["lh_top"] and 35 < rows[0]["lh_top"] < 60 and rows[0]["lh_foot"] >= 10
+        assert rows[1]["lh_top"] and rows[1]["lh_foot"] >= 10
+        cid = rows[1]["id"]
+    r = admin.post("/print-designer/templates", data={"_csrf": _tok(admin, "/print-designer/templates"), "preset": "letterhead", "co": str(cid)})
+    assert r.status_code == 302
+    for doc in ("invoice", "dc", "receipt"):
+        pv = admin.get(f"/print-designer/templates/letterhead.pdf?doc={doc}&co={cid}")
+        assert pv.status_code == 200 and pv.data[:4] == b"%PDF"
+    assert admin.get(f"/print-designer/templates/letterhead.pdf?co={rows[0]['id']}").status_code == 200

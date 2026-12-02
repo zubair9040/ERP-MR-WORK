@@ -191,8 +191,69 @@ def _totals(doc, x, y, w, h, highlight, **kw):
             "hl_bg": kw.pop("hl_bg", "#1f4e79"), "hl_color": kw.pop("hl_color", "#ffffff"), "style": {"size": 10, **kw}}
 
 
-def preset(name, doc):
-    """name: classic | modern | minimal."""
+def _on_letterhead(doc, cols, co=None):
+    """For pre-printed or letterhead paper: no company header is drawn (the letterhead has it); the page starts below the
+    header room of the company's letterhead and stops above its footer."""
+    top = float((co["lh_top"] if co and co["lh_top"] else 55) or 55)
+    foot = float((co["lh_foot"] if co and co["lh_foot"] else 14) or 14)
+    ink, grey, line = "#0f172a", "#64748b", "#cbd5e1"
+    font = "Helvetica"
+    title = {"invoice": "{title}", "dc": "DELIVERY CHALLAN", "receipt": "PAYMENT RECEIPT"}[doc]
+    meta = {"invoice": [("Invoice no.", "{number}"), ("Date", "{date}"), ("Due date", "{due_date}"), ("Customer ID", "{customer_code}"),
+                        ("PO no.", "{po_no}")],
+            "dc": [("Challan no.", "{number}"), ("Date", "{date}"), ("Customer ID", "{customer_code}"), ("PO no.", "{po_no}")],
+            "receipt": [("Receipt no.", "{number}"), ("Date", "{date}"), ("Method", "{method}"), ("Reference", "{reference}")]}[doc]
+    ship = [("Reference", "{ref_no}"), ("Bilti no.", "{bilti_no}"), ("Via", "{via}"), ("Cartons", "{ctn_count}"),
+            ("Courier", "{courier}"), ("Tracking no.", "{tracking_no}")]
+    to_label = {"dc": "DELIVER TO", "receipt": "RECEIVED FROM"}.get(doc, "BILL TO")
+    T = lambda *a, **k: _t(*a, font=font, **k)
+    K = lambda *a, **k: _kv(*a, font=font, **k)
+    y = top + 1
+    els = [T("title", 15, y, 100, 9, title, size=16, bold=True, color="accent", upper=True),
+           {"id": "tl", "type": "line", "x": 15, "y": y + 9.5, "w": 180, "h": 1, "style": {"border": 0.8, "color": "accent"}}]
+    y += 12
+    els += [T("to_l", 15, y, 80, 5, to_label, size=7, bold=True, color=grey),
+            T("to_b", 15, y + 5, 80, 22, "{customer_name}\n{customer_address}\n{customer_phone}", size=9, color=ink, line_height=1.3),
+            K("meta", 140, y, 55, 26, meta, size=8, color=ink, label_color=grey)]
+    if doc != "receipt":
+        els += [T("dl_l", 98, y, 40, 5, "DELIVER TO", size=7, bold=True, color=grey, show_if="deliver_to"),
+                T("dl_t", 98, y + 5, 40, 22, "{deliver_to}", size=8, color=ink, line_height=1.3, show_if="deliver_to"),
+                K("ship", 98, y, 40, 26, ship, size=7.5, color=ink, label_color=grey, hide_if="deliver_to")]
+    ttop = y + 29
+    if doc == "receipt":
+        els += [T("amt_l", 15, ttop, 90, 5, "AMOUNT RECEIVED", size=7, bold=True, color=grey),
+                T("amt", 15, ttop + 5, 120, 10, "{amount}", size=18, bold=True, color="accent"),
+                T("words", 15, ttop + 16, 180, 6, "{amount_words}", size=8, italic=True, color=grey)]
+        ttop += 25
+    sy = 297 - foot - 4                       # signature line
+    tot_h = {"invoice": 34, "dc": 10, "receipt": 26}[doc]
+    ty = sy - tot_h - 10
+    body_h = max(ty - 3 - ttop, 30)
+    els.append({"id": "items", "type": "items", "x": 15, "y": ttop, "w": 180, "h": body_h, "columns": copy.deepcopy(cols),
+                "table": {"header_bg": "accent", "header_color": "#ffffff", "grid": "horizontal", "line_color": line, "row_pad": 1.8,
+                          "fill_rows": False},
+                "style": {"font": font, "size": 8, "color": ink}})
+    if doc == "invoice":
+        els += [_totals("invoice", 125, ty, 70, tot_h, "last", font=font, size=8.5, lines=True, hl_bg="accent"),
+                T("words", 15, ty, 105, 7, "{amount_words}", size=7.5, italic=True, color=grey),
+                T("note", 15, ty + 8, 105, 14, "{customer_message}\n{invoice_note}", size=7, color=grey, hide_empty=True)]
+    elif doc == "dc":
+        els += [_totals("dc", 135, ty, 60, tot_h, "last", font=font, size=9, hl_bg="accent"),
+                T("recv", 15, ty + 1, 110, 8, "Received the above goods in good condition.", size=8, color=grey)]
+    else:
+        els.append(_totals("receipt", 100, ty, 95, tot_h, "last", font=font, size=8.5, lines=True, hl_bg="accent"))
+    sigs = {"invoice": ["Authorised signature"], "dc": ["Prepared by", "Checked by", "Driver", "Received by (sign & stamp)"],
+            "receipt": ["Customer", "Cashier / accounts", "Authorised signature"]}[doc]
+    w = 180 / len(sigs) if len(sigs) > 1 else 60
+    for i, lbl in enumerate(sigs):
+        x0 = 15 + i * w if len(sigs) > 1 else 135
+        els += [{"id": f"sl{i}", "type": "line", "x": x0 + 4, "y": sy, "w": w - 8, "h": 1, "style": {"border": 0.6, "color": "#94a3b8"}},
+                T(f"st{i}", x0, sy + 1, w, 5, lbl, size=7, color=grey, align="center")]
+    return {"page": "A4", "letterhead": True, "elements": els}
+
+
+def preset(name, doc, co=None):
+    """name: classic | modern | minimal | ... | letterhead (co = the company row, for its letterhead room)."""
     B = "#1f4e79"
     if doc == "receipt":
         cols = _cols("receipt", {"bill": 30, "date": 22, "bill_amount": 22, "paid": 22, "left": 22})
@@ -204,6 +265,8 @@ def preset(name, doc):
                                                       "code": "ITEM", "unit": "U/M", "ctn_qty": "CTN"}))
     info = "Date: {date}\n" + {"invoice": "Invoice #: {number}\nDue: {due_date}", "dc": "DC #: {number}",
                                  "receipt": "Receipt #: {number}"}[doc]
+    if name == "letterhead":
+        return _on_letterhead(doc, cols, co)
     if name == "modern":
         return _modern(doc, cols)
     if name in VARIANTS:
@@ -329,7 +392,7 @@ def _modern(doc, cols):
     return {"page": "A4", "elements": els}
 
 
-PRESET_NAMES = {"modern": "Modern", "bold": "Bold header", "elegant": "Elegant", "corporate": "Corporate", "compact": "Compact",
+PRESET_NAMES = {"letterhead": "On my letterhead", "modern": "Modern", "bold": "Bold header", "elegant": "Elegant", "corporate": "Corporate", "compact": "Compact",
                 "classic": "Classic (QuickBooks)", "minimal": "Minimal"}
 VARIANTS = ("bold", "elegant", "corporate", "compact")
 
@@ -469,8 +532,8 @@ def _variant(doc, cols, name):
     return {"page": "A4", "elements": els}
 
 
-def presets(doc):
-    return {n: preset(n, doc) for n in PRESET_NAMES}
+def presets(doc, co=None):
+    return {n: preset(n, doc, co) for n in PRESET_NAMES}
 
 
 def active_layout(doc, company_id):

@@ -353,7 +353,7 @@ MIGRATIONS = {
     "order_lines": [("ctn_qty", "TEXT DEFAULT ''")],
     "customer_branches": [("region", "TEXT DEFAULT ''")],
     "hbl_dcs": [("dc_no", "INTEGER")],
-    "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''")],
+    "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''"), ("lh_top", "REAL"), ("lh_foot", "REAL")],
     "audit_log": [("company_id", "INTEGER")],
     "po_batches": [("po_excl", "REAL"), ("po_tax", "REAL"), ("po_incl", "REAL")],
     "quotes": [("invoice_id", "INTEGER"), ("customer_email", "TEXT DEFAULT ''")],

@@ -20,6 +20,10 @@
     <label>Order in the bar<input name="sort" value="{{ c.sort if c else 0 }}" inputmode="numeric"></label>
     <label class="wide">Note printed on this company's invoices<input name="invoice_note" value="{{ c.invoice_note if c else '' }}"></label>
     <label class="wide">Logo (PNG/JPG)<input type="file" name="logo" accept=".png,.jpg,.jpeg"></label>
+    <label class="wide">Letterhead for the "Letterhead" print template (PDF or picture of your pre-printed paper design){% if c and c.lh_top %} <b>— uploaded</b>{% endif %}<input type="file" name="letterhead" accept=".pdf,.png,.jpg,.jpeg"></label>
+    {% if c and c.lh_top is not none %}<label>Room for the header (mm)<input name="lh_top" value="{{ '%g'|format(c.lh_top) }}" inputmode="decimal"></label>
+    <label>Room for the footer (mm)<input name="lh_foot" value="{{ '%g'|format(c.lh_foot or 12) }}" inputmode="decimal"></label>
+    <label class="check"><input type="checkbox" name="remove_letterhead" value="1"> Remove letterhead</label>{% endif %}
     {% if c %}<label class="check"><input type="checkbox" name="remove_logo" value="1"> Remove logo</label>
     <label class="check"><input type="checkbox" name="active" value="1" {{ 'checked' if c.active }}> Active</label>{% endif %}
   </div>

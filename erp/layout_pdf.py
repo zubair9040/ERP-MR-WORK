@@ -134,6 +134,35 @@ class Renderer:
         self.path = path
         ACCENT["v"] = data.get("accent") or "#4f46e5"
 
+    def letterhead(self):
+        """Your own letterhead as the page background. A4 letterheads are drawn whole; one of another size (e.g. Letter) is
+        scaled to the page width and its top and bottom parts are pinned to the top and bottom edges."""
+        p = (self.data.get("images") or {}).get("letterhead")
+        if not self.layout.get("letterhead") or not p or not os.path.exists(p):
+            return
+        try:
+            iw, ih = ImageReader(p).getSize()
+        except Exception:  # noqa: BLE001
+            return
+        s = self.pw / iw
+        dh = ih * s
+        c = self.c
+        c.saveState()
+        if abs(dh - self.ph) < 3 * mm:
+            c.drawImage(p, 0, 0, self.pw, self.ph)
+        else:
+            for frac, anchor_top in ((0.40, True), (0.40, False)):
+                path = c.beginPath()
+                if anchor_top:
+                    path.rect(0, self.ph - dh * frac, self.pw, dh * frac)
+                else:
+                    path.rect(0, 0, self.pw, dh * frac)
+                c.saveState()
+                c.clipPath(path, stroke=0, fill=0)
+                c.drawImage(p, 0, self.ph - dh if anchor_top else 0, self.pw, dh)
+                c.restoreState()
+        c.restoreState()
+
     # geometry helpers: layout uses mm from the top-left, reportlab uses points from the bottom-left
     def box(self, e):
         x, y, w, h = (float(e.get(k) or 0) * mm for k in ("x", "y", "w", "h"))
@@ -344,6 +373,7 @@ class Renderer:
         items = next((e for e in els if e.get("type") == "items"), None)
         if not items:
             self.fields["page"] = "1"
+            self.letterhead()
             for e in els:
                 self.draw_el(e)
             self.c.showPage()
@@ -358,6 +388,7 @@ class Renderer:
         remaining, rkinds = body, kinds
         while True:
             self.fields["page"] = str(page)
+            self.letterhead()
             for e in header:
                 self.draw_el(e)
             t = self.items_table(items, head, remaining, rkinds, cols, w)
