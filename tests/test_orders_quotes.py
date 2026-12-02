@@ -552,3 +552,21 @@ def test_dc_exp_code_is_the_hbl_code_only_and_hbl_items_are_in_the_item_list(app
     admin.post(f"/items/{iid}/edit", data={"_csrf": t, "code": its["code"], "name": "Changed", "unit": "PCS", "price": "5", "kind": "item", "active": "1", "hbl_code": "se00099999"})
     with app.app_context():
         assert q("SELECT hbl_code FROM items WHERE id = ?", (iid,), one=True)["hbl_code"] == "SE00099999"
+
+
+def test_contact_person_and_number_print_in_the_address_box_of_bill_and_dc(app):
+    import pymupdf
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT id FROM customers WHERE active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+    admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-10-01", "deliver_to": "Plot 5, Mall Road, Lahore",
+                                      "contact_person": "Syed Ali Imran Zaidi", "contact_phone": "0336-8805418",
+                                      "code": [it], "qty": ["1"], "price": ["100"], "unit": [""], "ctn_qty": [""], "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "0"})
+    with app.app_context():
+        inv = q("SELECT * FROM invoices ORDER BY id DESC", one=True)
+    assert inv["contact_person"] == "Syed Ali Imran Zaidi" and inv["contact_phone"] == "0336-8805418"
+    assert "CONTACT PERSON" in admin.get(f"/invoices/{inv['id']}/edit").text and "0336-8805418" in admin.get(f"/invoices/{inv['id']}/edit").text
+    for url in (f"/invoices/{inv['id']}.pdf", f"/invoices/{inv['id']}/dc.pdf"):
+        text = pymupdf.open(stream=admin.get(url).data, filetype="pdf")[0].get_text()
+        assert "SYED ALI IMRAN ZAIDI" in text and "0336-8805418" in text and "Contact person" in text and "Contact no" in text and "Plot 5, Mall Road, Lahore" in text, url

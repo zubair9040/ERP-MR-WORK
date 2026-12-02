@@ -100,6 +100,8 @@
         <label>DELIVERY BY<select name="delivery_mode" id="dmode"><option value="">—</option><option value="courier" {{ 'selected' if v('delivery_mode') == 'courier' }}>Courier</option><option value="self" {{ 'selected' if v('delivery_mode') == 'self' }}>Self delivery</option></select></label>
         <label class="dmc">COURIER<input name="courier" value="{{ v('courier') }}" list="couriers" placeholder="TCS, LCS…"></label>
         <label class="dmc">CN / TRACKING NO.<input name="tracking_no" value="{{ v('tracking_no') }}"></label>
+        <label>CONTACT PERSON<input name="contact_person" value="{{ v('contact_person') }}" placeholder="Name printed on the bill and DC"></label>
+        <label>CONTACT NO.<input name="contact_phone" value="{{ v('contact_phone') }}" placeholder="Number printed on the bill and DC"></label>
         <input type="hidden" name="batch_id" value="{{ v('batch_id') }}">
         <label class="dl-box">DELIVER TO <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">(only if different from the bill-to address; leave empty and it won't print)</span>
           <textarea name="deliver_to" id="deliver_to" rows="3" placeholder="e.g. HBL Branch, Mall Road, Lahore">{{ v('deliver_to') }}</textarea></label>

@@ -681,6 +681,7 @@ def invoice_form(iid=None):
                     customer_message=f.get("customer_message", "").strip(), branch_id=branch_id, batch_id=batch_id,
                     courier=f.get("courier", "").strip(), tracking_no=f.get("tracking_no", "").strip(),
                     delivery_mode=f.get("delivery_mode") if f.get("delivery_mode") in ("courier", "self") else "",
+                    contact_person=f.get("contact_person", "").strip(), contact_phone=f.get("contact_phone", "").strip(),
                     deliver_to=f.get("deliver_to", "").strip())
         if vals["delivery_mode"] == "self":          # own delivery: no courier / CN number
             vals["courier"], vals["tracking_no"] = "", ""
@@ -692,17 +693,17 @@ def invoice_form(iid=None):
                  customer_id=:customer_id, rep_id=:rep_id, notes=:notes, tax_rate=:tax_rate, subtotal=:subtotal,
                  discount=:discount, tax=:tax, total=:total, bilti_no=:bilti_no, via=:via, ref_no=:ref_no,
                  ctn_count=:ctn_count, po_no=:po_no, customer_message=:customer_message, branch_id=:branch_id, batch_id=:batch_id,
-                 courier=:courier, tracking_no=:tracking_no, delivery_mode=:delivery_mode, deliver_to=:deliver_to, updated_at=:t WHERE id=:id""",
+                 courier=:courier, tracking_no=:tracking_no, delivery_mode=:delivery_mode, contact_person=:contact_person, contact_phone=:contact_phone, deliver_to=:deliver_to, updated_at=:t WHERE id=:id""",
               {**vals, "number": number, "id": iid})
             x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
         else:
             vals["number"] = number or next_invoice_number(co["id"])
             iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, tax_rate, subtotal,
                        discount, tax, total, bilti_no, via, ref_no, ctn_count, po_no, customer_message, created_by, created_at, company_id,
-                       branch_id, batch_id, courier, tracking_no, delivery_mode, deliver_to)
+                       branch_id, batch_id, courier, tracking_no, delivery_mode, contact_person, contact_phone, deliver_to)
                        VALUES (:number, :date, :due_date, :customer_id, :rep_id, :notes, :tax_rate, :subtotal,
                        :discount, :tax, :total, :bilti_no, :via, :ref_no, :ctn_count, :po_no, :customer_message, :uid, :t, :co,
-                       :branch_id, :batch_id, :courier, :tracking_no, :delivery_mode, :deliver_to)""",
+                       :branch_id, :batch_id, :courier, :tracking_no, :delivery_mode, :contact_person, :contact_phone, :deliver_to)""",
                     {**vals, "uid": g.user["id"], "co": co["id"]})
         for l in lines:
             x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent,

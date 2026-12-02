@@ -70,7 +70,8 @@ def collect(ids):
         out.append({"inv": r, "lines": lines, "dc": r["hbl_dc"] or r["number"], "req": r["hbl_req"] or r["ref_no"] or "",
                     "cc": r["hbl_cc"] or r["bcode"] or "", "loc": r["hbl_loc"] or r["bname"] or "", "addr": addr, "po": r["po_no"] or "", "tax_rate": rate,
                     "taxable": r["subtotal"] if r["tax"] else 0, "nontax": 0 if r["tax"] else r["subtotal"],
-                    "person": r["hbl_person"] or r["ccontact"] or "", "phone": r["hbl_phone"] or r["bphone"] or r["cphone"] or r["cwa"] or ""})
+                    "person": r["contact_person"] or r["hbl_person"] or r["ccontact"] or "",
+                    "phone": r["contact_phone"] or r["hbl_phone"] or r["bphone"] or r["cphone"] or r["cwa"] or ""})
     return out
 
 
@@ -202,7 +203,7 @@ class Doc:
         """Light coloured box: who it is for, the complete address, contact number and the person's name. Returns its height
         (height= makes it that tall, draw=False only measures)."""
         lines = simpleSplit(addr or "", "Helvetica-Bold", 8.6, (width - 8) * mm)[:3]
-        h = 5.5 + 5.6 + len(lines) * 4.1 + (4.3 if phone else 0) + (4.3 if person else 0) + 2.2
+        h = 5.5 + 5.6 + len(lines) * 4.1 + (4.3 if person else 0) + (4.3 if phone else 0) + 2.2
         if not draw:
             return h
         h = max(h, height or 0)
@@ -214,13 +215,13 @@ class Doc:
         for ln in lines:
             self.text(LM + 3.5, y, ln, "Helvetica-Bold", 8.6)
             y += 4.1
-        if phone:
-            self.text(LM + 3.5, y, "Contact:", "Helvetica", 8, color=SOFT)
-            self.text(LM + 16.5, y, str(phone), "Helvetica-Bold", 8.8)
-            y += 4.3
         if person:
-            self.text(LM + 3.5, y, "Attn:", "Helvetica", 8, color=SOFT)
-            self.text(LM + 16.5, y, str(person).upper(), "Helvetica-Bold", 8.8)
+            self.text(LM + 3.5, y, "Contact person:", "Helvetica", 8, color=SOFT)
+            self.text(LM + 26, y, str(person).upper(), "Helvetica-Bold", 8.8)
+            y += 4.3
+        if phone:
+            self.text(LM + 3.5, y, "Contact no:", "Helvetica", 8, color=SOFT)
+            self.text(LM + 26, y, str(phone), "Helvetica-Bold", 8.8)
         return h
 
     def keybox(self, ytop, rows, x=None, width=None, bold_first=False, height=None):
