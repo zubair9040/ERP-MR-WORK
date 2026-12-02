@@ -110,6 +110,11 @@ def _attention(where, args, aging_rows, custs):
     if undel and has("invoices.view"):
         out.append({"cls": "blue", "icon": "truck", "n": undel, "title": "Not marked delivered",
                     "sub": "Invoices of the last 45 days", "url": url_for("sales.invoices", delivered="no")})
+    unsub = q(f"""SELECT COUNT(*) AS n FROM invoices i JOIN customers c ON c.id = i.customer_id
+                  WHERE i.void = 0 AND i.submitted_on = '' AND c.bill_submit = 1 {where}""", dict(args), one=True)["n"]
+    if unsub and has("invoices.view"):
+        out.append({"cls": "red", "icon": "send", "n": unsub, "title": "Bills not submitted",
+                    "sub": "Corporate customers: bill not handed in yet", "url": url_for("sales.invoices", submitted="no", corp=1)})
     if has("approve.voids"):
         from .approvals import pending_count
         pc = pending_count()

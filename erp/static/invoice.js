@@ -3,6 +3,7 @@
   const grid = JSON.parse(document.getElementById('griddata').textContent);
   const inv = JSON.parse(document.getElementById('invdata').textContent);
   const byCode = {};
+  let custPrices = {}, custGst = false;
   items.forEach(i => { byCode[i.code.toUpperCase()] = i; });
   const body = document.querySelector('#grid tbody');
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isNaN(n) ? 0 : n; };
@@ -31,7 +32,7 @@
       tr.querySelector('[name=kind]').value = it ? it.kind : 'item';
       if (it) {
         tr.querySelector('[name=description]').value = it.desc;
-        tr.querySelector('[name=price]').value = it.price;
+        tr.querySelector('[name=price]').value = (custGst && it.kind === 'item' && custPrices[it.id]) ? custPrices[it.id] : it.price;
         if (it.unit && !tr.querySelector('[name=unit]').value) tr.querySelector('[name=unit]').value = it.unit;
         if (it.kind === 'subtotal') { tr.querySelector('[name=qty]').value = ''; tr.querySelector('[name=price]').value = ''; }
       }
@@ -157,11 +158,33 @@
 
   // Customer panel
   const cust = document.getElementById('customer');
+  function showLastDiscount(d) {
+    const box = document.getElementById('s_disc');
+    if (!box) return;
+    if (!d || !d.percents || !d.percents.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    const txt = d.percents.map(p => Math.abs(p) + '%').join(' + ');
+    box.style.display = '';
+    box.innerHTML = 'Last discount: <b>' + txt + '</b> (invoice <a href="/invoices/' + d.number + '">' + d.number + '</a>, ' + d.date + ')' +
+      (inv.id ? '' : ' <a href="#" id="adddisc" style="font-weight:600">Add to this invoice</a>');
+    const add = document.getElementById('adddisc');
+    if (add) add.addEventListener('click', e => {
+      e.preventDefault();
+      const sub = items.find(i => i.kind === 'subtotal');
+      const rows = [...body.querySelectorAll('tr')];
+      let last = rows.reverse().find(r => !rowEmpty(r));
+      let after = last ? last.nextElementSibling : body.firstElementChild;
+      if (sub) { const r = addRow({ code: sub.code, description: sub.desc, kind: 'subtotal', item_id: sub.id }, after); r.querySelector('[name=code]').dispatchEvent(new Event('change')); after = r.nextElementSibling; }
+      d.percents.forEach(p => { const r = addRow({ price: p > 0 ? '-' + p + '%' : p + '%', description: 'Discount' }, after); after = r.nextElementSibling; });
+      ensureBlank(); recalc(); dirty = true;
+    });
+  }
   const setText = (id, t) => { document.getElementById(id).textContent = t; };
   function loadCustomer() {
     if (!cust.value) return;
-    fetch('/api/customer/' + cust.value).then(r => r.json()).then(c => {
+    fetch('/api/customer/' + cust.value + (inv.id ? '?exclude_invoice=' + inv.id : '')).then(r => r.json()).then(c => {
+      custPrices = c.prices || {}; custGst = !!(c.company && c.company.gst);
       setText('s_name', c.name);
+      showLastDiscount(c.last_discount);
       setText('s_bal', fmt(num(c.balance)));
       setText('s_limit', num(c.credit_limit) ? fmt(num(c.credit_limit)) : 'none');
       setText('s_terms', c.terms_days + ' days');

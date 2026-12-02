@@ -109,7 +109,7 @@ def customer_form(cid=None):
                 rep_id=int(f["rep_id"]) if f.get("rep_id") else None, terms_days=int(f.get("terms_days") or 0),
                 credit_limit=to_paisa(f.get("credit_limit")), opening_balance=to_paisa(f.get("opening_balance")),
                 opening_date=parse_date(f.get("opening_date")), notes=f.get("notes", "").strip(),
-                active=1 if f.get("active") else 0,
+                active=1 if f.get("active") else 0, bill_submit=1 if f.get("bill_submit") else 0,
                 payment_mode="billwise" if f.get("payment_mode") == "billwise" else "fifo",
                 statement_mode="open" if f.get("statement_mode") == "open" else "activity",
                 send_by=f.get("send_by") if f.get("send_by") in ("whatsapp", "email", "both") else "whatsapp",
@@ -154,6 +154,44 @@ def customer_form(cid=None):
         flash("Customer saved.", "ok")
         return redirect(url_for("sales.customer_view", cid=cid))
     return render_template("customer_form.html", c=c, reps=reps, f={})
+
+
+@bp.route("/customers/<int:cid>/prices", methods=["GET", "POST"])
+def customer_prices(cid):
+    """This customer's own price for each item (GST firms). Saved automatically from invoices; edit or delete here."""
+    c = get_customer(cid)
+    if request.method == "POST":
+        for key, val in request.form.items():
+            if key.startswith("p_") and key[2:].isdigit():
+                iid_ = int(key[2:])
+                try:
+                    rate = to_rate(val)
+                except ValueError:
+                    flash(f"'{val}' is not a valid price.", "err")
+                    continue
+                if rate:
+                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
+                         ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cid, iid_, rate, now()))
+                else:
+                    x("DELETE FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, iid_))
+        code = request.form.get("new_code", "").strip().upper()
+        if code:
+            it = q("SELECT id FROM items WHERE code = ? COLLATE NOCASE AND kind = 'item'", (code,), one=True)
+            try:
+                rate = to_rate(request.form.get("new_price"))
+            except ValueError:
+                rate = 0
+            if it and rate:
+                x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
+                     ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cid, it["id"], rate, now()))
+            else:
+                flash("To add a price, give an item code from your item list and a price.", "err")
+        commit()
+        flash("Prices saved.", "ok")
+        return redirect(url_for("sales.customer_prices", cid=cid))
+    rows = q("""SELECT i.id, i.code, i.name, i.price AS catalogue, p.price, p.updated_at FROM customer_prices p JOIN items i ON i.id = p.item_id
+                WHERE p.customer_id = ? ORDER BY i.code, i.name""", (cid,))
+    return render_template("customer_prices.html", c=c, rows=rows)
 
 
 @bp.route("/customers/<int:cid>")
@@ -274,7 +312,16 @@ def customer_api(cid):
                     SELECT 'Payment', id, number, date, amount FROM payments WHERE customer_id = :c AND void = 0)
                   ORDER BY date DESC, number DESC LIMIT 6""", {"c": cid})
     co = get_company(c["company_id"])
-    return jsonify(company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
+    prices = {str(r["item_id"]): rate_str(r["price"]) for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ?", (cid,))} \
+        if co and co["gst_registered"] else {}
+    last = q("SELECT id, number, date FROM invoices WHERE customer_id = ? AND void = 0 AND id != ? AND EXISTS "
+             "(SELECT 1 FROM invoice_lines l WHERE l.invoice_id = invoices.id AND l.percent IS NOT NULL) ORDER BY date DESC, number DESC LIMIT 1",
+             (cid, request.args.get("exclude_invoice", type=int) or -1), one=True)
+    last_discount = None
+    if last:
+        pcts = [r["percent"] for r in q("SELECT percent FROM invoice_lines WHERE invoice_id = ? AND percent IS NOT NULL ORDER BY sort", (last["id"],))]
+        last_discount = {"number": last["number"], "date": nice_date(last["date"]), "percents": pcts}
+    return jsonify(prices=prices, last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
                              "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"])} if co else None),
                    id=c["id"], name=c["name"], payment_mode=c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
@@ -388,6 +435,8 @@ def invoices():
     if a.get("po"):
         where += " AND i.po_no = :po"
         args["po"] = a["po"].strip()
+    if a.get("corp"):
+        where += " AND c.bill_submit = 1"
     if a.get("submitted") == "yes":
         where += " AND i.submitted_on != ''"
     elif a.get("submitted") == "no":
@@ -649,6 +698,12 @@ def invoice_form(iid=None):
             x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent,
                  amount, kind, sort) VALUES (:iid, :item_id, :code, :description, :unit, :ctn_qty, :qty, :rate,
                  :percent, :amount, :kind, :sort)""", {**l, "iid": iid})
+        if co["gst_registered"]:       # customer-wise prices belong to the GST firms; the non-GST firm sells at catalogue price less a discount
+            for l in lines:
+                if l["item_id"] and l["kind"] == "item" and l["rate"] and l["percent"] is None:
+                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
+                         ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""",
+                      (cid, l["item_id"], l["rate"], now()))
         commit()
         saved = q("SELECT number FROM invoices WHERE id = ?", (iid,), one=True)["number"]
         flash(f"Invoice {saved} {'updated' if inv else 'saved'}: {settings().get('currency', 'Rs')} {fmt(total)}.", "ok")

@@ -16,6 +16,7 @@
     <label>WhatsApp number<input name="whatsapp" value="{{ v('whatsapp') }}" placeholder="0300-1234567"></label>
     <label>Other phone<input name="phone" value="{{ v('phone') }}"></label>
     <label>Email (for corporate clients; separate several with commas)<input name="email" value="{{ v('email') }}" placeholder="accounts@client.com"></label>
+    <label class="check wide"><input type="checkbox" name="bill_submit" value="1" {{ 'checked' if v('bill_submit') in (1, '1') }}> Bills must be submitted to this customer (corporate). Unsubmitted bills then show on the dashboard under "Needs attention".</label>
     <label>Send documents by<select name="send_by">{% for k, t in [('whatsapp', 'WhatsApp'), ('email', 'Email'), ('both', 'WhatsApp and email')] %}
       <option value="{{ k }}" {{ 'selected' if v('send_by', 'whatsapp') == k }}>{{ t }}</option>{% endfor %}</select></label>
     <label class="wide">Address<textarea name="address" rows="2">{{ v('address') }}</textarea></label>

@@ -445,6 +445,7 @@ def api_import():
         return jsonify(error="Choose the HBL head-office customer first: click 'Setup' above this box, pick the customer and Save."), 400
     if not po or not j.get("dcs"):
         return jsonify(error="Nothing to create."), 400
+    x("UPDATE customers SET bill_submit = 1 WHERE id = ?", (c["id"],))      # the bank's bills must be handed in: show them on the dashboard until submitted
     comp = co()
     b = _batch(po, c, create=True)
     h = j.get("header") or {}

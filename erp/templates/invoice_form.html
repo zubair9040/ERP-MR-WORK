@@ -155,6 +155,7 @@
     <table class="side-list" id="s_open"></table>
     <div class="side-sec">RECENT TRANSACTIONS</div>
     <table class="side-list" id="s_recent"></table>
+    <div id="s_disc" style="display:none;margin:10px 0;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,.14);font-size:13px"></div>
     <p id="s_links" style="margin-top:10px"></p>
   </aside>
 </div>
@@ -170,7 +171,7 @@
 <script id="griddata" type="application/json">{{ grid|tojson }}</script>
 <script id="invdata" type="application/json">{{ {'paid': ((inv.total - open_amt)/100 if inv else 0), 'id': inv.id if inv else None, 'multi': companies|length > 1}|tojson }}</script>
 <script src="{{ url_for('static', filename='money.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='invoice.js') }}?v=6"></script>
+<script src="{{ url_for('static', filename='invoice.js') }}?v=7"></script>
 <script>
   (function () { const m = document.getElementById('dmode'); if (!m) return;
     const show = () => document.querySelectorAll('.dmc').forEach(l => { l.style.display = m.value === 'self' ? 'none' : ''; });

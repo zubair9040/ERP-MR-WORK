@@ -175,6 +175,10 @@ CREATE INDEX IF NOT EXISTS ix_adv_emp ON emp_advances(employee_id);
 CREATE INDEX IF NOT EXISTS ix_pl_run ON payroll_lines(run_id);
 CREATE INDEX IF NOT EXISTS ix_pl_emp ON payroll_lines(employee_id);
 
+CREATE TABLE IF NOT EXISTS customer_prices (
+  customer_id INTEGER NOT NULL REFERENCES customers(id), item_id INTEGER NOT NULL REFERENCES items(id),
+  price INTEGER NOT NULL, updated_at TEXT, PRIMARY KEY (customer_id, item_id));
+
 CREATE TABLE IF NOT EXISTS print_layouts (
   id INTEGER PRIMARY KEY, company_id INTEGER, doc TEXT NOT NULL, name TEXT DEFAULT '', layout TEXT NOT NULL,
   active INTEGER DEFAULT 1, updated_at TEXT, updated_by TEXT);
@@ -358,7 +362,7 @@ MIGRATIONS = {
     "expenses": [("company_id", "INTEGER")],
     "messages": [("channel", "TEXT DEFAULT 'whatsapp'"), ("supplier_id", "INTEGER")],
     "users": [("role_id", "INTEGER"), ("company_ids", "TEXT DEFAULT ''")],
-    "customers": [("code", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''"), ("send_by", "TEXT DEFAULT 'whatsapp'"), ("company_id", "INTEGER"), ("payment_mode", "TEXT DEFAULT 'fifo'"), ("statement_mode", "TEXT DEFAULT 'activity'")],
+    "customers": [("code", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''"), ("send_by", "TEXT DEFAULT 'whatsapp'"), ("company_id", "INTEGER"), ("payment_mode", "TEXT DEFAULT 'fifo'"), ("statement_mode", "TEXT DEFAULT 'activity'"), ("bill_submit", "INTEGER DEFAULT 0")],
 }
 
 

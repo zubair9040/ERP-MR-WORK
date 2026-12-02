@@ -311,3 +311,38 @@ def test_bill_submitted_and_delivery_by_courier_or_self(app):
     with app.app_context():
         assert q("SELECT submitted_on FROM invoices WHERE id = ?", (a["id"],), one=True)["submitted_on"] == ""
     assert admin.get("/invoices?export=xlsx").status_code == 200
+
+
+def test_customer_prices_last_discount_and_unsubmitted_bills_on_dashboard(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        gst = q("SELECT c.id, c.company_id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 1 AND c.active = 1 LIMIT 1", one=True)
+        non = q("SELECT c.id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 0 AND c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT id, code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)
+
+    def inv(cid, price):
+        admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": cid, "date": "2026-10-01",
+                                          "code": [it["code"], "", ""], "qty": ["10", "", ""], "price": [price, "", "-5%"], "unit": ["", "", ""], "ctn_qty": ["", "", ""],
+                                          "description": ["", "", "Discount"], "item_id": ["", "", ""], "kind": ["item", "item", "item"], "tax_rate": "0"})
+    inv(gst["id"], "77.77")
+    inv(non["id"], "88.88")
+    api = admin.get(f"/api/customer/{gst['id']}").json
+    assert api["prices"][str(it["id"])] == "77.77"                        # GST firm learns the customer's own price
+    assert api["last_discount"]["percents"] == [-5.0]                     # and shows the last discount
+    assert admin.get(f"/api/customer/{non['id']}").json["prices"] == {}   # non-GST firm: catalogue price only
+    assert admin.get(f"/api/customer/{non['id']}").json["last_discount"]["percents"] == [-5.0]
+    page = admin.get(f"/customers/{gst['id']}/prices")
+    assert page.status_code == 200 and "77.77" in page.text
+    t = _tok(admin, f"/customers/{gst['id']}/prices")
+    admin.post(f"/customers/{gst['id']}/prices", data={"_csrf": t, f"p_{it['id']}": "70.5"})
+    assert admin.get(f"/api/customer/{gst['id']}").json["prices"][str(it["id"])] == "70.50"
+    # dashboard: corporate customers' unsubmitted bills
+    with app.app_context():
+        from erp.db import commit, x
+        x("UPDATE customers SET bill_submit = 0")
+        commit()
+    assert "Bills not submitted" not in admin.get("/").text
+    with app.app_context():
+        x("UPDATE customers SET bill_submit = 1 WHERE id = ?", (gst["id"],))
+        commit()
+    assert "Bills not submitted" in admin.get("/").text
