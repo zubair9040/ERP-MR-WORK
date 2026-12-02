@@ -525,7 +525,8 @@ def invoices():
     from .hbl import co as hbl_co
     from .perms import has
     hbl = hbl_co() if has("invoices.edit") else None
-    return render_template("invoices.html", rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
+    pend = pending_counts()[2]
+    return render_template("invoices.html", pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
                            total=sum(r["i"]["total"] for r in out if not r["i"]["void"]),
                            open_total=sum(r["open"] for r in out))
 
@@ -758,6 +759,10 @@ def invoice_form(iid=None):
                       (cid, l["item_id"], l["rate"], now()))
         commit()
         saved = q("SELECT number FROM invoices WHERE id = ?", (iid,), one=True)["number"]
+        dup = duplicate_of(iid)
+        if dup:
+            flash(f"Careful: invoice {saved} looks the same as invoice {dup['number']} ({nice_date(dup['date'])}): same customer, same PO and the same items and quantities. "
+                  "If it is a mistake, void one of them.", "err")
         flash(f"Invoice {saved} {'updated' if inv else 'saved'}: {settings().get('currency', 'Rs')} {fmt(total)}.", "ok")
         if c["credit_limit"] and balance(cid) > c["credit_limit"]:
             flash(f"Warning: {c['name']} is now over their credit limit.", "err")
@@ -806,6 +811,44 @@ def invoice_new():
     return invoice_form()
 
 
+def _signature(iid):
+    return sorted((str(l["code"] or l["description"] or "").upper(), round(l["qty"] or 0, 4), l["amount"] or 0)
+                  for l in q("SELECT code, description, qty, amount FROM invoice_lines WHERE invoice_id = ? AND kind = 'item'", (iid,)))
+
+
+def duplicate_of(iid):
+    """Another live invoice of the same customer with the same PO number (or, with no PO, the same date) and exactly the same items, quantities and amounts."""
+    me = q("SELECT * FROM invoices WHERE id = ?", (iid,), one=True)
+    if not me or me["void"]:
+        return None
+    sig = _signature(iid)
+    if not sig:
+        return None
+    if me["po_no"]:
+        cands = q("SELECT * FROM invoices WHERE customer_id = ? AND po_no = ? AND id != ? AND void = 0", (me["customer_id"], me["po_no"], iid))
+    else:
+        cands = q("SELECT * FROM invoices WHERE customer_id = ? AND date = ? AND total = ? AND id != ? AND void = 0", (me["customer_id"], me["date"], me["total"], iid))
+    return next((c for c in cands if _signature(c["id"]) == sig), None)
+
+
+@bp.route("/duplicates")
+def duplicates():
+    """Possible duplicates: invoices that repeat another (same customer, PO and lines), and bills sitting on two summaries."""
+    where, args = rep_filter()
+    rows = q(f"""SELECT i.id, i.number, i.date, i.po_no, i.total, i.customer_id, c.name AS customer FROM invoices i JOIN customers c ON c.id = i.customer_id
+                 WHERE i.void = 0 {where} ORDER BY i.customer_id, i.date DESC, i.number DESC LIMIT 6000""", args)
+    seen, groups = {}, []
+    for r in rows:
+        key = (r["customer_id"], r["po_no"] or f"date {r['date']} total {r['total']}", tuple(_signature(r["id"])))
+        if not key[2]:
+            continue
+        seen.setdefault(key, []).append(r)
+    groups = [g_ for g_ in seen.values() if len(g_) > 1]
+    sums = q("""SELECT i.id, i.number, c.name AS customer, group_concat(s.number, ', ') AS sums FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
+                JOIN invoices i ON i.id = bi.invoice_id JOIN customers c ON c.id = i.customer_id GROUP BY i.id HAVING COUNT(*) > 1 ORDER BY i.number DESC LIMIT 200""")
+    return render_template("duplicates.html", groups=groups, sums=sums)
+
+
 def pending_for(cid, po):
     """Items of a customer's PO with ordered (PO qty typed on the DC) versus delivered (all DCs of that PO): what is still pending."""
     out = []
@@ -819,21 +862,46 @@ def pending_for(cid, po):
     return out
 
 
-@bp.route("/pending-pos")
-def pending_pos():
-    """Customer POs that still owe goods: ordered quantity typed on the DC versus everything delivered so far."""
-    where, args = rep_filter()
+def pending_list(where=" ", args=None):
+    """[{p: PO row, lines: pending items, days}] for every open PO that still owes goods."""
     pairs = q(f"""SELECT DISTINCT i.customer_id, i.po_no, c.name AS customer, MIN(i.date) AS first_date, COUNT(DISTINCT i.id) AS dcs
                   FROM invoices i JOIN customers c ON c.id = i.customer_id JOIN invoice_lines l ON l.invoice_id = i.id
                   WHERE i.void = 0 AND i.po_no != '' AND l.po_qty > 0 {where}
                     AND NOT EXISTS (SELECT 1 FROM po_closed pc WHERE pc.customer_id = i.customer_id AND pc.po_no = i.po_no)
-                  GROUP BY i.customer_id, i.po_no ORDER BY first_date""", args)
+                  GROUP BY i.customer_id, i.po_no ORDER BY first_date""", args or {})
     rows = []
     for p_ in pairs:
         items = pending_for(p_["customer_id"], p_["po_no"])
         if items:
             rows.append({"p": p_, "lines": items, "days": (date.today() - date.fromisoformat(p_["first_date"])).days})
-    return render_template("pending_pos.html", rows=rows)
+    return rows
+
+
+def pending_counts():
+    """(POs pending, items pending, {(customer_id, po_no)}) for the dashboard and the Pending tags, limited to what this user may see."""
+    where, args = rep_filter()
+    rows = pending_list(where, args)
+    return len(rows), sum(len(r["lines"]) for r in rows), {(r["p"]["customer_id"], r["p"]["po_no"]) for r in rows}
+
+
+@bp.route("/pending-pos")
+def pending_pos():
+    """Customer POs that still owe goods: ordered quantity typed on the DC versus everything delivered so far."""
+    where, args = rep_filter()
+    return render_template("pending_pos.html", rows=pending_list(where, args))
+
+
+@bp.route("/api/po-qty")
+def po_qty_api():
+    """What the customer's PO asked for, per item (so the next DC of the same PO has the PO QTY filled in)."""
+    cid, po = request.args.get("customer_id", type=int), (request.args.get("po") or "").strip()
+    out = {}
+    if cid and po:
+        get_customer(cid)
+        for r in q("""SELECT l.code, l.description, MAX(l.po_qty) AS ordered FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+                      WHERE i.void = 0 AND i.customer_id = ? AND i.po_no = ? AND l.kind = 'item' AND l.po_qty > 0 GROUP BY l.code, l.description""", (cid, po)):
+            out[(r["code"] or r["description"] or "").upper()] = r["ordered"]
+    return jsonify(out)
 
 
 @bp.route("/pending-pos/close", methods=["POST"])

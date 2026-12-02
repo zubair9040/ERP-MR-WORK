@@ -27,7 +27,12 @@ def summary_for(company_id, invoice_ids, who_id=None, date=None):
         have = sorted(r["invoice_id"] for r in q("SELECT invoice_id FROM bill_summary_invoices WHERE summary_id = ?", (c["summary_id"],)))
         if have == ids:
             return q("SELECT * FROM bill_summaries WHERE id = ?", (c["summary_id"],), one=True), False
+    from flask import flash
     for c in cands:             # some of them were on an older summary: they move to the new one
+        old_no = q("SELECT number FROM bill_summaries WHERE id = ?", (c["summary_id"],), one=True)["number"]
+        moved = q(f"SELECT i.number FROM bill_summary_invoices b JOIN invoices i ON i.id = b.invoice_id WHERE b.summary_id = ? AND b.invoice_id IN ({marks})", [c["summary_id"]] + ids)
+        flash(f"Careful: invoice(s) {', '.join(str(m['number']) for m in moved[:6])} were already on summary {old_no}. They moved to the new summary. "
+              "If that was not what you wanted, use Undo on the Summaries page.", "err")
         x(f"DELETE FROM bill_summary_invoices WHERE summary_id = ? AND invoice_id IN ({marks})", [c["summary_id"]] + ids)
     num = next_summary_no(company_id)
     sid = x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (company_id, num, date or today(), who_id, now()))

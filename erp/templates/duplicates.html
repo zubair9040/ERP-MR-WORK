@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Possible duplicates{% endblock %}
+{% block content %}
+<div class="card">
+  <h3>Possible duplicates</h3>
+  <p class="muted">Invoices that repeat another one (same customer, same PO, same items and quantities), and bills that sit on more than one summary. Nothing is changed here: open the invoice and void the one that is a mistake. A second DC for a pending PO is <b>not</b> a duplicate, because it has different quantities.</p>
+</div>
+<div class="card" style="margin-top:12px"><h3>Same invoice entered twice</h3>
+{% for g_ in groups %}<p><b>{{ g_[0].customer }}</b>{% if g_[0].po_no %} · PO {{ g_[0].po_no }}{% endif %}:
+  {% for r in g_ %}<a href="{{ url_for('sales.invoice_view', iid=r.id) }}">#{{ r.number }}</a> ({{ r.date|d }}, {{ r.total|money }}){{ ', ' if not loop.last }}{% endfor %}</p>
+{% else %}<p class="muted">None found.</p>{% endfor %}</div>
+<div class="card" style="margin-top:12px"><h3>Bill on more than one summary</h3>
+{% for r in sums %}<p>Invoice <a href="{{ url_for('sales.invoice_view', iid=r.id) }}">#{{ r.number }}</a> · {{ r.customer }} · summaries {{ r.sums }}</p>
+{% else %}<p class="muted">None found.</p>{% endfor %}</div>
+{% endblock %}

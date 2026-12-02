@@ -16,13 +16,13 @@
     const tr = document.createElement('tr');
     tr.innerHTML =
       `<td><input name="qty" class="r" value="${esc(d.qty)}" inputmode="decimal"></td>` +
-      `<td class="c-poq"><input name="po_qty" class="r" value="${esc(d.po_qty)}" inputmode="decimal" title="Quantity the customer's PO asks for"></td>` +
       `<td><input name="unit" value="${esc(d.unit)}"></td>` +
       `<td><input name="ctn_qty" value="${esc(d.ctn_qty)}"></td>` +
       `<td><input name="code" list="itemcodes" value="${esc(d.code)}" class="code"></td>` +
       `<td><input name="description" value="${esc(d.description)}"></td>` +
       `<td><input name="price" class="r" value="${esc(d.price)}" inputmode="decimal"></td>` +
       `<td class="amt"></td>` +
+      `<td class="c-poq"><input name="po_qty" class="r" value="${esc(d.po_qty)}" inputmode="decimal" title="Quantity the customer's PO asks for"></td>` +
       `<td style="white-space:nowrap"><button type="button" class="del cp" title="Copy this line (then Paste line)" tabindex="-1" style="margin-right:2px">⧉</button><button type="button" class="del rm" title="Delete line" tabindex="-1">✕</button>` +
       `<input type="hidden" name="item_id" value="${esc(d.item_id)}"><input type="hidden" name="kind" value="${esc(d.kind || 'item')}"></td>`;
     const code = tr.querySelector('[name=code]');
@@ -37,6 +37,7 @@
         if (it.unit && !tr.querySelector('[name=unit]').value) tr.querySelector('[name=unit]').value = it.unit;
         if (it.kind === 'subtotal') { tr.querySelector('[name=qty]').value = ''; tr.querySelector('[name=price]').value = ''; }
       }
+      fillPoQty(tr);
       recalc();
     });
     tr.querySelectorAll('input').forEach(i => {
@@ -249,4 +250,24 @@
   if (!po || !grid) return;
   const sync = () => grid.classList.toggle('showpoq', !!po.value.trim() || [...grid.querySelectorAll('[name=po_qty]')].some(i => i.value.trim()));
   po.addEventListener('input', sync); sync();
+})();
+
+// the PO QTY of an item is filled in by itself when this PO (same customer, same PO number) already has it on an earlier DC
+let poMap = {};
+function fillPoQty(tr) {
+  const key = (tr.querySelector('[name=code]').value || tr.querySelector('[name=description]').value || '').trim().toUpperCase();
+  const f = tr.querySelector('[name=po_qty]');
+  if (key && f && !f.value.trim() && poMap[key]) f.value = poMap[key];
+}
+(function () {
+  const po = document.querySelector('[name=po_no]'), cust = document.getElementById('customer');
+  if (!po || !cust) return;
+  const load = () => {
+    const p = po.value.trim();
+    if (!p || !cust.value) { poMap = {}; return; }
+    fetch('/api/po-qty?customer_id=' + encodeURIComponent(cust.value) + '&po=' + encodeURIComponent(p)).then(r => r.json()).then(m => {
+      poMap = m || {}; document.querySelectorAll('#grid tbody tr').forEach(fillPoQty);
+    }).catch(() => {});
+  };
+  po.addEventListener('change', load); cust.addEventListener('change', load); load();
 })();

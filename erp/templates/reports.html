@@ -11,6 +11,7 @@
     <p><a href="{{ url_for('reports.transactions') }}">Transaction list by customer</a></p>
     <p><a href="{{ url_for('reports.phone_list') }}">Customer phone list</a> · <a href="{{ url_for('reports.contact_list') }}">Customer contact list</a></p>
     <p><a href="{{ url_for('reports.item_prices') }}">Item price list</a></p>
+    <p><a href="{{ url_for('sales.duplicates') }}">Possible duplicates (same invoice twice, bill on two summaries)</a> · <a href="{{ url_for('sales.pending_pos') }}">Pending POs</a></p>
   </div>
   <div class="card"><h3>{{ icon('trend', 16) }} Sales</h3>
     <p><a href="{{ url_for('reports.sales', by='customer') }}">Sales by customer summary</a> · <a href="{{ url_for('reports.sales_detail', by='customer') }}">detail</a></p>

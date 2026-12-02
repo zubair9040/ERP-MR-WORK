@@ -6,6 +6,7 @@
   {% if can('invoices.view') %}
   <a href="{{ url_for('sales.invoices', delivered='no') }}" class="{{ 'blue' if undel else 'ok' }}">{{ icon('truck', 20) }}<span>DCs pending to deliver<small>Invoices of the last 90 days not marked delivered</small></span><span class="cnt"><b>{{ undel }}</b></span></a>
   <a href="{{ url_for('sales.invoices', submitted='no', corp=1) }}" class="{{ 'red' if unsub else 'ok' }}">{{ icon('send', 20) }}<span>Bills not submitted<small>Corporate customers: bill not handed in yet</small></span><span class="cnt"><b>{{ unsub }}</b></span></a>
+  <a href="{{ url_for('sales.pending_pos') }}" class="{{ 'blue' if pend_pos else 'ok' }}">{{ icon('list', 20) }}<span>POs with pending items<small>{{ pend_items }} item{{ 's' if pend_items != 1 }} still to deliver</small></span><span class="cnt"><b>{{ pend_pos }}</b></span></a>
   {% else %}<a class="ok">{{ icon('check', 20) }}<span>Nothing to show<small>Your login has no invoice access</small></span></a>{% endif %}
 </div>
 {% endblock %}

@@ -156,6 +156,12 @@ def _attention(where, args, aging_rows, custs):
     if unsub and has("invoices.view"):
         out.append({"cls": "red", "icon": "send", "n": unsub, "title": "Bills not submitted",
                     "sub": "Corporate customers: bill not handed in yet", "url": url_for("sales.invoices", submitted="no", corp=1)})
+    if has("invoices.view"):
+        from .sales import pending_counts
+        pn, pi, _ = pending_counts()
+        if pn:
+            out.append({"cls": "blue", "icon": "list", "n": pn, "title": "POs with pending items",
+                        "sub": f"{pi} item{'s' if pi != 1 else ''} still to deliver", "url": url_for("sales.pending_pos")})
     if has("approve.voids"):
         from .approvals import pending_count
         pc = pending_count()
@@ -203,7 +209,9 @@ def _operator_dashboard(where, args):
     unsub = q(f"""SELECT COUNT(*) AS n FROM invoices i JOIN customers c ON c.id = i.customer_id
                   WHERE i.void = 0 AND i.submitted_on = '' AND c.bill_submit = 1 {where}""", dict(args), one=True)["n"]
     hour = datetime.now().hour
-    return render_template("dashboard_ops.html", undel=undel, unsub=unsub,
+    from .sales import pending_counts
+    pend_pos, pend_items, _ = pending_counts()
+    return render_template("dashboard_ops.html", undel=undel, unsub=unsub, pend_pos=pend_pos, pend_items=pend_items,
                            greet="Good morning" if hour < 12 else ("Good afternoon" if hour < 17 else "Good evening"))
 
 

@@ -645,3 +645,25 @@ def test_pending_po_second_dc_for_the_rest(app):
     assert "ART-1500" in form and '"qty": "300"' in form.replace("'", '"') or "300" in form
     post("300", "1500")
     assert "ART-1500" not in admin.get("/pending-pos").text
+
+
+def test_pending_on_dashboard_tag_autofill_and_duplicate_warning(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 0 AND c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+
+    def post(qty, po_qty, po="DUP-9"):
+        return admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-11-05", "po_no": po,
+                                                 "code": [it], "qty": [qty], "po_qty": [po_qty], "price": ["10"], "unit": [""], "ctn_qty": [""],
+                                                 "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "0"}, follow_redirects=True)
+    post("100", "500")
+    assert "POs with pending items" in admin.get("/").text
+    assert "Pending items" in admin.get("/invoices").text
+    j = admin.get(f"/api/po-qty?customer_id={c['id']}&po=DUP-9").get_json()
+    assert j[it.upper()] == 500
+    r = post("100", "500")                                        # the very same DC again
+    assert "looks the same as invoice" in r.text
+    r = post("50", "500")                                         # a different quantity is a normal second DC
+    assert "looks the same" not in r.text
+    assert "DUP-9" in admin.get("/duplicates").text
