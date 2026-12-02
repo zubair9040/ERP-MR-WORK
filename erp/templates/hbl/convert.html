@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Convert open summaries{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px">
+  <h3>Convert the open HBL summaries into DC invoices</h3>
+  <p class="muted">Today each open HBL summary is one amount. This turns each one into the real invoices: one per DC, with its items, the PO batch, the summary number and the old invoice / DC numbers. {{ waiting }} summaries are waiting.</p>
+  {% if not plan %}
+  <form method="post" enctype="multipart/form-data">{{ csrf_field() }}<input type="hidden" name="step" value="preview">
+    <label>HBL_DC_ITEMS.xlsx<input type="file" name="file" accept=".xlsx,.xlsm" required></label>
+    <button class="btn" onclick="this.textContent='Checking, please wait...'">Check first (nothing is changed yet)</button>
+  </form>
+  {% endif %}
+</div>
+{% if plan %}
+{% set tot_old = plan|sum(attribute='old') %}{% set tot_new = plan|sum(attribute='new') %}
+<div class="card" style="margin-top:14px">
+  <p><b>{{ plan|length }}</b> summaries · <b>{{ plan|sum(attribute='dcs') }}</b> DC invoices ({{ plan|sum(attribute='with_items') }} with items, {{ plan|sum(attribute='plain') }} amount only) · you are owed {{ tot_old|money }} now; the new invoices add up to {{ tot_new|money }}, of which {{ plan|sum(attribute='paid')|money }} was already paid.</p>
+  {% set bad = plan|selectattr('problem')|list %}
+  {% if bad %}<p class="err">{{ bad|length }} summaries will be left as they are (see below).</p>{% endif %}
+  <form method="post">{{ csrf_field() }}<input type="hidden" name="step" value="apply"><input type="hidden" name="token" value="{{ token }}">
+    <button class="btn" onclick="return confirm('Convert now? The summary-level invoices are replaced by the DC invoices.')">Convert now</button>
+    <a class="btn light" href="{{ url_for('hbl.convert') }}">Cancel</a></form>
+</div>
+<div class="tablewrap"><table>
+<tr><th>Summary</th><th class="n">DCs</th><th class="n">With items</th><th class="n">Amount only</th><th class="n">Old amount</th><th class="n">Already paid</th><th class="n">New amount</th><th class="n">Difference</th><th></th></tr>
+{% for r in plan %}<tr><td>{{ r.sno }}</td><td class="n">{{ r.dcs }}</td><td class="n">{{ r.with_items }}</td><td class="n">{{ r.plain }}</td>
+<td class="n">{{ r.old|money }}</td><td class="n">{{ r.paid|money if r.paid else "" }}</td><td class="n">{{ r.new|money }}</td>
+<td class="n" {% if r.diff|abs > 5000 %}style="color:#b91c1c"{% endif %}>{{ r.diff|money }}</td><td>{{ r.problem }}{% if r.skipped %} {{ r.skipped }} DC already in the ERP{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}

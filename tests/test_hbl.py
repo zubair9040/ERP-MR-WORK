@@ -382,3 +382,65 @@ def test_item_movement_report(app):
     assert "Jan 2025" in admin.get("/hbl/item-report?from=2023-01-01&to=2026-06-30&view=months").text
     x_ = admin.get("/hbl/item-report?from=2023-01-01&to=2026-06-30&export=xlsx")
     assert x_.status_code == 200 and x_.data[:2] == b"PK"
+
+
+def _dc_items_xlsx():
+    import io
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "DC_LINES"
+    ws.append(["DC NO", "PO NO", "SE CODE", "ITEM", "UNIT", "QTY", "PRICE", "TAX"])
+    ws.append([700, "48466-1", "SE00000081", "BALL PEN BLUE", "PCS", 50, 8.94, 0.18])
+    ws.append([700, "48466-1", "SE00000085", "BALL PEN COUNTER SPRING", "PCS", 10, 31.29, 0.18])
+    ws.append([702, "48466-2", "SE00000087", "BALL PEN BLACK", "PCS", 5, 100, 0.18])
+    b = io.BytesIO()
+    wb.save(b)
+    b.seek(0)
+    return b
+
+
+def test_convert_open_summaries_into_dc_invoices(app, tmp_path):
+    cust = _setup(app)
+    admin = _client(app)
+    t = _csrf(admin)
+    admin.post("/hbl/history/upload", data={"_csrf": t, "master": (_master_xlsx(), "m.xlsx")}, content_type="multipart/form-data")
+    with app.app_context():
+        c = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
+        x("DELETE FROM invoices WHERE number IN (100, 101, 1700, 1701, 1702) AND company_id = ?", (c,))
+        x("DELETE FROM invoices WHERE notes = 'Imported (balance brought forward)' AND company_id = ?", (c,))
+        x("DELETE FROM invoices WHERE id IN (SELECT invoice_id FROM hbl_dcs WHERE dc_no IN (700, 701, 702))")
+        x("DELETE FROM hbl_dcs WHERE dc_no IN (700, 701, 702)")
+        x("DELETE FROM bill_summaries WHERE number IN (100, 101) AND company_id = ?", (c,))
+        x("DELETE FROM payments WHERE reference LIKE 'HBL summary %'")
+        for n, amt in ((100, 5300), (101, 59000)):         # 100 was paid 1,127 of 1,180 (short): 53 is still owed
+            iid = x("INSERT INTO invoices (number, date, due_date, customer_id, notes, subtotal, total, company_id) VALUES (?,?,?,?,?,?,?,?)",
+                    (n, "2026-11-01", "2026-11-01", cust, "Imported (balance brought forward)", amt, amt, c))
+            x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', ?, NULL, ?, ?, 'item', 1)",
+              (iid, f"HBL summary {n}, PO 48466-x, 2 bills", amt, amt))
+        commit()
+    with app.app_context():
+        from erp.ledger import balance
+        before = balance(cust)
+    r = admin.post("/hbl/convert", data={"_csrf": t, "step": "preview", "file": (_dc_items_xlsx(), "i.xlsx")}, content_type="multipart/form-data")
+    assert r.status_code == 200 and "2</b> summaries" in r.text and "3</b> DC invoices" in r.text
+    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    r = admin.post("/hbl/convert", data={"_csrf": t, "step": "apply", "token": token}, follow_redirects=True)
+    assert "Converted 2 summaries into 3 DC invoices" in r.text
+    with app.app_context():
+        assert not q("SELECT 1 FROM invoices WHERE number IN (100, 101) AND company_id = ?", (c,))
+        i1 = q("SELECT i.*, d.dc_no FROM invoices i JOIN hbl_dcs d ON d.invoice_id = i.id WHERE i.number = 1700 AND i.company_id = ?", (c,), one=True)
+        assert i1["dc_no"] == 700 and i1["po_no"] == "48466-1" and i1["submitted_on"]
+        assert i1["total"] == 59000                                   # always the amount billed in the old record
+        assert q("SELECT COUNT(*) AS n FROM invoice_lines WHERE invoice_id = ?", (i1["id"],), one=True)["n"] == 3    # 2 items + the adjustment line
+        i2 = q("SELECT total FROM invoices WHERE number = 1701 AND company_id = ?", (c,), one=True)
+        assert i2["total"] == 59000                                   # no items known: the amount of the old record
+        s = q("SELECT COUNT(*) AS n FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id WHERE s.number = 100 AND s.company_id = ?", (c,), one=True)
+        assert s["n"] == 2
+        from erp.ledger import balance
+        assert balance(cust) == before                                # what you are still owed did not change
+        pay = q("SELECT amount FROM payments WHERE reference = 'HBL summary 100' AND customer_id = ?", (cust,), one=True)
+        assert pay["amount"] == 112700
+        assert q("SELECT SUM(amount) AS s FROM payment_allocations WHERE payment_id = (SELECT id FROM payments WHERE reference = 'HBL summary 100')", one=True)["s"] == 112700
+    again = admin.post("/hbl/convert", data={"_csrf": t, "step": "preview", "file": (_dc_items_xlsx(), "i.xlsx")}, content_type="multipart/form-data")
+    assert "0</b> summaries" in again.text or "summaries are waiting" in again.text

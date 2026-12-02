@@ -476,6 +476,48 @@ def item_report():
                            show=show, qtxt=a.get("q", ""), months=stale, have=have, nlines=len(rows), hist_to=hist_to)
 
 
+@bp.route("/convert", methods=["GET", "POST"])
+def convert():
+    """Admin only: turn the summary-level open invoices into one invoice per DC with the real items (preview first, then confirm)."""
+    import os
+    import secrets
+    from flask import current_app
+    from . import hblconvert
+    company = co() or abort(404)
+    folder = os.path.join(current_app.config["DATA_DIR"], "imports")
+    os.makedirs(folder, exist_ok=True)
+    pl, token, err = None, "", ""
+    if request.method == "POST":
+        step = request.form.get("step", "preview")
+        if step == "apply":
+            token = "".join(ch for ch in request.form.get("token", "") if ch.isalnum())
+            path = os.path.join(folder, f"conv_{token}.xlsx")
+            if not os.path.exists(path):
+                flash("That upload has expired. Please upload the file again.", "err")
+                return redirect(url_for("hbl.convert"))
+            try:
+                done, made, notes = hblconvert.apply(company["id"], hblconvert.read_items(path))
+            finally:
+                os.remove(path)
+            flash(f"Converted {done} summaries into {made:,} DC invoices with their items." + (" " + " ".join(notes[:5]) if notes else ""), "ok")
+            return redirect(url_for("hbl.convert"))
+        f = request.files.get("file")
+        if not f or not f.filename.lower().endswith((".xlsx", ".xlsm")):
+            flash("Choose the HBL_DC_ITEMS.xlsx file.", "err")
+            return redirect(url_for("hbl.convert"))
+        token = secrets.token_hex(8)
+        path = os.path.join(folder, f"conv_{token}.xlsx")
+        f.save(path)
+        try:
+            pl = hblconvert.plan(company["id"], hblconvert.read_items(path))
+        except ValueError as e:
+            os.remove(path)
+            flash(str(e), "err")
+            return redirect(url_for("hbl.convert"))
+    waiting = len(hblconvert.open_summary_invoices(company["id"]))
+    return render_template("hbl/convert.html", plan=pl, token=token, waiting=waiting)
+
+
 @bp.route("/history")
 def history():
     company = co()
