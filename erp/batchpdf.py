@@ -179,10 +179,9 @@ class Doc:
             self.qr(RM - 25, 8, 25, qr)
             right = RM - 28
         self.text(right, 9, title, "Helvetica-Bold", 19, "r", color=self.accent)
-        if number != "":
-            self.text(right, 19.5, f"No. {number}", "Helvetica-Bold", 11, "r")
-        if date:
-            self.text(right, 25.3, date, "Helvetica-Bold", 10.5, "r")
+        if date:                              # the date goes on the left, in bold, just above the bill (not next to the QR code)
+            self.text(LM, 41.2, "Date:", "Helvetica", 9, color=SOFT)
+            self.text(LM + 9, 40.8, date, "Helvetica-Bold", 10.5)
         self.hline(LM, RM, 39, 1.2, self.accent)
 
     def qr(self, xmm, ytop, size_mm, url, caption=""):
@@ -351,14 +350,14 @@ def bill_pages(doc, d):
     widths = [9, 42, 7, 9, 12, 7, 10, 13]
     head = ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT\nEXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL AMOUNT\nINCLS TAX"]
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 8)
-    top = 76
+    top = 84
     pages = _pack(rh, 232 - top - hh, 280 - 44 - hh, 8)
     url = track_url(inv["company_id"], inv["number"])
     for pn, idx in enumerate(pages, 1):
-        doc.header("BILL", inv["number"], _dmy(inv["date"]), url)
-        lh = doc.party(43, "BILL TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"])
-        rh_ = doc.keybox(43, [("DATE", _dmy(inv["date"])), ("INVOICE #", inv["number"]), ("DC #", d["dc"]), ("PO #", _po_for_bill(doc, d)), ("REQ #", d["req"]), ("BR. CODE #", d["cc"])], bold_first=True)
-        y = doc.table(_after_info(doc, 43, lh, rh_) if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
+        doc.header("INVOICE", inv["number"], _dmy(inv["date"]), url)
+        lh = doc.party(48, "BILL TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"])
+        rh_ = doc.keybox(48, [("DATE", _dmy(inv["date"])), ("INVOICE #", inv["number"]), ("DC #", d["dc"]), ("PO #", _po_for_bill(doc, d)), ("REQ #", d["req"]), ("BR. CODE #", d["cc"])], bold_first=True)
+        y = doc.table(_after_info(doc, 48, lh, rh_) if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
         if pn == len(pages):
             ex, gst, net = inv["subtotal"], inv["tax"], inv["total"]
             cx = centers(widths)
@@ -376,14 +375,14 @@ def dc_pages(doc, d):
     rows = [[f"{l['qty']:g}" if l["qty"] is not None else "", l["unit"] or "", l["description"] or "", l["hcode"] or ""] for l in d["lines"] if l["percent"] is None]
     widths, head = [9, 9, 60, 22], ["DENO", "UNIT", "NAME OF ITEMS", "EXP CODE"]
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 4)
-    top = 76
+    top = 84
     pages = _pack(rh, 262 - top - hh, 262 - 44 - hh, 0)
     url = track_url(inv["company_id"], inv["number"])
     for pn, idx in enumerate(pages, 1):
         doc.header("DELIVERY CHALLAN", d["dc"], _dmy(inv["date"]), url)
-        lh = doc.party(43, "DELIVER TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"])
-        rh_ = doc.keybox(43, [("DATE", _dmy(inv["date"])), ("DC #", d["dc"]), ("INVOICE #", inv["number"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH / COST CODE", d["cc"])], bold_first=True)
-        doc.table(_after_info(doc, 43, lh, rh_) if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "c", "l", "l"], bold_cols=(0, 2, 3))
+        lh = doc.party(48, "DELIVER TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"])
+        rh_ = doc.keybox(48, [("DATE", _dmy(inv["date"])), ("DC #", d["dc"]), ("INVOICE #", inv["number"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH / COST CODE", d["cc"])], bold_first=True)
+        doc.table(_after_info(doc, 48, lh, rh_) if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "c", "l", "l"], bold_cols=(0, 2, 3))
         for lab, x0, wline in (("COURIER ID", LM, 40), ("Parcel Count", 82, 24), ("Dispatch Date", 148, 36)):
             doc.text(x0, 268, lab, "Helvetica-Bold", 7.5, color=doc.accent)
             doc.hline(x0 + doc.c.stringWidth(lab, "Helvetica-Bold", 7.5) / mm + 1.5, x0 + doc.c.stringWidth(lab, "Helvetica-Bold", 7.5) / mm + 1.5 + wline, 271.5, 0.6)
@@ -405,16 +404,16 @@ def summary_pages(doc, items, title_no=""):
     widths = [4, 6, 6.5, 8, 7, 10, 24, 9, 9, 8.5, 9.5]
     head = ["SR.\nNO.", "BR. /\nCOST\nCODE", "DC NO.", "INVOICE\nNO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED\nAMOUNT", "AMOUNT\nWITHOUT\nGST", "GST\nAMOUNT", "NET\nAMOUNT"]
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 11, fonts=(6.5, 8))
-    pages = _pack(rh, 280 - 72 - hh, 280 - 44 - hh, 10)
+    pages = _pack(rh, 280 - 77 - hh, 280 - 44 - hh, 10)
     names = _names(items)
     pos = ", ".join(sorted({d["po"] for d in items if d["po"]}))
     for pn, idx in enumerate(pages, 1):
         doc.header("SUMMARY", title_no, _dmy(items[0]["inv"]["date"]))
-        doc.rect(LM, 43, 112, 14, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
-        doc.text(LM + 3.5, 45, "SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
-        doc.text(LM + 3.5, 49.5, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
-        doc.keybox(43, [("SUMMARY NO", title_no), ("DATED", _dmy(items[0]["inv"]["date"])), ("BILLS", len(items))], width=70)
-        y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "c", "c", "c", "c", "c", "l", "c", "c", "c", "c"], fonts=(6.5, 8))
+        doc.rect(LM, 48, 112, 14, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
+        doc.text(LM + 3.5, 50, "SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
+        doc.text(LM + 3.5, 54.5, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
+        doc.keybox(48, [("SUMMARY NO", title_no), ("DATE", _dmy(items[0]["inv"]["date"])), ("INVOICES", len(items))], width=70)
+        y = doc.table(68 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "c", "c", "c", "c", "c", "l", "c", "c", "c", "c"], fonts=(6.5, 8))
         if pn == len(pages):
             cx = centers(widths)
             doc.rect(LM, y + 1.5, RM - LM, 6.5, fill=doc.tint, stroke=doc.accent, width=0.6)
@@ -448,15 +447,15 @@ def item_pages(doc, items, ref=""):
     widths = [7, 38, 7, 9, 11, 7, 10, 12, 12]
     head = ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT\nEXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL\nAMOUNT INCLS\nTAX", "COST CODE"]
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 9)
-    pages = _pack(rh, 232 - 63 - hh, 280 - 44 - hh, 8)
+    pages = _pack(rh, 232 - 78 - hh, 280 - 44 - hh, 8)
     names = _names(items)
     for pn, idx in enumerate(pages, 1):
         doc.header("ITEM SUMMARY", ref, _dmy(items[0]["inv"]["date"]))
-        doc.rect(LM, 43, 112, 14, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
-        doc.text(LM + 3.5, 45, "ITEM SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
-        doc.text(LM + 3.5, 49.5, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
-        doc.keybox(43, [("ITEM SUMMARY #", ref), ("PO #", ", ".join(sorted({d["po"] for d in items if d["po"]}))[:30]), ("INVOICES", len(items))], width=70)
-        y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
+        doc.rect(LM, 48, 112, 14, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
+        doc.text(LM + 3.5, 50, "ITEM SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
+        doc.text(LM + 3.5, 54.5, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
+        doc.keybox(48, [("DATE", _dmy(items[0]["inv"]["date"])), ("ITEM SUMMARY #", ref), ("PO #", ", ".join(sorted({d["po"] for d in items if d["po"]}))[:30]), ("INVOICES", len(items))], width=70)
+        y = doc.table(74 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
         if pn == len(pages):
             cx = centers(widths)
             doc.text(cx[3], y + 1.5, "TOTAL", "Helvetica-Bold", 8.5, "c", color=doc.accent)
