@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Forgot password</title>
+<style>body{margin:0;font-family:Inter,"Segoe UI",system-ui,Arial,sans-serif;background:#f3f4fb;color:#1e1b4b;padding:24px}
+.c{max-width:720px;margin:0 auto;background:#fff;border-radius:18px;padding:30px 34px;box-shadow:0 20px 50px -20px rgba(30,27,75,.35)}
+h1{margin:0 0 6px;color:#4f46e5;font-size:26px}h2{font-size:16px;margin:22px 0 6px}li{margin:5px 0;line-height:1.5}code,pre{background:#f3f4fb;border-radius:6px;padding:2px 7px;font-size:13.5px}
+pre{padding:10px 14px;display:block;line-height:1.6}a{color:#4f46e5;font-weight:600}</style></head><body><div class="c">
+<h1>Forgot your password?</h1><p>Pick the one that fits you.</p>
+<h2>1. You are a staff member</h2>
+<p>Ask your <b>admin</b>. In the ERP the admin opens <b>Users</b>, clicks your name and types a new password in the "New password" box.</p>
+<h2>2. You are the admin and you cannot get in</h2>
+<ol><li>On the NAS open <b>File Station</b> and go to the ERP <code>data</code> folder (the one that holds the database and the backups folder).</li>
+<li>Make a new text file there named exactly <code>RESET_PASSWORD.txt</code> with <b>two lines</b>: first your username, then the new password (8 or more characters):
+<pre>admin
+MyNewPassword2026</pre></li>
+<li>Open the login page again (press F5). The password is changed and the file deletes itself. Then sign in with the new password.</li></ol>
+<p>This only works for someone who can open the NAS data folder, so keep your NAS admin login safe.</p>
+<h2>3. Another way, with the terminal</h2>
+<p>Container Manager → Container → erp → Details → Terminal → Create, then type:</p>
+<pre>cd /app &amp;&amp; python manage.py reset-password admin MyNewPassword2026</pre>
+<h2>Tip</h2>
+<p>Make a <b>second admin</b> login for yourself (Users → add, role Admin). Then if one password is lost, the other can reset it.</p>
+<p>Locked out after wrong tries? Wait 10 minutes, or use method 2: it also unlocks the login.</p>
+<p><a href="{{ url_for('core.login') }}">← Back to sign in</a></p></div></body></html>

@@ -174,7 +174,7 @@ def role_name(user=None):
 
 
 # Which permission each page needs. (endpoint, method) or endpoint -> permission; a tuple means "any of these".
-OPEN = {"core.login", "core.setup", "core.logout", "core.change_password", "static", "co.switch", "core.settings_image", "co.logo",
+OPEN = {"core.login", "core.forgot", "core.setup", "core.logout", "core.change_password", "static", "co.switch", "core.settings_image", "co.logo",
         "core.dashboard", "core.home_for_user",
         "team.ping", "team.chat", "team.chat_messages", "team.chat_send", "team.tasks", "team.task_new", "team.task_view",
         "team.task_status", "team.task_comment"}

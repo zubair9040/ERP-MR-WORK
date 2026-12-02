@@ -80,3 +80,35 @@ def test_backup_button_zip_page_and_daily_email(app, tmp_path):
     t = re.search(r'name="_csrf" value="([^"]+)"', rep.get("/login").text).group(1)
     rep.post("/login", data={"username": "rizwan", "password": "rizwan123", "_csrf": t})
     assert rep.get("/backup/download").status_code in (302, 403)
+
+
+def test_forgotten_admin_password_can_be_reset_with_a_file_in_the_data_folder(app):
+    import os
+    import re
+
+    from erp.core import RESET_FILE
+    c = app.test_client()
+    page = c.get("/forgot")
+    assert page.status_code == 200 and "RESET_PASSWORD.txt" in page.text and "reset-password" in page.text
+    assert "Forgot password?" in c.get("/login").text
+    path = os.path.join(app.config["DATA_DIR"], RESET_FILE)
+
+    def login_ok(user, pw):
+        cc = app.test_client()
+        t = re.search(r'name="_csrf" value="([^"]+)"', cc.get("/login").text).group(1)
+        return cc.post("/login", data={"username": user, "password": pw, "_csrf": t}).status_code == 302
+
+    # bad files change nothing and are deleted
+    for text in ("admin\nshort", "nobody\nLongEnough2026", "onlyonelineLongEnough"):
+        open(path, "w").write(text)
+        r = c.get("/login")
+        assert "ignored" in r.text and not os.path.exists(path)
+    assert login_ok("admin", "admin12345")
+    # a good file sets the password, unlocks the login and removes itself
+    open(path, "w", encoding="utf-8").write("admin\nBrandNew2026pass\n")
+    r = c.get("/login")
+    assert "was changed" in r.text and not os.path.exists(path)
+    assert login_ok("admin", "BrandNew2026pass") and not login_ok("admin", "admin12345")
+    open(path, "w").write("admin\nadmin12345\n")
+    c.get("/login")                                            # put the demo password back for the other tests
+    assert login_ok("admin", "admin12345")

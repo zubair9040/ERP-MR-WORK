@@ -42,10 +42,51 @@ def setup():
     return render_template("setup.html")
 
 
+RESET_FILE = "RESET_PASSWORD.txt"
+
+
+def _apply_reset_file():
+    """The way back in when the admin forgets the password: put a text file RESET_PASSWORD.txt in the data folder with two lines (the username, then
+    the new password). The next time the login page opens, that password is set and the file is deleted."""
+    path = os.path.join(current_app.config["DATA_DIR"], RESET_FILE)
+    if not os.path.exists(path):
+        return
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            lines = [ln.strip() for ln in fh.read().splitlines() if ln.strip()]
+    finally:
+        try:
+            os.remove(path)               # the password is in plain text: never leave the file lying around
+        except OSError:
+            pass
+    if len(lines) < 2:
+        flash("Password reset file ignored: it needs two lines, the username and then the new password.", "err")
+        return
+    uname, pw = lines[0], lines[1]
+    u = q("SELECT id FROM users WHERE username = ? COLLATE NOCASE", (uname,), one=True)
+    if not u:
+        flash(f"Password reset file ignored: there is no user named '{uname}'.", "err")
+    elif len(pw) < 8:
+        flash("Password reset file ignored: the new password must be at least 8 characters.", "err")
+    else:
+        x("UPDATE users SET password_hash = ?, active = 1 WHERE id = ?", (generate_password_hash(pw), u["id"]))
+        x("INSERT INTO audit_log (at, user_name, ip, method, endpoint, path, status, detail) VALUES (?,?,?,?,?,?,?,?)",
+          (now(), uname, request.remote_addr or "", "FILE", "core.password_reset_file", "/login", 200, "password reset with RESET_PASSWORD.txt"))
+        commit()
+        login_ok(uname)
+        flash(f"The password for '{uname}' was changed. Sign in with the new one.", "err")
+
+
+@bp.route("/forgot")
+def forgot():
+    return render_template("forgot.html")
+
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if not q("SELECT 1 FROM users LIMIT 1"):
         return redirect(url_for("core.setup"))
+    _apply_reset_file()
     if request.method == "POST":
         uname = request.form.get("username", "").strip()
         if login_locked(uname):

@@ -42,7 +42,7 @@ def create_app(test_config=None):
         from .backup import start_auto_backup
         start_auto_backup(app)
 
-    open_endpoints = {"core.login", "core.setup", "static", "pwa_manifest", "pwa_sw", "pwa_icon"}
+    open_endpoints = {"core.login", "core.forgot", "core.setup", "static", "pwa_manifest", "pwa_sw", "pwa_icon"}
 
     @app.before_request
     def before():
@@ -97,7 +97,7 @@ def create_app(test_config=None):
         buf.seek(0)
         return send_file(buf, mimetype="image/png", max_age=3600)
 
-    SKIP_AUDIT = {"static", "core.login"}
+    SKIP_AUDIT = {"static", "core.login", "core.forgot"}
 
     @app.after_request
     def audit(resp):
