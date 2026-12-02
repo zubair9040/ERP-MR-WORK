@@ -1,17 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
+{% macro sv(v) %}<span class="sv" data-v="{{ v }}">••••••</span>{% endmacro %}
 <div class="hello">
   <div><h2>{{ greet }}, {{ g.user.name.split()[0] }} 👋</h2><p>Here's how {{ cur_company().name if cur_company() else S.company_name }} is doing today.</p></div>
   <span class="muted">{{ today|d }}</span>
 </div>
 
 <div class="card recv-hero">
-  <div class="rh-main"><div class="k">{{ icon('users', 18) }} Total receivable from customers <span class="muted">· today</span></div>
-    <div class="v"><small>{{ cur }}</small>{{ receivable|money }}</div>
-    <div class="muted">{{ customers_count }} customers owe you · {{ overdue|money }} is past its due date · <a href="{{ url_for('reports.aging') }}">Aging</a> · <a href="{{ url_for('sales.customers', due=1) }}">Who owes</a></div></div>
-  {% if recv_split %}<div class="rh-split">{% for r in recv_split %}<span><i style="background:{{ r.color }}"></i>{{ r.name }}<b>{{ r.amt|money }}</b></span>{% endfor %}</div>{% endif %}
-  {% for h in hbl_cards %}<a class="rh-hbl" href="{{ url_for('sales.invoices', q=h.customer, status='open') }}"><b>HBL</b> {{ h.customer }}: <b>{{ cur }} {{ h.balance|money }}</b>
+  <div class="rh-main"><div class="k">{{ icon('users', 18) }} Total receivable from customers <span class="muted">· today</span>
+      <button type="button" class="eye" id="eyebtn" title="Show / hide the amounts" aria-label="Show or hide the receivable amounts">{{ icon('eye', 18) }}</button></div>
+    <div class="v"><small>{{ cur }}</small>{{ sv(receivable|money) }}</div>
+    <div class="muted">{{ customers_count }} customers owe you · {{ sv(overdue|money) }} is past its due date · <a href="{{ url_for('reports.aging') }}">Aging</a> · <a href="{{ url_for('sales.customers', due=1) }}">Who owes</a></div></div>
+  {% if recv_split %}<div class="rh-split">{% for r in recv_split %}<span><i style="background:{{ r.color }}"></i>{{ r.name }}<b>{{ sv(r.amt|money) }}</b></span>{% endfor %}</div>{% endif %}
+  {% for h in hbl_cards %}<a class="rh-hbl" href="{{ url_for('sales.invoices', q=h.customer, status='open') }}"><b>HBL</b> {{ h.customer }}: <b>{{ cur }} {{ sv(h.balance|money) }}</b>
     {% if h.n %}· {{ h.n }} open summaries / bills{% if h.oldest %}, oldest {{ h.oldest|d }}{% endif %}{% endif %} →</a>{% endfor %}
 </div>
 
@@ -59,8 +61,8 @@
   {% endif %}
   <div class="stat">
     <div class="k"><span class="chip">{{ icon('users', 16) }}</span> Receivable <span class="muted">today</span></div>
-    <div class="v"><small>{{ cur }}</small>{{ receivable|money }}</div>
-    <div class="muted">{{ customers_count }} customers · {{ overdue|money }} overdue · <a href="{{ url_for('reports.aging') }}">Aging</a></div>
+    <div class="v"><small>{{ cur }}</small>{{ sv(receivable|money) }}</div>
+    <div class="muted">{{ customers_count }} customers · {{ sv(overdue|money) }} overdue · <a href="{{ url_for('reports.aging') }}">Aging</a></div>
   </div>
   {% if K %}
   <div class="stat">
@@ -156,4 +158,14 @@
     {% else %}<p class="muted">No payments yet.</p>{% endfor %}
   </div>
 </div>
+<script>
+(function () {
+  const sv = document.querySelectorAll('.sv'), btn = document.getElementById('eyebtn');
+  let shown = false;
+  function paint() { sv.forEach(e => { e.textContent = shown ? e.dataset.v : '\u2022\u2022\u2022\u2022\u2022\u2022'; }); if (btn) btn.classList.toggle('on', shown); }
+  if (btn) btn.addEventListener('click', () => { shown = !shown; paint(); });
+  document.querySelectorAll('.stat .sv').forEach(e => e.addEventListener('click', () => { shown = !shown; paint(); }));
+  paint();
+})();
+</script>
 {% endblock %}

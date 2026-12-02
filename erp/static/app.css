@@ -569,3 +569,7 @@ tr.subtot td { font-weight: 700; background: var(--head-bg, #f6f7fb) }
 .rh-split { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px }
 .rh-split span { display: inline-flex; gap: 6px; align-items: center } .rh-split i { width: 10px; height: 10px; border-radius: 50% } .rh-split b { margin-left: 4px }
 .rh-hbl { flex-basis: 100%; padding: 8px 12px; border-radius: 8px; background: rgba(37,99,235,.08); text-decoration: none !important; color: inherit }
+
+.eye { border: 0; background: transparent; cursor: pointer; padding: 2px 6px; border-radius: 6px; color: var(--muted); display: inline-flex; align-items: center }
+.eye:hover, .eye.on { color: var(--accent); background: rgba(99,102,241,.12) }
+.sv { cursor: pointer }

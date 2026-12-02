@@ -29,6 +29,7 @@ AREAS = [
                  ("reports.costs", "See costs, stock value & profit")]),
     ("Admin", [("approve.voids", "Approve void / delete requests (others must ask)"), ("admin.users", "Users & roles"), ("admin.settings", "Settings, companies, print designer, sales reps"),
                ("admin.import", "Import data")]),
+    ("Dashboard", [("dashboard.full", "See the full dashboard (sales, receivable, charts). Without it only the work to do shows: DCs to deliver and bills to submit")]),
     ("Team", [("team.time", "See the staff active-time report"), ("tasks.assign", "Assign tasks to others and see everyone's tasks")]),
     ("Limits", [("scope.own_customers", "Only their own customers (sales rep login)")]),
 ]
@@ -94,6 +95,10 @@ def seed(con):
         con.execute("INSERT INTO roles (name, description, perms, builtin, sort) VALUES (?,?,?,1,50)",
                     ("Distributor (HBL billing)", "For a local distributor: PO batch billing and the HBL PO pack for its own company only. Lock the login to its company on the user screen.",
                      json.dumps(sorted(["customers.view", "invoices.view", "invoices.edit"]))))
+    if not con.execute("SELECT 1 FROM roles WHERE name = 'Computer operator'").fetchone():
+        con.execute("INSERT INTO roles (name, description, perms, builtin, sort) VALUES (?,?,?,1,51)",
+                    ("Computer operator", "Makes invoices and delivery challans, marks them delivered and bills submitted. No dashboard figures: only the work to do (DCs pending delivery, bills not submitted).",
+                     json.dumps(sorted(["customers.view", "invoices.view", "invoices.create", "invoices.edit", "items.view", "orders.view"]))))
     for legacy, name in LEGACY.items():
         rid = con.execute("SELECT id FROM roles WHERE name = ?", (name,)).fetchone()
         if rid:
@@ -102,6 +107,7 @@ def seed(con):
 
 NEW_GRANTS = {  # role name -> permissions added once (Admin gets everything automatically)
     "team_v1": {"Full Access": ["tasks.assign"]},
+    "dashboard_v1": "ALL",                              # everybody who had the dashboard keeps it; only new slim roles lack it
     "quotes_orders_v1": {
         "Full Access": ["quotes.view", "quotes.create", "quotes.void", "orders.view", "orders.create", "orders.approve", "orders.price"],
         "Accountant": ["quotes.view", "quotes.create", "quotes.void", "orders.view", "orders.approve", "orders.price"],
@@ -117,6 +123,11 @@ def _grant_new(con):
     for key, grants in NEW_GRANTS.items():
         done = con.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
         if done:
+            continue
+        if grants == "ALL":
+            for r in con.execute("SELECT id, perms FROM roles").fetchall():
+                con.execute("UPDATE roles SET perms = ? WHERE id = ?", (json.dumps(sorted(set(json.loads(r[1])) | {"dashboard.full"})), r[0]))
+            con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')", (key,))
             continue
         for name, add in grants.items():
             r = con.execute("SELECT id, perms FROM roles WHERE name = ?", (name,)).fetchone()

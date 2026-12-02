@@ -107,3 +107,29 @@ def test_locked_user_cannot_be_made_admin(app):
     assert b"have an admin role" in r.data
     with app.app_context():
         assert not q("SELECT 1 FROM users WHERE username = 'x-locked'")
+
+
+def test_computer_operator_sees_only_the_work_to_do_and_amounts_are_hidden_by_default(app):
+    import re
+
+    from erp.db import commit, q, x
+    with app.app_context():
+        role = q("SELECT id, perms FROM roles WHERE name = 'Computer operator'", one=True)
+        assert role and "dashboard.full" not in role["perms"] and "invoices.edit" in role["perms"]
+        from werkzeug.security import generate_password_hash
+        x("DELETE FROM users WHERE username = 'op1'")
+        x("INSERT INTO users (username, name, password_hash, role, active, role_id) VALUES ('op1', 'Op One', ?, 'rep', 1, ?)",
+          (generate_password_hash("opop12345"), role["id"]))
+        commit()
+    c = app.test_client()
+    t = re.search(r'name="_csrf" value="([^"]+)"', c.get("/login").text).group(1)
+    assert c.post("/login", data={"username": "op1", "password": "opop12345", "_csrf": t}).status_code == 302
+    html = c.get("/").text
+    assert "DCs pending to deliver" in html and "Bills not submitted" in html
+    assert "Total receivable" not in html and "Sales vs payments" not in html and "Quick actions" not in html
+    # the admin's dashboard hides the receivable until the eye is clicked
+    a = app.test_client()
+    t = re.search(r'name="_csrf" value="([^"]+)"', a.get("/login").text).group(1)
+    a.post("/login", data={"username": "admin", "password": "admin12345", "_csrf": t})
+    full = a.get("/").text
+    assert 'id="eyebtn"' in full and 'class="sv" data-v=' in full and "Sales vs payments" in full
