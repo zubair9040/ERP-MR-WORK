@@ -42,11 +42,9 @@ def editor():
     inherited = None
     if not row and co:
         inherited = _row(doc, None)
-    layout = json.loads(row["layout"]) if row else (json.loads(inherited["layout"]) if inherited else preset("modern", doc))
-    if layout.get("engine") == "pack":
-        from flask import flash, redirect, url_for
-        flash("The HBL pack style is made by the system and is not edited in the designer. Pick another style on Print templates to design it yourself.", "info")
-        return redirect(url_for("pd.templates"))
+    layout = json.loads(row["layout"]) if row else (json.loads(inherited["layout"]) if inherited else preset("pack" if doc in ("invoice", "dc") else "modern", doc, None))
+    if layout.get("engine") == "pack" and not layout.get("elements"):
+        layout = preset("pack", doc)                      # the pack style as editable boxes
     from .companies import get_company
     co_row = get_company(co) if co else None
     sample = sample_values(doc, co)
@@ -55,7 +53,7 @@ def editor():
         "doc": doc, "co": co or 0, "layout": layout, "presets": presets(doc, co_row), "fields": FIELDS[doc], "columns": COLUMNS[doc],
         "totalRows": TOTAL_ROWS[doc], "sample": {"fields": sample["fields"], "items": sample["items"][:30], "totals": sample["totals"]},
         "images": imgs, "fonts": font_families(), "accent": sample.get("accent") or "#4f46e5",
-        "presetNames": PRESET_NAMES,
+        "presetNames": PRESET_NAMES, "engine": layout.get("engine") or "",
         "status": ("on" if row and row["active"] else ("off" if row else ("inherited" if inherited and inherited["active"] else "builtin"))),
         "saved": row["updated_at"] if row else None,
     }
@@ -116,12 +114,23 @@ def preview():
     doc = data.get("doc") if data.get("doc") in DOCS else "invoice"
     add_font_dir(os.path.join(current_app.config["DATA_DIR"], "fonts"))
     path = os.path.join(current_app.config["PDF_DIR"], f"preview_{doc}_{g.user['id']}.pdf")
+    if lay.get("engine") == "pack" and doc in ("invoice", "dc"):          # a real sample page: your header on top, the system's items table and totals below
+        from . import batchpdf
+        from .companies import co_images, co_settings
+        co = data.get("co") or None
+        inv = q("SELECT id, company_id FROM invoices WHERE void = 0 {} ORDER BY id DESC LIMIT 1".format("AND company_id = ?" if co else ""), (co,) if co else (), one=True)
+        if not inv:
+            abort(404, "Make an invoice first to see a sample.")
+        items = batchpdf.collect([inv["id"]])
+        with open(path, "wb") as fh:
+            fh.write(batchpdf.build(items, "invoices" if doc == "invoice" else "dcs", co_settings(inv["company_id"]), co_images(inv["company_id"]), layout=lay))
+        return send_file(path, mimetype="application/pdf")
     render(path, lay, sample_values(doc, data.get("co") or None))
     return send_file(path, mimetype="application/pdf")
 
 
 PRESET_INFO = {
-    "pack": "The same look as the printed HBL pack: centred company header, key box, full address, contact and person name, cell lines like Excel, QR code, and the totals box at the end of the page. The default.",
+    "pack": "The same look as the printed HBL pack: centred company header, key box, full address, contact and person name, cell lines like Excel, QR code, and the totals box at the end of the page. The default. Its header (logo, company name, title, QR, address box, key box) can be moved and changed in the Print designer.",
     "letterhead": "Prints on your own letterhead (upload it in Companies). No header is drawn, the table starts below your letterhead.",
     "modern": "Clean cards, company colour on the band and table. The default.",
     "bold": "Full-width colour header with the logo on a white tile.",

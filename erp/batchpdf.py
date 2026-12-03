@@ -1,6 +1,7 @@
 """Batch printing of ticked invoices in the HBL pack page style: BILL (with the totals box at the end), DELIVERY CHALLAN, ADDRESS SLIP,
 SUMMARY (one row per invoice) and ITEM SUMMARY. Works for any customer, not only HBL."""
 import io
+import json
 import os
 from collections import OrderedDict
 from datetime import date as _date
@@ -357,6 +358,44 @@ def _after_info(doc, ytop, left_h, right_h):
     return ytop + max(left_h, right_h) + 4
 
 
+def _layout_for(doc, company_id, kind):
+    """The company's own HBL pack header (designed in Admin > Print designer), or None for the built-in look."""
+    cache = doc.__dict__.setdefault("_lay", {})
+    key = (company_id, kind)
+    if key not in cache:
+        lay = None
+        row = q("SELECT layout FROM print_layouts WHERE doc = ? AND active = 1 AND (company_id = ? OR company_id IS NULL) ORDER BY company_id IS NULL, id DESC LIMIT 1", (kind, company_id), one=True)
+        if row:
+            try:
+                lay = json.loads(row["layout"])
+            except ValueError:
+                lay = None
+            if not (isinstance(lay, dict) and lay.get("engine") == "pack" and lay.get("elements")):
+                lay = None
+        cache[key] = lay
+    return cache[key]
+
+
+def _custom_head(doc, kind, d, pn, title, shown_no, qrval):
+    """Draws the company's designed header; returns where the items table starts, or None when the built-in header is used."""
+    inv = d["inv"]
+    lay = _layout_for(doc, inv["company_id"], kind)
+    if not lay:
+        return None
+    from .docdata import _co_fields, pack_fields
+    from .layout_pdf import Renderer
+    logo = doc.imgs.get("logo")
+    f = {**_co_fields(doc.s), "title": title, "number": str(shown_no), "date": _dmy(inv["date"]),
+         **pack_fields("invoice" if kind == "invoice" else "dc", doc.s, cname=inv["cname"], addr=d["addr"], person=d["person"], phone=d["phone"], dc_no=d["dc"],
+                       inv_no=inv["number"], po=(_po_for_bill(doc, d) if kind == "invoice" else d["po"]), req=d["req"], cc=d["cc"], qr=qrval, has_logo=bool(logo and os.path.exists(logo)))}
+    r = Renderer.over(doc.c, (doc.pw, doc.ph), {"images": doc.imgs, "accent": doc.s.get("company_color") or "#1d4ed8"}, f)
+    for e in sorted((e for e in lay["elements"] if not e.get("hidden")), key=lambda e: int(e.get("z") or 0)):
+        if pn > 1 and float(e.get("y") or 0) + float(e.get("h") or 0) > 42:         # continuation pages repeat only the top strip, the party and key boxes are on page 1
+            continue
+        r.draw_el(e)
+    return float(lay.get("body_top") or 76) if pn == 1 else 44
+
+
 def bill_pages(doc, d):
     inv, rate = d["inv"], d["tax_rate"]
     rows = []
@@ -373,12 +412,15 @@ def bill_pages(doc, d):
     pages = _pack(rh, 232 - top - hh, 280 - 44 - hh, 8)
     url = qr_value(inv["company_id"], inv["number"], inv["number"])
     for pn, idx in enumerate(pages, 1):
-        doc.header("INVOICE", inv["number"], _dmy(inv["date"]), url)
-        keys = [("INVOICE #", inv["number"]), ("DC #", d["dc"]), ("PO #", _po_for_bill(doc, d)), ("REQ #", d["req"]), ("BR. CODE #", d["cc"])]
-        hh_ = max(doc.party(43, "", inv["cname"], d["addr"], d["phone"], d["person"], draw=False), 5.3 * len(keys))      # both boxes the same height
-        lh = doc.party(43, "BILL TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"], height=hh_)
-        rh_ = doc.keybox(43, keys, height=hh_)
-        y = doc.table(_after_info(doc, 43, lh, rh_) if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
+        ystart = _custom_head(doc, "invoice", d, pn, "INVOICE", inv["number"], url)
+        if ystart is None:
+            doc.header("INVOICE", inv["number"], _dmy(inv["date"]), url)
+            keys = [("INVOICE #", inv["number"]), ("DC #", d["dc"]), ("PO #", _po_for_bill(doc, d)), ("REQ #", d["req"]), ("BR. CODE #", d["cc"])]
+            hh_ = max(doc.party(43, "", inv["cname"], d["addr"], d["phone"], d["person"], draw=False), 5.3 * len(keys))      # both boxes the same height
+            lh = doc.party(43, "BILL TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"], height=hh_)
+            rh_ = doc.keybox(43, keys, height=hh_)
+            ystart = _after_info(doc, 43, lh, rh_) if pn == 1 else 44
+        y = doc.table(ystart, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
         if pn == len(pages):
             ex, gst, net = inv["subtotal"], inv["tax"], inv["total"]
             cx = centers(widths)
@@ -400,12 +442,15 @@ def dc_pages(doc, d):
     pages = _pack(rh, 262 - top - hh, 262 - 44 - hh, 0)
     url = qr_value(inv["company_id"], inv["number"], d["dc"])
     for pn, idx in enumerate(pages, 1):
-        doc.header("DELIVERY MEMO", d["dc"], _dmy(inv["date"]), url)
-        keys = [("DC #", d["dc"]), ("INVOICE #", inv["number"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH / COST CODE", d["cc"])]
-        hh_ = max(doc.party(43, "", inv["cname"], d["addr"], d["phone"], d["person"], draw=False), 5.3 * len(keys))
-        lh = doc.party(43, "DELIVER TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"], height=hh_)
-        rh_ = doc.keybox(43, keys, height=hh_)
-        doc.table(_after_info(doc, 48, lh, rh_) if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "c", "l", "l"], bold_cols=(0, 2, 3))
+        ystart = _custom_head(doc, "dc", d, pn, "DELIVERY MEMO", d["dc"], url)
+        if ystart is None:
+            doc.header("DELIVERY MEMO", d["dc"], _dmy(inv["date"]), url)
+            keys = [("DC #", d["dc"]), ("INVOICE #", inv["number"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH / COST CODE", d["cc"])]
+            hh_ = max(doc.party(43, "", inv["cname"], d["addr"], d["phone"], d["person"], draw=False), 5.3 * len(keys))
+            lh = doc.party(43, "DELIVER TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"], height=hh_)
+            rh_ = doc.keybox(43, keys, height=hh_)
+            ystart = _after_info(doc, 48, lh, rh_) if pn == 1 else 44
+        doc.table(ystart, widths, head, [rows[i] for i in idx], ["c", "c", "l", "l"], bold_cols=(0, 2, 3))
         for lab, x0, wline in (("COURIER ID", LM, 40), ("Parcel Count", 82, 24), ("Dispatch Date", 148, 36)):
             doc.text(x0, 268, lab, "Helvetica-Bold", 7.5, color=doc.accent)
             doc.hline(x0 + doc.c.stringWidth(lab, "Helvetica-Bold", 7.5) / mm + 1.5, x0 + doc.c.stringWidth(lab, "Helvetica-Bold", 7.5) / mm + 1.5 + wline, 271.5, 0.6)
@@ -579,8 +624,8 @@ def slip_page(doc, d):
 
 
 # ---- entry points -----------------------------------------------------------------------------------------------
-def build(items, what, s, imgs, summary_no="", item_ref="", label=""):
-    """what: 'invoices' | 'dcs' | 'slips' | 'summary' | 'items'. Returns the PDF bytes."""
+def build(items, what, s, imgs, summary_no="", item_ref="", label="", layout=None):
+    """what: 'invoices' | 'dcs' | 'slips' | 'summary' | 'items'. Returns the PDF bytes. layout = a pack header to try (designer preview) instead of the saved one."""
     buf = io.BytesIO()
     if what == "slips":
         doc = Doc(buf, s, imgs, page=(210 * mm, 148 * mm))
@@ -588,6 +633,8 @@ def build(items, what, s, imgs, summary_no="", item_ref="", label=""):
             slip_page(doc, d)
     else:
         doc = Doc(buf, s, imgs, label=label)
+        if layout:
+            doc._lay = {(d["inv"]["company_id"], "invoice" if what == "invoices" else "dc"): layout for d in items}
         if what == "summary":
             summary_pages(doc, items, summary_no)
         elif what == "items":

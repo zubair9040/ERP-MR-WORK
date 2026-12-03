@@ -731,3 +731,42 @@ def test_qr_codes_hold_the_printed_dc_or_invoice_number(app):
     with app.app_context():
         set_setting("qr_link", "0")
         commit()
+
+
+def test_hbl_pack_style_is_editable_in_the_designer_and_printing_uses_the_edit(app):
+    import json
+
+    import pymupdf
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("DELETE FROM print_layouts")
+        inv = q("SELECT id, company_id FROM invoices WHERE void = 0 ORDER BY id DESC LIMIT 1", one=True)
+        commit()
+    page = admin.get("/print-designer/?doc=dc")                       # no redirect any more: the pack style opens as editable boxes
+    assert page.status_code == 200 and '"engine": "pack"' in page.text and '"id": "title"' in page.text and "QR code" in page.text
+    t = _tok(admin, "/invoices")
+
+    def title_x():
+        r = admin.post("/invoices/print", data={"_csrf": t, "what": "dcs", "inv": [str(inv["id"])]})
+        words = [w for w in pymupdf.open(stream=r.data, filetype="pdf")[0].get_text("words") if w[4] == "DELIVERY"]
+        return words[0][0] if words else None
+    before = title_x()
+    from erp.docdata import pack_elements
+    lay = pack_elements("dc")
+    for e in lay["elements"]:
+        if e["id"] == "title":
+            e.update(x=14, y=30, w=70, h=9)
+            e["style"]["align"] = "left"
+        if e["id"] == "logo":
+            e.update(x=150)                                           # the logo on the right
+    r = admin.post("/print-designer/save", json={"doc": "dc", "co": None, "layout": lay, "active": True}, headers={"X-CSRF": t})
+    assert r.status_code == 200 and r.get_json()["ok"]
+    after = title_x()
+    assert before is not None and after is not None and after < before - 50      # the title moved to the left, exactly where it was dragged
+    # the preview shows a real sample page with the edited header
+    pv = admin.post("/print-designer/preview", json={"doc": "dc", "co": None, "layout": lay}, headers={"X-CSRF": t})
+    assert pv.status_code == 200 and pv.data[:4] == b"%PDF"
+    with app.app_context():
+        x("DELETE FROM print_layouts")
+        commit()

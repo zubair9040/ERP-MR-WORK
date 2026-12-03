@@ -17,6 +17,9 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+from reportlab.graphics import renderPDF
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.platypus import KeepInFrame, Paragraph, Table, TableStyle
 
 HERE = os.path.dirname(__file__)
@@ -94,6 +97,13 @@ def hexcolor(v, default=None):
         return default
     if v == "accent":
         v = ACCENT["v"]
+    elif v in ("tint", "tint2", "tint6"):            # the company colour blended with white (light panels, thin lines)
+        try:
+            c0 = colors.HexColor(ACCENT["v"])
+        except (ValueError, TypeError):
+            c0 = colors.HexColor("#1f4e79")
+        k = {"tint": 0.90, "tint2": 0.96, "tint6": 0.60}[v]
+        return colors.Color(c0.red + (1 - c0.red) * k, c0.green + (1 - c0.green) * k, c0.blue + (1 - c0.blue) * k)
     try:
         return colors.HexColor(v)
     except (ValueError, TypeError):
@@ -134,6 +144,15 @@ class Renderer:
         self.c.setTitle(self.fields.get("title", "Document"))
         self.path = path
         ACCENT["v"] = data.get("accent") or "#4f46e5"
+
+    @classmethod
+    def over(cls, c, page, data, fields):
+        """A renderer that draws layout elements onto a page that somebody else (the HBL pack pages) is already making."""
+        r = cls.__new__(cls)
+        r.layout, r.data, r.fields, r.c = {}, data, dict(fields), c
+        r.pw, r.ph = page
+        ACCENT["v"] = data.get("accent") or "#4f46e5"
+        return r
 
     def letterhead(self):
         """Your own letterhead as the page background. A4 letterheads are drawn whole; one of another size (e.g. Letter) is
@@ -192,6 +211,13 @@ class Renderer:
         st = e.get("style") or {}
         x, y, w, h = self.frame(e)
         pad = float(st.get("pad") if st.get("pad") is not None else 1.2) * mm
+        if st.get("fit_width") and text.strip():           # one line, the type shrinks until the whole text fits the box width (company name, title)
+            sz = float(st.get("size") or 10)
+            fn = font_name(st.get("font") or "Helvetica", st.get("bold"), st.get("italic"))
+            shown = text.upper() if st.get("upper") else text
+            while sz > 6 and pdfmetrics.stringWidth(shown, fn, sz) > max(w - 2 * pad, 1):
+                sz -= 0.5
+            st = {**st, "size": sz}
         para = _para(text, st)
         kif = KeepInFrame(max(w - 2 * pad, 1), max(h - 2 * pad, 1), [para], mode="shrink")
         _, th = kif.wrapOn(self.c, max(w - 2 * pad, 1), max(h - 2 * pad, 1))
@@ -213,7 +239,25 @@ class Renderer:
         dw, dh = iw * s, ih * s
         al = (e.get("style") or {}).get("align") or "left"
         dx = x if al == "left" else (x + w - dw if al == "right" else x + (w - dw) / 2)
-        self.c.drawImage(p, dx, y + (h - dh) / 2, dw, dh, mask="auto", preserveAspectRatio=True)
+        va = (e.get("style") or {}).get("valign") or "middle"
+        dy = y + h - dh if va == "top" else (y if va == "bottom" else y + (h - dh) / 2)
+        self.c.drawImage(p, dx, dy, dw, dh, mask="auto", preserveAspectRatio=True)
+
+    def draw_qr(self, e):
+        """A QR code holding {qr} (the printed DC / invoice number, or a link): drawn square inside its frame, with an optional border."""
+        text = str(self.fields.get("qr") or "")
+        if not text:
+            return
+        x, y, w, h = self.frame(e)
+        side = min(w, h) - 2 * float((e.get("style") or {}).get("pad") if (e.get("style") or {}).get("pad") is not None else 1.0) * mm
+        try:
+            q = QrCodeWidget(text, barLevel="M", barBorder=0)
+            b = q.getBounds()
+            d = Drawing(side, side, transform=[side / (b[2] - b[0]), 0, 0, side / (b[3] - b[1]), 0, 0])
+            d.add(q)
+            renderPDF.draw(d, self.c, x + (w - side) / 2, y + (h - side) / 2)
+        except Exception:  # noqa: BLE001 - a missing QR must never stop a page from printing
+            return
 
     def draw_shape(self, e):
         st = e.get("style") or {}
@@ -270,16 +314,27 @@ class Renderer:
         rows = []
         for r in e.get("rows") or []:
             v = fill(r.get("value", ""), self.fields).strip()
-            if v:
-                rows.append([_para(fill(r.get("label", ""), self.fields), {**st, "bold": False, "color": st.get("label_color") or "#64748b"}),
+            if v or st.get("show_empty"):
+                lbl = {**st, "bold": bool(st.get("label_bold")), "color": st.get("label_color") or "#64748b"}
+                if st.get("label_size"):
+                    lbl["size"] = st["label_size"]
+                rows.append([_para(fill(r.get("label", ""), self.fields), lbl),
                              _para(v, {**st, "bold": st.get("value_bold", True), "align": "right"})])
         if not rows:
             return
         lw = float(st.get("label_w") or 42) / 100
-        t = Table(rows, colWidths=[w * lw, w * (1 - lw)])
-        t.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 1), ("RIGHTPADDING", (0, 0), (-1, -1), 1),
-                               ("TOPPADDING", (0, 0), (-1, -1), 0.8), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.8),
-                               ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        pad = float(st.get("row_pad") if st.get("row_pad") is not None else 0.8)
+        hs = [h / len(rows)] * len(rows) if st.get("stretch") else None
+        t = Table(rows, colWidths=[w * lw, w * (1 - lw)], rowHeights=hs)
+        ts = [("LEFTPADDING", (0, 0), (-1, -1), float(st.get("pad_x") if st.get("pad_x") is not None else 1)), ("RIGHTPADDING", (0, 0), (-1, -1), float(st.get("pad_x") if st.get("pad_x") is not None else 1)),
+              ("TOPPADDING", (0, 0), (-1, -1), pad), ("BOTTOMPADDING", (0, 0), (-1, -1), pad),
+              ("VALIGN", (0, 0), (-1, -1), "MIDDLE" if hs else "TOP")]
+        if st.get("stripe"):
+            for i in range(0, len(rows), 2):
+                ts.append(("BACKGROUND", (0, i), (-1, i), hexcolor(st.get("stripe") if str(st.get("stripe")).startswith(("#", "t", "a")) else "tint2", colors.white)))
+        if st.get("lines"):
+            ts.append(("LINEBELOW", (0, 0), (-1, -2), 0.3, hexcolor(st.get("line_color") or "tint6", colors.lightgrey)))
+        t.setStyle(TableStyle(ts))
         _, th = t.wrapOn(self.c, w, h)
         if th > h:  # too many rows for the box: shrink to fit instead of spilling over
             from reportlab.platypus import KeepInFrame
@@ -356,8 +411,12 @@ class Renderer:
             return
         if e.get("hide_if") and str(self.fields.get(e["hide_if"], "")).strip():
             return
+        if e.get("x_nologo") is not None and not str(self.fields.get("has_logo", "")).strip():
+            e = {**e, "x": e["x_nologo"], "w": e.get("w_nologo", e.get("w"))}          # no logo: the company name moves to the left edge
         t = e.get("type")
-        if t == "text":
+        if t == "qr":
+            self.draw_qr(e)
+        elif t == "text":
             self.draw_text(e)
         elif t == "image":
             self.draw_image(e)

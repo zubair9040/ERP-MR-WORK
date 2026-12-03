@@ -84,6 +84,12 @@
     page.style.width = pw * S + 'px'; page.style.height = ph * S + 'px';
     page.style.backgroundSize = `${5 * S}px ${5 * S}px`;
     page.innerHTML = '';
+    if (layout.engine === 'pack') {   // the HBL pack style: the items table and the totals box are drawn by the system from here down
+      const top = layout.body_top || 76, b = document.createElement('div');
+      b.className = 'pd-body'; b.style.top = top * S + 'px'; b.style.height = Math.max(20, 264 - top) * S + 'px';
+      b.innerHTML = '<span>Items table and totals box<br><small>drawn by the system from here down</small></span>';
+      page.appendChild(b);
+    }
     const items = layout.elements.find(e => e.type === 'items');
     if (items) {
       const ln = document.createElement('div');
@@ -118,11 +124,14 @@
         const lw = st.label_w || 42;
         d.innerHTML = '<table style="width:100%;border-collapse:collapse">' + (e.rows || []).map(r => {
           const v = fill(r.value).trim();
-          return v ? `<tr><td style="width:${lw}%;color:${C(st.label_color, '#64748b')};font-weight:400;padding:0 1px">${esc(fill(r.label))}</td>` +
-            `<td style="text-align:right;font-weight:${st.value_bold === false ? 400 : 700};padding:0 1px">${esc(v)}</td></tr>` : '';
+          return (v || st.show_empty) ? `<tr${st.lines ? ' style="border-bottom:1px solid #cfe0f2"' : ''}><td style="width:${lw}%;color:${C(st.label_color, '#64748b')};font-weight:${st.label_bold ? 700 : 400};padding:${st.stretch ? '3px' : '0'} 1px">${esc(fill(r.label))}</td>` +
+            `<td style="text-align:right;font-weight:${st.value_bold === false ? 400 : 700};padding:${st.stretch ? '3px' : '0'} 1px">${esc(v)}</td></tr>` : '';
         }).join('') + '</table>';
       } else if (e.type === 'box') {
         d.style.cssText += styleCss(st);
+      } else if (e.type === 'qr') {
+        d.style.cssText += styleCss(st);
+        d.innerHTML = '<div class="pd-qr"><b>QR</b><small>DC / invoice no.</small></div>';
       } else if (e.type === 'line') {
         const horiz = e.w >= e.h;
         d.innerHTML = `<div style="position:absolute;${horiz ? 'left:0;right:0;top:50%' : 'top:0;bottom:0;left:50%'};` +
@@ -216,11 +225,12 @@
     const e = sel && byId(sel);
     if (!e) {
       props.innerHTML = `<h3>Page</h3>` + sel_('Paper', 'page', layout.page || 'A4', ['A4', 'A5', 'A4 landscape']) +
+        (layout.engine === 'pack' ? inp('Items table starts at (mm from the top)', 'body_top', layout.body_top || 76, 'number', 'step="0.5" min="40" max="150"') : '') +
         `<p class="muted" style="font-size:12.5px">Click any item on the page to change its text, font, colour or size. Use the buttons above the page to add more.</p>`;
       bindProps(null); return;
     }
     const st = e.style || {};
-    const names = { text: 'Text', image: 'Picture', items: 'Items table', totals: 'Totals', box: 'Box', line: 'Line', kv: 'Label / value list' };
+    const names = { text: 'Text', image: 'Picture', items: 'Items table', totals: 'Totals', box: 'Box', line: 'Line', kv: 'Label / value list', qr: 'QR code' };
     let h = `<h3>${names[e.type]}</h3><div class="pd-g pos">` + inp('Left', 'x', e.x, 'number', 'step="0.5"') + inp('Top', 'y', e.y, 'number', 'step="0.5"') +
       inp('Width', 'w', e.w, 'number', 'step="0.5"') + inp('Height', 'h', e.h, 'number', 'step="0.5"') + '</div>';
     if (e.type === 'text') {
@@ -229,10 +239,13 @@
       h += sel_('Vertical', 'style.valign', st.valign || 'top', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]);
       h += inp('Padding (mm)', 'style.pad', st.pad == null ? 1.2 : st.pad, 'number', 'step="0.5" min="0"');
       h += chk('Hide when empty', 'hide_empty', e.hide_empty);
+      h += chk('One line: shrink the type to fit the width', 'style.fit_width', st.fit_width);
+      if (layout.engine === 'pack' || e.x_nologo != null) h += inp('Left edge when the company has no logo (mm)', 'x_nologo', e.x_nologo == null ? '' : e.x_nologo, 'number', 'step="0.5"');
       h += styleBlock(st, true);
     } else if (e.type === 'image') {
       h += sel_('Picture', 'src', e.src, [['logo', 'Company logo'], ['terms', 'Terms picture']]);
       h += sel_('Align', 'style.align', st.align || 'left', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]);
+      h += sel_('Vertical', 'style.valign', st.valign || 'middle', [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']]);
       h += styleBlock(st, false);
     } else if (e.type === 'items') {
       const tb = e.table || {};
@@ -271,6 +284,8 @@
       h += `<select id="kvAdd"><option value="">+ Add row…</option>${cfg.fields.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></div>`;
       h += '<div class="pd-g">' + inp('Label width %', 'style.label_w', st.label_w || 42, 'number', 'min="10" max="90"') +
         inp('Label colour', 'style.label_color', st.label_color || '#64748b', 'color') + '</div>';
+      h += chk('Show rows even when empty', 'style.show_empty', st.show_empty) + chk('Bold labels', 'style.label_bold', st.label_bold) + chk('Light stripes', 'style.stripe', st.stripe) +
+        chk('Lines between rows', 'style.lines', st.lines) + chk('Spread the rows over the whole box', 'style.stretch', st.stretch);
       h += styleBlock(st, true);
     } else if (e.type === 'line') {
       h += inp('Thickness (pt)', 'style.border', st.border || 0.8, 'number', 'step="0.1" min="0.1"') + inp('Colour', 'style.color', st.color || '#000000', 'color');
@@ -364,6 +379,7 @@
     if (t === 'image') add({ id: uid('img'), type: 'image', src: 'logo', x: 15, y: 15, w: 50, h: 20, style: { align: 'left' } });
     if (t === 'box') add({ id: uid('box'), type: 'box', x: 20, y: 20, w: 60, h: 25, style: { border: 0.8, radius: 2 } });
     if (t === 'kv') add({ id: uid('kv'), type: 'kv', x: 130, y: 20, w: 65, h: 20, rows: [{ label: 'PO no.', value: '{po_no}' }], style: { size: 8, label_color: '#64748b' } });
+    if (t === 'qr') add({ id: uid('qr'), type: 'qr', x: 172, y: 7, w: 27, h: 27, style: { bg: '#ffffff', border: 0.6, border_color: '#1f4e79', radius: 1.2, pad: 1.2 } });
     if (t === 'line') add({ id: uid('ln'), type: 'line', x: 15, y: 60, w: 180, h: 2, style: { border: 0.8 } });
     if (t === 'items') {
       if (layout.elements.some(e => e.type === 'items')) { alert('There is already an items table on the page.'); return; }

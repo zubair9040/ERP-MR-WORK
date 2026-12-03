@@ -10,6 +10,12 @@ COMPANY_FIELDS = [
     ("company_email", "Company email"), ("company_website", "Website"), ("company_ntn", "NTN"), ("company_gst_no", "GST / STRN no."),
     ("company_tax_ids", "NTN + GST line"),
 ]
+PACK_FIELDS = [   # used by the HBL pack style (bill, DC)
+    ("qr", "QR code content (the DC / invoice number)"), ("party_label", "Box title (BILL TO / DELIVER TO)"), ("party_name", "Customer name"),
+    ("party_addr", "Complete address"), ("party_person", "Contact person"), ("party_phone", "Contact no"),
+    ("party_contacts", "Contact person + contact no"), ("dc_no", "DC no"), ("invoice_no", "Invoice no"), ("req_no", "REQ / PR no"),
+    ("cost_code", "Branch / cost code"), ("company_contacts", "Company phone · email · website"), ("company_tax_line", "N.T.N. + G.S.T. line (as printed on the HBL pack)"),
+]
 FIELDS = {
     "invoice": COMPANY_FIELDS + [
         ("title", "Title (Invoice / Sales Tax Invoice)"), ("number", "Invoice #"), ("date", "Date"), ("due_date", "Due date"),
@@ -19,7 +25,7 @@ FIELDS = {
         ("tracking_no", "Tracking no."), ("deliver_to", "Deliver to (address)"), ("rep", "Sales rep"), ("total", "Total"), ("balance", "Balance due"),
         ("amount_words", "Total in words"), ("customer_message", "Customer message"), ("invoice_note", "Invoice note"),
         ("terms_text", "Terms text"), ("footer", "Footer line"), ("page", "Page number"),
-    ],
+    ] + PACK_FIELDS,
     "dc": COMPANY_FIELDS + [
         ("title", "Title"), ("number", "DC / invoice #"), ("date", "Date"), ("customer_name", "Customer name"),
         ("customer_address", "Customer address"), ("customer_phone", "Customer phone"),
@@ -28,7 +34,7 @@ FIELDS = {
         ("deliver_to", "Deliver to (address)"),
         ("rep", "Sales rep"), ("qty_total", "Total quantity"), ("line_count", "Number of items"),
         ("page", "Page number"),
-    ],
+    ] + PACK_FIELDS,
     "receipt": COMPANY_FIELDS + [
         ("title", "Title"), ("number", "Receipt #"), ("date", "Date"), ("customer_name", "Customer name"),
         ("customer_address", "Customer address"), ("customer_block", "Customer name + address + phone"), ("amount", "Amount received"),
@@ -65,6 +71,48 @@ def _co_fields(s):
             "company_phone": s.get("company_phone", ""), "company_email": s.get("company_email", ""),
             "company_website": s.get("company_website", ""), "company_ntn": s.get("company_tax_no", ""),
             "company_gst_no": s.get("company_gst_no", ""), "company_tax_ids": ids}
+
+
+def pack_fields(doc, s, *, cname, addr, person="", phone="", dc_no="", inv_no="", po="", req="", cc="", qr="", has_logo=False):
+    """The extra fields the HBL pack header uses (party box, key box, QR, company contact line)."""
+    contacts = "  ·  ".join(v for v in (s.get("company_phone"), s.get("company_email"), s.get("company_website")) if v)
+    lines = [f"Contact person: {str(person).upper()}" if person else "", f"Contact no: {phone}" if phone else ""]
+    return {"qr": str(qr), "party_label": "BILL TO  (M/S)" if doc == "invoice" else "DELIVER TO  (M/S)", "party_name": cname or "", "party_addr": addr or "",
+            "party_person": str(person or "").upper(), "party_phone": str(phone or ""), "party_contacts": "\n".join(v for v in lines if v),
+            "dc_no": str(dc_no), "invoice_no": str(inv_no), "po_no": str(po or ""), "req_no": str(req or ""), "cost_code": str(cc or ""),
+            "company_contacts": contacts, "has_logo": "1" if has_logo else "",
+            "company_tax_line": "   ".join(v for v in (f"N.T.N. {s['company_tax_no']}" if s.get("company_tax_no") else "", f"G.S.T.# {s['company_gst_no']}" if s.get("company_gst_no") else "") if v)}
+
+
+def pack_elements(doc):
+    """The HBL pack header as ordinary layout elements, so every box can be moved, resized or changed in the designer. The items table and the
+    totals box below it (from `body_top` mm) are drawn by the system."""
+    LM, RM = 12, 198
+    ink, soft = "#0f172a", "#475569"
+    big = 19 if doc == "invoice" else 14
+    keyrows = ([("INVOICE #", "{invoice_no}"), ("DC #", "{dc_no}"), ("PO #", "{po_no}"), ("REQ #", "{req_no}"), ("BR. CODE #", "{cost_code}")] if doc == "invoice"
+               else [("DC #", "{dc_no}"), ("INVOICE #", "{invoice_no}"), ("PO NO", "{po_no}"), ("PR NO", "{req_no}"), ("BRANCH / COST CODE", "{cost_code}")])
+    els = [
+        {"id": "band", "type": "box", "x": 0, "y": 0, "w": 210, "h": 5, "style": {"bg": "accent"}},
+        {"id": "logo", "type": "image", "src": "logo", "x": LM, "y": 9, "w": 24, "h": 22, "style": {"align": "left", "valign": "top"}},
+        _t("name", 40, 9, 92, 8, "{company_name}", font="Times", size=18, bold=True, color=ink, upper=True, pad=0, fit_width=True, x_nologo=LM, w_nologo=120),
+        _t("address", 40, 17.5, 92, 3.6, "{company_address}", size=7, bold=True, color=soft, pad=0, x_nologo=LM, w_nologo=120),
+        _t("ids", 40, 21.6, 92, 3.5, "{company_tax_line}", size=6.8, bold=True, color="accent", pad=0, hide_empty=True, x_nologo=LM, w_nologo=120),
+        _t("contacts", 40, 25.3, 92, 3.5, "{company_contacts}", size=6.8, color=soft, pad=0, hide_empty=True, x_nologo=LM, w_nologo=120),
+        _t("title", 100, 8, 70, 9, "{title}", size=big, bold=True, color="accent", align="right", pad=0, fit_width=True),
+        {"id": "qr", "type": "qr", "x": RM - 26.2, "y": 6.8, "w": 27.4, "h": 27.4, "style": {"bg": "#ffffff", "border": 0.6, "border_color": "accent", "radius": 1.2, "pad": 1.2}},
+        _t("date_l", LM, 34.2, 12, 4, "Date:", size=9, color=soft, pad=0),
+        _t("date", LM + 9, 33.8, 45, 5, "{date}", size=10.5, bold=True, pad=0),
+        {"id": "rule", "type": "line", "x": LM, "y": 39, "w": RM - LM, "h": 0.6, "style": {"color": "accent", "border": 1.2}},
+        {"id": "party_box", "type": "box", "x": LM, "y": 43, "w": 112, "h": 28.5, "style": {"bg": "tint2", "border": 0.6, "border_color": "accent", "radius": 1.8}},
+        _t("party_label", LM + 3.5, 45, 100, 3.2, "{party_label}", size=6.5, bold=True, color="accent", pad=0),
+        _t("party_name", LM + 3.5, 48.6, 104, 6, "{party_name}", size=11, bold=True, pad=0, fit_width=True),
+        _t("party_addr", LM + 3.5, 54.3, 104, 17, "{party_addr}\n{party_contacts}", size=8.6, bold=True, pad=0),
+        {"id": "key_box", "type": "box", "x": LM + 116, "y": 43, "w": RM - LM - 116, "h": 28.5, "style": {"bg": "#ffffff", "border": 0.8, "border_color": "accent", "radius": 1.2}},
+        _kv("keys", LM + 116.3, 43.3, RM - LM - 116.6, 27.9, keyrows, size=9, label_color="accent", label_bold=True, label_size=7, value_bold=True,
+            stripe=True, lines=True, show_empty=True, stretch=True, pad_x=2.5, label_w=52),
+    ]
+    return {"page": "A4", "engine": "pack", "body_top": 74 if doc == "invoice" else 79, "elements": els}
 
 
 def _cust(c):
@@ -137,6 +185,21 @@ def receipt_data(s, p, customer, applied, balance_before, balance_after, images)
 
 
 def sample_values(doc, company_id=None):
+    """Real values from the latest document (plus the extra fields the HBL pack header uses)."""
+    v = _sample_raw(doc, company_id)
+    if doc in ("invoice", "dc"):
+        from .companies import co_settings
+        f = v["fields"]
+        s = co_settings(company_id)
+        extra = pack_fields(doc, s, cname=f.get("customer_name", ""), addr=f.get("deliver_to") or f.get("customer_address", ""), person="", phone=f.get("customer_phone", ""),
+                            dc_no=f.get("number", ""), inv_no=f.get("number", ""), po=f.get("po_no", ""), req=f.get("ref_no", ""), cc="", qr=f.get("number", ""),
+                            has_logo=bool((v.get("images") or {}).get("logo")))
+        for k, val in extra.items():
+            f.setdefault(k, val)
+    return v
+
+
+def _sample_raw(doc, company_id=None):
     """Real values from the latest document (so the designer preview looks like your own paperwork)."""
     from .companies import co_images, co_settings
     s = co_settings(company_id)
@@ -164,7 +227,7 @@ def sample_values(doc, company_id=None):
 
 # ---- ready-made layouts ------------------------------------------------------------------------
 def _t(id_, x, y, w, h, text, **style):
-    extra = {k: style.pop(k) for k in ("hide_empty", "z", "show_if", "hide_if") if k in style}
+    extra = {k: style.pop(k) for k in ("hide_empty", "z", "show_if", "hide_if", "x_nologo", "w_nologo") if k in style}
     return {"id": id_, "type": "text", "x": x, "y": y, "w": w, "h": h, "text": text, "style": style, **extra}
 
 
@@ -273,7 +336,7 @@ def _preset_raw(name, doc, co=None):
                      **({} if name != "modern" else {"qty": "QTY", "description": "DESCRIPTION", "price": "PRICE", "amount": "TOTAL",
                                                       "code": "ITEM", "unit": "U/M"}))
     if name == "pack":      # drawn by erp/batchpdf.py (not by the layout designer): bill / challan like the printed HBL pack, QR code, totals box at the end
-        return _modern(doc, cols) if doc == "receipt" else {"page": "A4", "engine": "pack", "elements": []}
+        return _modern(doc, cols) if doc == "receipt" else pack_elements(doc)
     info = "Date: {date}\n" + {"invoice": "Invoice #: {number}\nDue: {due_date}", "dc": "DC #: {number}",
                                  "receipt": "Receipt #: {number}"}[doc]
     if name == "letterhead":
