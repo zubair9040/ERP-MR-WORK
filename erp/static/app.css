@@ -637,3 +637,6 @@ table.rzd td { overflow: hidden; text-overflow: ellipsis }
 .pd-qr { display: grid; place-items: center; width: 100%; height: 100%; background: repeating-conic-gradient(#111 0 25%, #fff 0 50%) 0 0 / 8px 8px; color: #fff; text-align: center }
 .pd-qr b, .pd-qr small { background: rgba(0,0,0,.75); padding: 1px 4px; border-radius: 3px }
 .pd-qr small { font-size: 9px }
+
+/* long address cells in the lists: wrap, but stay narrow */
+td.addr { min-width: 160px; max-width: 260px; font-size: 12.5px; color: var(--muted) }

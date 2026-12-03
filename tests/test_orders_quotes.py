@@ -799,3 +799,18 @@ def test_items_import_from_an_excel_price_list_uses_the_gst_exclusive_rate(app):
         assert it["price"] == 3983.05 and it["unit"] == "Pkt" and it["description"] == "Diamond"
         assert q("SELECT price FROM items WHERE code = '9301'", one=True)["price"] == 64406.78
         assert q("SELECT price FROM items WHERE code = 'ZZ3'", one=True)["price"] == 0
+
+
+def test_invoice_and_payment_lists_show_req_branch_code_and_address(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id FROM customers c WHERE c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+    admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-11-09", "po_no": "LIST-1", "ref_no": "REQ-7788",
+                                      "deliver_to": "Shop 5, Mall Road, Lahore", "code": [it], "qty": ["1"], "price": ["50"], "unit": [""], "description": [""],
+                                      "item_id": [""], "kind": ["item"], "tax_rate": "0", "confirm_po": "1"})
+    page = admin.get("/invoices?q=LIST-1").text
+    assert "<th>REQ no</th><th>Branch code</th><th>Address</th>" in page and "REQ-7788" in page and "Shop 5, Mall Road, Lahore" in page
+    pay = admin.get("/payments").text
+    assert "<th>PO no</th><th>REQ no</th><th>Branch code</th><th>Address</th>" in pay
+    assert admin.get("/invoices?export=xlsx").data[:2] == b"PK" and admin.get("/payments?export=xlsx").data[:2] == b"PK"

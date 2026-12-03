@@ -504,10 +504,13 @@ def invoices():
         args["to"] = a["to"]
     # the 500 rows to show are picked first (cheap), and only those get their summary number etc. (that is what keeps a 100,000-invoice list fast)
     rows = q(f"""SELECT i.*, c.name AS customer, r.code AS rep_code, hd.dc_no AS hbl_dc, hd.po_no AS hbl_po,
+                 COALESCE(NULLIF(hd.req, ''), i.ref_no, '') AS req_no, COALESCE(NULLIF(hd.cc, ''), br.code, '') AS br_code,
+                 COALESCE(NULLIF(i.deliver_to, ''), NULLIF(hd.loc, ''), TRIM(COALESCE(br.name, '') || ' ' || COALESCE(br.address, '')), '') AS addr,
                  COALESCE((SELECT bs.number FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id = i.id ORDER BY bs.id DESC LIMIT 1),
                           (SELECT CAST(bl.sumno AS INTEGER) FROM hbl_billing_lines l JOIN hbl_billings bl ON bl.id = l.billing_id WHERE l.invoice_id = i.id ORDER BY bl.id DESC LIMIT 1)) AS summary_no
                  FROM (SELECT i.* FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE 1 = 1 {where} ORDER BY i.date DESC, i.number DESC LIMIT 500) i
                  JOIN customers c ON c.id = i.customer_id LEFT JOIN reps r ON r.id = i.rep_id LEFT JOIN hbl_dcs hd ON hd.invoice_id = i.id
+                 LEFT JOIN customer_branches br ON br.id = i.branch_id
                  ORDER BY i.date DESC, i.number DESC""", args)
     cache, out = {}, []
     status = a.get("status", "")
@@ -520,13 +523,13 @@ def invoices():
             continue
         out.append({"i": i, "open": 0 if i["void"] else o, "cls": cls, "label": label})
     if a.get("export") in ("xlsx", "pdf"):
-        data = [[r["i"]["number"], nice_date(r["i"]["date"]), r["i"]["customer"], r["i"]["rep_code"] or "",
-                 nice_date(r["i"]["due_date"]), r["i"]["total"], r["open"], r["label"],
+        data = [[r["i"]["number"], nice_date(r["i"]["date"]), r["i"]["customer"], r["i"]["po_no"] or "", r["i"]["req_no"] or "", r["i"]["br_code"] or "", (r["i"]["addr"] or "").replace("\n", ", "),
+                 r["i"]["rep_code"] or "", nice_date(r["i"]["due_date"]), r["i"]["total"], r["open"], r["label"],
                  nice_date(r["i"]["delivered_on"]) if r["i"]["delivered_on"] else "Not delivered",
                  delivery_text(r["i"]), ("Submitted " + nice_date(r["i"]["submitted_on"])) if r["i"]["submitted_on"] else (("Done " + nice_date(r["i"]["billed_on"])) if r["i"]["billed_on"] else "Not done")] for r in out]
-        return table_response(a["export"], "Invoices", ["Num", "Date", "Customer", "Rep", "Due", "Total", "Open", "Status", "Delivered", "Delivery", "Bill status"],
-                              data, {5, 6}, ["Total", "", "", "", "", sum(r["i"]["total"] for r in out if not r["i"]["void"]),
-                                             sum(r["open"] for r in out), "", "", "", ""])
+        return table_response(a["export"], "Invoices", ["Num", "Date", "Customer", "PO no", "REQ no", "Branch code", "Address", "Rep", "Due", "Total", "Open", "Status", "Delivered", "Delivery", "Bill status"],
+                              data, {9, 10}, ["Total", "", "", "", "", "", "", "", "", sum(r["i"]["total"] for r in out if not r["i"]["void"]),
+                                              sum(r["open"] for r in out), "", "", "", ""])
     from .hbl import co as hbl_co
     from .perms import has
     hbl = hbl_co() if has("invoices.edit") else None
@@ -1359,13 +1362,46 @@ def payments():
     rows = q(f"""SELECT p.*, c.name AS customer FROM payments p JOIN customers c ON c.id = p.customer_id
                  WHERE 1 = 1 {where} ORDER BY p.date DESC, p.number DESC LIMIT 500""", args)
     if a.get("export") in ("xlsx", "pdf"):
+        pinfo = _payment_bill_info(rows)
         data = [[p["number"], nice_date(p["date"]), p["customer"], p["method"], p["reference"] or "",
+                 (pinfo.get(p["id"]) or {}).get("po", ""), (pinfo.get(p["id"]) or {}).get("req", ""), (pinfo.get(p["id"]) or {}).get("cc", ""), (pinfo.get(p["id"]) or {}).get("addr", ""),
                  "Bill-wise" if p["apply_mode"] == "manual" else "Auto", 0 if p["void"] else p["amount"],
                  "VOID" if p["void"] else ""] for p in rows]
-        return table_response(a["export"], "Payments received", ["Receipt", "Date", "Customer", "Method", "Reference",
-                              "Applied", "Amount", ""], data, {6}, ["Total", "", "", "", "", "", sum(d[6] for d in data), ""])
-    return render_template("payments.html", rows=rows, methods=METHODS, old=old_hbl_payments(a),
+        return table_response(a["export"], "Payments received", ["Receipt", "Date", "Customer", "Method", "Reference", "PO no", "REQ no", "Branch code", "Address",
+                              "Applied", "Amount", ""], data, {10}, ["Total", "", "", "", "", "", "", "", "", "", sum(d[10] for d in data), ""])
+    return render_template("payments.html", rows=rows, methods=METHODS, old=old_hbl_payments(a), info=_payment_bill_info(rows),
                            total=sum(p["amount"] for p in rows if not p["void"]))
+
+
+def _payment_bill_info(rows):
+    """For every payment on the list: the PO, REQ no, branch code and address of the bills it paid (the first ones, then '+ n more')."""
+    out, by_cust = {}, {}
+    for p in rows:
+        if not p["void"]:
+            by_cust.setdefault(p["customer_id"], []).append(p["id"])
+    paid = {}
+    for cid, pids in by_cust.items():
+        applied = apply_payments(cid)["applied"]
+        for pid_ in pids:
+            paid[pid_] = [i for i, _ in applied.get(pid_, []) if i]
+    ids = sorted({i for lst in paid.values() for i in lst})
+    det = {}
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        for r in q(f"""SELECT i.id, i.po_no, COALESCE(NULLIF(hd.req, ''), i.ref_no, '') AS req, COALESCE(NULLIF(hd.cc, ''), br.code, '') AS cc,
+                              COALESCE(NULLIF(i.deliver_to, ''), NULLIF(hd.loc, ''), TRIM(COALESCE(br.name, '') || ' ' || COALESCE(br.address, '')), '') AS addr
+                       FROM invoices i LEFT JOIN hbl_dcs hd ON hd.invoice_id = i.id LEFT JOIN customer_branches br ON br.id = i.branch_id
+                       WHERE i.id IN ({','.join('?' * len(part))})""", part):
+            det[r["id"]] = r
+
+    def many(vals):
+        vals = list(dict.fromkeys(v for v in vals if v))
+        return "" if not vals else (", ".join(vals[:2]) + (f" +{len(vals) - 2} more" if len(vals) > 2 else ""))
+    for pid_, lst in paid.items():
+        d = [det[i] for i in lst if i in det]
+        out[pid_] = {"po": many(r["po_no"] for r in d), "req": many(str(r["req"]) for r in d), "cc": many(str(r["cc"]) for r in d),
+                     "addr": many((r["addr"] or "").replace("\n", ", ") for r in d)}
+    return out
 
 
 def old_hbl_payments(a, limit=300):
