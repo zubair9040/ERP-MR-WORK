@@ -826,7 +826,7 @@ def test_items_page_shows_the_excel_import_and_the_sample_file_loads_back(app):
     assert r.status_code == 200 and r.data[:2] == b"PK"
     tok = _tok(admin, "/import/")
     p = admin.post("/import/", data={"_csrf": tok, "kind": "items", "file": (io.BytesIO(r.data), "items_import_sample.xlsx")}, content_type="multipart/form-data")
-    assert "Preview: 3 rows" in p.text and "114.4068" in p.text
+    assert "Preview: 6 rows" in p.text and "114.4068" in p.text and "Meezan Bank" in p.text
 
 
 def test_company_prices_customer_price_lock_warning_and_two_tab_invoice_excel(app):
@@ -858,9 +858,7 @@ def test_company_prices_customer_price_lock_warning_and_two_tab_invoice_excel(ap
         it = q("SELECT id, price FROM items WHERE code = 'PL1'", one=True)
         assert q("SELECT price FROM item_company_prices WHERE item_id = ? AND company_id = ?", (it["id"], gst["company_id"]), one=True)["price"] == 11440.68
         assert not q("SELECT 1 FROM item_company_prices WHERE item_id = ? AND company_id = ?", (it["id"], other))
-    page = admin.get(f"/items?company={gst['company_id']}").text
-    assert "PL1" in page and "<th>Company</th>" in page
-    assert "PL1" not in admin.get(f"/items?company={other}").text
+    assert "PL1" in admin.get("/items").text and "<th>Customer</th>" in admin.get("/items").text
     api = admin.get(f"/api/customer/{gst['id']}").get_json()
     assert api["company_prices"][str(it["id"])] == "114.4068" and api["price_mode"] == "customer"
     # the lock: a different price saves, but warns, and the saved customer price is not overwritten
@@ -950,4 +948,69 @@ def test_items_export_edit_and_import_back_and_brand_is_not_printed(app):
         it = q("SELECT * FROM items WHERE code = 'RT1'", one=True)
         assert it["price"] == 12345.67 and it["brand"] == "New brand" and it["hbl_code"] == "SE0000999" and it["category"] == "Hygiene product" and it["description"] == ""
         x("DELETE FROM items WHERE code = 'RT1'")
+        commit()
+
+
+def test_items_list_shows_each_customers_own_price_with_their_name(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cs = q("SELECT id, name FROM customers WHERE active = 1 ORDER BY id LIMIT 2")
+        x("DELETE FROM customer_prices WHERE item_id IN (SELECT id FROM items WHERE code = 'CP1')")
+        x("DELETE FROM items WHERE code = 'CP1'")
+        iid = x("INSERT INTO items (code, name, unit, price, kind) VALUES ('CP1', 'Customer price item', 'Pcs', 10000, 'item')")
+        x("INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?, 'x')", (cs[0]["id"], iid, 9000))
+        x("INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?, 'x')", (cs[1]["id"], iid, 12000))
+        commit()
+    page = admin.get("/items?q=CP1").text
+    assert page.count("CP1") >= 3 and cs[0]["name"] in page and cs[1]["name"] in page and "All customers (normal price)" in page
+    mine = admin.get(f"/items?q=CP1&customer={cs[0]['name'].replace(' ', '+')}").text
+    assert cs[0]["name"] in mine and "90.00" in mine and "120.00" not in mine and "100.00" not in mine
+    assert "100.00" in admin.get(f"/items?q=CP1&customer={cs[0]['name'].replace(' ', '+')}&catalogue=1").text
+    # on an invoice, a customer gets only their own price
+    api = admin.get(f"/api/customer/{cs[1]['id']}").get_json()
+    if api["price_mode"] == "customer":
+        assert api["prices"][str(iid)] == "120.00" and "90.00" not in str(api["prices"].values())
+    with app.app_context():
+        x("DELETE FROM customer_prices WHERE item_id = ?", (iid,))
+        x("DELETE FROM items WHERE code = 'CP1'")
+        commit()
+
+
+def test_items_excel_with_customer_rows_sets_each_customers_own_price(app):
+    import io
+    import re as _re
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        from erp.db import commit, x
+        cid = q("SELECT id FROM customers WHERE name = 'Meezan Bank'", one=True)
+        if not cid:
+            base = q("SELECT company_id FROM customers WHERE active = 1 LIMIT 1", one=True)
+            cid = x("INSERT INTO customers (name, company_id, active, terms_days) VALUES ('Meezan Bank', ?, 1, 30)", (base["company_id"],))
+        else:
+            cid = cid["id"]
+        x("DELETE FROM customer_prices WHERE item_id IN (SELECT id FROM items WHERE code IN ('ATT', '19MM', 'HS1'))")
+        x("DELETE FROM items WHERE code IN ('ATT', '19MM', 'HS1')")
+        commit()
+    sample = admin.get("/items/import-sample").data
+    tok = _tok(admin, "/import/")
+    r = admin.post("/import/", data={"_csrf": tok, "kind": "items", "file": (io.BytesIO(sample), "s.xlsx")}, content_type="multipart/form-data")
+    token = _re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    done = admin.post("/import/", data={"_csrf": tok, "step": "confirm", "token": token}, follow_redirects=True).text
+    assert "Another Customer Ltd" in done                          # a customer that is not in the system is reported, its row skipped
+    with app.app_context():
+        att = q("SELECT id, price FROM items WHERE code = 'ATT'", one=True)
+        assert att["price"] == 12000                                  # the normal price is its own row
+        assert q("SELECT price FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, att["id"]), one=True)["price"] == 11440.68
+        assert q("SELECT category FROM items WHERE code = 'HS1'", one=True)["category"] == "Hygiene product"
+    export = admin.get("/items/export").data
+    import openpyxl
+    ws = openpyxl.load_workbook(io.BytesIO(export))["price"]
+    head = [c.value for c in ws[1]]
+    rows = [[c.value for c in r] for r in ws.iter_rows(min_row=2)]
+    assert "Customer" in head and any(r[0] == "ATT" and r[head.index("Customer")] == "Meezan Bank" and abs(r[head.index("Rates GST exclusive")] - 114.4068) < 1e-6 for r in rows)
+    assert any(r[0] == "ATT" and not r[head.index("Customer")] for r in rows)
+    with app.app_context():
+        x("DELETE FROM customer_prices WHERE item_id IN (SELECT id FROM items WHERE code IN ('ATT', '19MM', 'HS1'))")
+        x("DELETE FROM items WHERE code IN ('ATT', '19MM', 'HS1')")
         commit()

@@ -389,32 +389,46 @@ def customer_api(cid):
 # ---- items -------------------------------------------------------------------------------
 @bp.route("/items")
 def items():
+    """The price list: one row per item at its normal price, plus one row for every customer who has their OWN price for it (customer name shown)."""
     a = request.args
     s = a.get("q", "").strip()
-    sql, args = "SELECT * FROM items WHERE 1 = 1", []
+    cust_txt = a.get("customer", "").strip()
+    co_f = a.get("company", type=int)
+    where, args = [], {}
     if s:
-        sql += " AND (name LIKE ? OR code LIKE ? OR description LIKE ? OR grp LIKE ?)"
-        args += [f"%{s}%"] * 4
-    groups_sel = [g_ for g_ in a.getlist("group") if g_]
-    if groups_sel:
-        sql += f" AND COALESCE(grp, '') IN ({','.join('?' * len(groups_sel))})"
-        args += [("" if g_ == "(none)" else g_) for g_ in groups_sel]
+        where.append("(i.name LIKE :s OR i.code LIKE :s OR i.description LIKE :s OR i.brand LIKE :s OR i.hbl_code LIKE :s)")
+        args["s"] = f"%{s}%"
     cats_sel = [c_ for c_ in a.getlist("category") if c_]
     if cats_sel:
-        sql += f" AND COALESCE(category, '') IN ({','.join('?' * len(cats_sel))})"
-        args += [("" if c_ == "(none)" else c_) for c_ in cats_sel]
+        keys = {f"cat{n}": ("" if c_ == "(none)" else c_) for n, c_ in enumerate(cats_sel)}
+        where.append(f"COALESCE(i.category, '') IN ({','.join(':' + k for k in keys)})")
+        args.update(keys)
     if not a.get("inactive"):
-        sql += " AND active = 1"
-    co_f = a.get("company", type=int)
+        where.append("i.active = 1")
+    iw = (" AND " + " AND ".join(where)) if where else ""
+    show_cat = a.get("catalogue") == "1" or not (cust_txt or co_f)
+    rows = []
+    if show_cat:
+        for r in q(f"SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price FROM items i WHERE 1 = 1 {iw} ORDER BY i.code LIMIT 3000", args):
+            rows.append(dict(r))
+    cw, ca = rep_filter()
+    cond, cargs = "", {**args, **ca}
+    if cust_txt:
+        cond += " AND c.name LIKE :ct"
+        cargs["ct"] = f"%{cust_txt}%"
     if co_f:
-        sql += " AND id IN (SELECT item_id FROM item_company_prices WHERE company_id = ?)"
-        args.append(co_f)
-    order = "COALESCE(NULLIF(category, ''), 'zzz') COLLATE NOCASE, code" if a.get("sort") == "category" else ("COALESCE(NULLIF(grp, ''), 'zzz') COLLATE NOCASE, code" if a.get("sort") == "group" else "kind != 'item', code, name COLLATE NOCASE")
-    cps = {}
-    for r in q("SELECT p.item_id, p.company_id, p.price, co.code, co.name FROM item_company_prices p JOIN companies co ON co.id = p.company_id ORDER BY co.sort, co.id"):
-        cps.setdefault(r["item_id"], []).append(r)
-    return render_template("items.html", rows=q(sql + " ORDER BY " + order, args), kinds=ITEM_KINDS, groups=item_groups(), cps=cps, co_f=co_f, comps=companies(),
-                           groups_sel=groups_sel, cats=ITEM_CATEGORIES, cats_sel=cats_sel, filtered=bool(s or groups_sel or cats_sel or a.get("inactive") or a.get("sort") or co_f))
+        cond += " AND c.company_id = :cof"
+        cargs["cof"] = co_f
+    for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, cp.price AS shown_price FROM customer_prices cp JOIN items i ON i.id = cp.item_id
+                   JOIN customers c ON c.id = cp.customer_id WHERE 1 = 1 {iw} {cw} {cond} ORDER BY i.code, c.name COLLATE NOCASE LIMIT 3000""", cargs):
+        rows.append(dict(r))
+    rows.sort(key=lambda r: (r["kind"] != "item", (r["code"] or "").upper(), (r["cust_name"] or "").upper()))
+    if a.get("sort") == "category":
+        rows.sort(key=lambda r: ((r["category"] or "zzz").upper(), (r["code"] or "").upper(), (r["cust_name"] or "").upper()))
+    names = [r["name"] for r in q(f"SELECT DISTINCT c.name FROM customers c WHERE c.active = 1 {cw.replace(' c.', ' c.')} ORDER BY c.name COLLATE NOCASE LIMIT 1500", ca)]
+    return render_template("items.html", rows=rows[:3000], kinds=ITEM_KINDS, co_f=co_f, comps=companies(), cust_txt=cust_txt, cust_names=names, show_cat=show_cat,
+                           cats=ITEM_CATEGORIES, cats_sel=cats_sel, truncated=len(rows) > 3000,
+                           filtered=bool(s or cats_sel or cust_txt or a.get("inactive") or a.get("sort") or co_f or a.get("catalogue")))
 
 
 def item_groups():
@@ -1253,10 +1267,11 @@ def invoice_import_lines():
     return jsonify(rows=out, unknown=unknown[:20])
 
 
-ITEM_SHEET_HEAD = ["Item code", "Item", "Description (printed on invoice)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Rates GST exclusive"]
+ITEM_SHEET_HEAD = ["Item code", "Item", "Description (printed on invoice)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive"]
 
 
-def _items_workbook(rows, comps, sample=False):
+def _items_workbook(rows, cust_rows):
+    """rows = the items at their normal price (Customer left empty); cust_rows = [(item row, customer name, price)] one per customer's own price."""
     import io
 
     import openpyxl
@@ -1264,28 +1279,31 @@ def _items_workbook(rows, comps, sample=False):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "price"
-    ws.append(ITEM_SHEET_HEAD + [f"Price - {c['name']}" for c in comps])
+    ws.append(ITEM_SHEET_HEAD)
     for c in ws[1]:
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
-    cps = {}
-    for r in q("SELECT item_id, company_id, price FROM item_company_prices"):
-        cps.setdefault(r["item_id"], {})[r["company_id"]] = r["price"]
+
+    def line(it, cust, price):
+        return [it["code"], it["name"], it["description"] or "", it["brand"] or "", it["hbl_code"] or "", it["category"] or "", it["grp"] or "", it["unit"] or "", cust,
+                round((price or 0) / 100, 4)]
     for it in rows:
-        ws.append([it["code"], it["name"], it["description"] or "", it["brand"] or "", it["hbl_code"] or "", it["category"] or "", it["grp"] or "", it["unit"] or "",
-                   round((it["price"] or 0) / 100, 4)] + [(round(cps.get(it["id"], {}).get(c["id"], 0) / 100, 4) or None) for c in comps])
-    for col, w in zip("ABCDEFGHI", (14, 34, 34, 28, 16, 18, 16, 8, 20)):
+        ws.append(line(it, "", it["price"]))
+    for it, cust, price in cust_rows:
+        ws.append(line(it, cust, price))
+    for col, w in zip("ABCDEFGHIJ", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
     note = wb.create_sheet("How to use")
-    for line in ("One row per item. Change anything, then load the file again with Items > Import from Excel and tick 'Update records that already exist'.",
-                 "'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals.",
-                 "Description is printed on invoices and DCs (empty = the item name is printed). Brand is only for your record and is never printed.",
-                 "Cost code = the code printed as EXP CODE on HBL memos (leave empty if there is none). Category: Stationery item, Hygiene product, Note binding or Paper.",
-                 "A 'Price - <company>' column holds that company's own price for the item; leave it empty if the company uses the normal price.",
-                 "Columns you delete from the file are simply not changed. Never change the Item code of a row you want to update."):
-        note.append([line])
-    note.column_dimensions["A"].width = 150
+    for t in ("One row per item and price. A row with the Customer cell EMPTY is the item's normal price. A row with a customer name is THAT customer's own price for the item.",
+              "The same item can appear many times, once for every customer who has a different price. When you choose a customer on an invoice only that customer's price is used.",
+              "Change anything, then load the file with Items > Import from Excel and tick 'Update records that already exist'. The customer name must match a customer in the system.",
+              "'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals.",
+              "Description is printed on invoices and DCs (empty = the item name is printed). Brand is only for your record and is never printed.",
+              "Cost code = the code printed as EXP CODE on HBL memos (leave empty if there is none). Category: Stationery item, Hygiene product, Note binding or Paper.",
+              "Never change the Item code of a row you want to update. Columns you delete from the file are simply not changed."):
+        note.append([t])
+    note.column_dimensions["A"].width = 160
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -1294,19 +1312,24 @@ def _items_workbook(rows, comps, sample=False):
 @bp.route("/items/import-sample")
 def items_import_sample():
     """A ready-made Excel sheet with every column, to fill in and load with Items > Import from Excel."""
-    sample = [{"id": 0, "code": "ATT", "name": "Attendance Register", "description": "", "brand": "Noble / Solo as per our sample", "hbl_code": "", "category": "Stationery item",
-               "grp": "", "unit": "Pcs", "price": 11440.68}, {"id": 0, "code": "19MM", "name": "Binder Clip 19mm", "description": "", "brand": "Diamond", "hbl_code": "SE00000123",
-               "category": "Stationery item", "grp": "", "unit": "Pkt", "price": 3983.05}, {"id": 0, "code": "HS1", "name": "Hand Sanitizer 500ml", "description": "Hand sanitizer 500 ml",
-               "brand": "Dettol", "hbl_code": "", "category": "Hygiene product", "grp": "", "unit": "Pcs", "price": 45000}]
-    return send_file(io.BytesIO(_items_workbook(sample, companies(), sample=True)), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                     as_attachment=True, download_name="items_import_sample.xlsx")
+    def it(code, name, brand, cost, cat, unit, price, desc=""):
+        return {"code": code, "name": name, "description": desc, "brand": brand, "hbl_code": cost, "category": cat, "grp": "", "unit": unit, "price": price}
+    att, clip = it("ATT", "Attendance Register", "Noble / Solo as per our sample", "", "Stationery item", "Pcs", 12000), it("19MM", "Binder Clip 19mm", "Diamond", "SE00000123", "Stationery item", "Pkt", 4500)
+    san = it("HS1", "Hand Sanitizer 500ml", "Dettol", "", "Hygiene product", "Pcs", 46000, "Hand sanitizer 500 ml")
+    data = _items_workbook([att, clip, san], [(att, "Meezan Bank", 11440.68), (clip, "Meezan Bank", 3983.05), (att, "Another Customer Ltd", 11800)])
+    return send_file(io.BytesIO(data), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="items_import_sample.xlsx")
 
 
 @bp.route("/items/export")
 def items_export():
-    """Every item in one Excel sheet: edit prices, names, categories, cost codes in bulk and load it back (Import from Excel, tick Update)."""
+    """Every item and every customer's own price in one Excel sheet: edit in bulk and load it back (Import from Excel, tick Update)."""
+    cw, ca = rep_filter()
     rows = q("SELECT * FROM items WHERE kind IN ('item', 'service') AND active = 1 ORDER BY code")
-    return send_file(io.BytesIO(_items_workbook(rows, companies())), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    by_id = {r["id"]: r for r in rows}
+    cust = [(by_id[r["item_id"]], r["cname"], r["price"]) for r in q(f"""SELECT cp.item_id, cp.price, c.name AS cname FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
+                                                                          WHERE 1 = 1 {cw} ORDER BY c.name COLLATE NOCASE""", ca) if r["item_id"] in by_id]
+    cust.sort(key=lambda t: ((t[0]["code"] or "").upper(), (t[1] or "").upper()))
+    return send_file(io.BytesIO(_items_workbook(rows, cust)), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                      as_attachment=True, download_name=f"items {today()}.xlsx")
 
 

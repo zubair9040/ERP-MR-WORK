@@ -160,6 +160,7 @@ def parse_items_excl(rows):
     c_unit = col(cells, "unit", "u/m")
     c_cat = col(cells, "category")
     c_grp = col(cells, "group")
+    c_cust = col(cells, "customer")
     comp_cols = {}
     for co_ in q("SELECT id, name, code FROM companies"):
         for k, c in enumerate(cells):
@@ -174,12 +175,13 @@ def parse_items_excl(rows):
         if not name or code in ("", None):
             continue
         code = (str(int(code)) if isinstance(code, float) and code == int(code) else str(code)).strip().upper()
-        if code in seen:
+        cust = str(cell(row, c_cust) or "").strip() if c_cust is not None else ""
+        if (code, cust.upper()) in seen:
             continue
-        seen.add(code)
+        seen.add((code, cust.upper()))
         v = cell(row, c_price)
         item = {"code": code, "name": name, "kind": "item", "percent": 0, "price": to_rate(f"{float(v):.4f}") if isinstance(v, (int, float)) else 0,
-                "description": None, "brand": None, "cost_code": None, "category": None, "grp": None, "unit": "", "company_prices": {}}
+                "description": None, "brand": None, "cost_code": None, "category": None, "grp": None, "unit": "", "company_prices": {}, "customer": cust}
         if c_desc is not None:
             item["description"] = str(cell(row, c_desc) or "").strip()
         if c_brand is not None:
@@ -308,6 +310,23 @@ def do_import(kind, rows, opts):
         co_id, cu_id = opts.get("company_id"), opts.get("price_customer")
         for r in rows:
             existing = q("SELECT id FROM items WHERE code = ?", (r["code"],), one=True)
+            if r.get("customer"):                       # a row with a customer name = THIS customer's own price for the item (the item's normal price is not touched)
+                cu = q("SELECT id FROM customers WHERE name = ? COLLATE NOCASE ORDER BY active DESC LIMIT 1", (r["customer"],), one=True)
+                if not cu:
+                    stats["skipped"] += 1
+                    if len(stats["notes"]) < 6:
+                        stats["notes"].append(f"Customer '{r['customer']}' (item {r['code']}) is not in the system: that row was skipped.")
+                    continue
+                item_id = existing["id"] if existing else x("""INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category, brand, hbl_code) VALUES (?,?,?,?,0,?,?,?,?,?,?)""",
+                                                          (r["code"], r["name"], r.get("description") or "", r["unit"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
+                                                           r.get("brand") or "", r.get("cost_code") or ""))
+                if not existing:
+                    stats["added"] += 1
+                if r["price"]:
+                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
+                         ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cu["id"], item_id, r["price"], now()))
+                    stats["updated"] += 1 if existing else 0
+                continue
             if r["kind"] == "subtotal" and q("SELECT 1 FROM items WHERE kind = 'subtotal'"):
                 stats["skipped"] += 1
                 continue
@@ -326,7 +345,7 @@ def do_import(kind, rows, opts):
                     stats["skipped"] += 1
             else:
                 item_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category, brand, hbl_code) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                            (r["code"], r["name"], r.get("description") or "", r["unit"], r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
+                            (r["code"], r["name"], r.get("description") or "", r["unit"], 0 if (cu_id or co_id) else r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
                              r.get("brand") or "", r.get("cost_code") or ""))
                 stats["added"] += 1
             for cid_, pr in (r.get("company_prices") or {}).items():          # a 'Price - company' column of the file

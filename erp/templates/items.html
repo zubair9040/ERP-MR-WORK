@@ -9,12 +9,15 @@
   <a class="btn light" href="{{ url_for('sales.items_export') }}" title="All items in one Excel sheet: change prices, names, categories in bulk, then load it back with Import and tick Update">{{ icon('excel', 16) }} Export all items to edit in Excel</a>
   <span class="muted" style="font-size:12.5px">To change many items: export, edit in Excel, then Import again and tick <b>Update records that already exist</b>. Price column: <b>Rates GST exclusive</b> (the 18% GST is added on the bill).</span></div>{% endif %}
 <div class="card">
-<form class="filters"><label class="grow-s">Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Code, name, description or group"></label>
+<form class="filters"><label class="grow-s">Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Code, name, description, brand or cost code"></label>
+  <label>Customer<input name="customer" value="{{ cust_txt }}" list="custnames" placeholder="Type a customer name" style="width:210px"></label>
+  <datalist id="custnames">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist>
+  <label>Customer's company<select name="company"><option value="">All companies</option>{% for c_ in comps %}<option value="{{ c_.id }}" {{ 'selected' if co_f == c_.id }}>{{ c_.name }}</option>{% endfor %}</select></label>
   <details class="msel"><summary>Category{% if cats_sel %} <b>({{ cats_sel|length }})</b>{% endif %}</summary><div class="msel-box">
     {% for c_ in cats %}<label class="check"><input type="checkbox" name="category" value="{{ c_ }}" {{ 'checked' if c_ in cats_sel }}> {{ c_ }}</label>{% endfor %}
     <label class="check"><input type="checkbox" name="category" value="(none)" {{ 'checked' if '(none)' in cats_sel }}> <i>No category yet</i></label></div></details>
-  <label>Company<select name="company"><option value="">All companies</option>{% for c_ in comps %}<option value="{{ c_.id }}" {{ 'selected' if co_f == c_.id }}>{{ c_.name }}</option>{% endfor %}</select></label>
   <label>Sort<select name="sort"><option value="">Item code</option><option value="category" {{ 'selected' if request.args.sort == 'category' }}>Category</option></select></label>
+  <label class="check" title="With a customer chosen, only that customer's own prices are shown. Tick this to also see the normal price of every item."><input type="checkbox" name="catalogue" value="1" {{ 'checked' if request.args.catalogue }}> Also show normal prices</label>
   <label class="check"><input type="checkbox" name="inactive" value="1" {{ 'checked' if request.args.inactive }}> Include inactive</label>
   <button class="btn grey">Filter</button>
   {% if filtered %}<a class="btn light clearf" href="{{ url_for('sales.items') }}">✕ Clear filter</a>{% endif %}</form>
@@ -22,16 +25,17 @@
 {% if can('items.edit') %}<div class="grp-bar" id="grpbar"><b id="grpn">0</b> ticked · put them in category
   <select name="category" style="width:200px"><option value="">— no category —</option>{% for c_ in cats %}<option>{{ c_ }}</option>{% endfor %}</select>
   <button class="btn small">Set category</button></div>{% endif %}
-<div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Name</th><th>Cost code</th><th>Company</th><th>Category</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th><th></th></tr>
+<div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Name</th><th>Cost code</th><th>Customer</th><th>Category</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th><th></th></tr>
 {% for it in rows %}<tr>{% if can('items.edit') %}<td><input type="checkbox" name="iid" value="{{ it.id }}" class="tick"></td>{% endif %}<td><b>{{ it.code }}</b></td><td>{{ it.name }}{% if not it.active %} <span class="tag">inactive</span>{% endif %}</td>
   <td class="muted">{{ it.hbl_code or '' }}</td>
-  <td>{% for r in cps.get(it.id, []) %}<span class="cat-pill" title="{{ r.name }}: price {{ r.price|rate }}">{{ r.name }} · {{ r.price|rate }}</span> {% else %}<span class="muted">All companies</span>{% endfor %}</td>
+  <td>{% if it.cust_id %}<a class="cat-pill" href="{{ url_for('sales.customer_prices', cid=it.cust_id) }}" title="{{ it.cust_name }}'s own price: open their price list">{{ it.cust_name }}</a>{% else %}<span class="muted">All customers (normal price)</span>{% endif %}</td>
   <td>{% if it.category %}<a class="cat-pill" href="?category={{ it.category|urlencode }}">{{ it.category }}</a>{% endif %}</td>
   <td>{{ it.description }}</td><td class="muted">{{ kinds.get(it.kind, it.kind) }}</td><td>{{ it.unit }}</td>
-  <td class="n">{% if it.kind == 'discount' %}{{ '%g'|format(it.percent) }}%{% elif it.kind == 'subtotal' %}{% else %}{% set mine = (cps.get(it.id) or [])|selectattr('company_id', 'equalto', co_f)|list if co_f else [] %}{{ (mine[0].price if mine else it.price)|rate }}{% endif %}</td>
-  <td class="n">{% if can('items.edit') %}<a href="{{ url_for('sales.item_form', item_id=it.id) }}">Edit</a>{% endif %}</td></tr>
+  <td class="n">{% if it.kind == 'discount' %}{{ '%g'|format(it.percent) }}%{% elif it.kind == 'subtotal' %}{% else %}<b>{{ it.shown_price|rate }}</b>{% endif %}</td>
+  <td class="n">{% if it.cust_id %}{% if can('customers.edit') %}<a href="{{ url_for('sales.customer_prices', cid=it.cust_id) }}">Edit price</a>{% endif %}{% elif can('items.edit') %}<a href="{{ url_for('sales.item_form', item_id=it.id) }}">Edit</a>{% endif %}</td></tr>
 {% else %}<tr><td colspan="11" class="muted">No items found.</td></tr>{% endfor %}</table></div></form>
-<p class="muted">Categories: Stationery item, Hygiene product, Note binding, Paper. Tick items and use "Set category" to set many at once. The Company column shows the companies that have their own price for the item ("All companies" = the normal price).</p></div>
+{% if truncated %}<p class="muted">Only the first 3,000 rows are shown. Choose a customer or category to narrow the list.</p>{% endif %}
+<p class="muted">Each customer who has their own price for an item has their own row with their name. On an invoice, choosing a customer fills in <b>that customer's</b> price (and never another customer's); items they have no own price for use the normal price. Categories: Stationery item, Hygiene product, Note binding, Paper. Tick items and use "Set category" to set many at once.</p></div>
 <script>
 (function () {
   const bar = document.getElementById('grpbar'); if (!bar) return;
