@@ -2,7 +2,7 @@
 rem Teaches this computer the ERP name. Needs to run as administrator (it asks for it by itself).
 net session >nul 2>&1
 if %errorlevel% neq 0 (
-  powershell -NoProfile -Command "Start-Process -FilePath \"%~f0\" -Verb RunAs"
+  powershell -NoProfile -Command "Start-Process '%~f0' -Verb RunAs"
   exit /b
 )
 set HOSTS=%SystemRoot%\System32\drivers\etc\hosts
