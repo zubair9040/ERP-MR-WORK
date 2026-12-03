@@ -155,6 +155,9 @@ def parse_items_excl(rows):
     c_item = col(cells, "item", "name", "description")
     c_brand = col(cells, "brand")
     c_unit = col(cells, "unit", "u/m")
+    c_cat = col(cells, "category")
+    cats = {"stationery item": "Stationery item", "stationery": "Stationery item", "hygiene product": "Hygiene product", "hygiene": "Hygiene product",
+            "note binding": "Note binding", "paper": "Paper"}
     out, seen = [], set()
     for row in rows[h + 1:]:
         name = str(cell(row, c_item) or "").strip()
@@ -168,7 +171,7 @@ def parse_items_excl(rows):
         v = cell(row, c_price)
         price = to_rate(f"{float(v):.4f}") if isinstance(v, (int, float)) else 0
         out.append({"code": code, "name": name, "kind": "item", "percent": 0, "description": str(cell(row, c_brand) or "").strip(),
-                    "unit": str(cell(row, c_unit) or "").strip(), "price": price})
+                    "unit": str(cell(row, c_unit) or "").strip(), "price": price, "category": cats.get(str(cell(row, c_cat) or "").strip().lower(), "")})
     return out
 
 
@@ -293,8 +296,8 @@ def do_import(kind, rows, opts):
                 elif not (co_id or cu_id):
                     stats["skipped"] += 1
             else:
-                item_id = x("INSERT INTO items (code, name, description, unit, price, kind, percent, grp) VALUES (?,?,?,?,?,?,?,?)",
-                            (r["code"], r["name"], r["description"], r["unit"], r["price"], r["kind"], r["percent"], r.get("grp") or ""))
+                item_id = x("INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (r["code"], r["name"], r["description"], r["unit"], r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or ""))
                 stats["added"] += 1
             if item_id and r["kind"] == "item" and r["price"]:
                 if co_id:

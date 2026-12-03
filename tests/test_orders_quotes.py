@@ -545,7 +545,7 @@ def test_dc_exp_code_is_the_hbl_code_only_and_hbl_items_are_in_the_item_list(app
     dc = pymupdf.open(stream=admin.get(f"/invoices/{inv['id']}/dc.pdf").data, filetype="pdf")[0].get_text()
     assert "EXP CODE" in dc and "SE00000581" in dc and its["code"] not in dc.replace("SE00000581", "")      # our own item code is not printed
     page = admin.get("/items").text
-    assert "HBL code" in page
+    assert "Cost code" in page
     # the item form has the field and keeps it
     with app.app_context():
         iid = q("SELECT id FROM items WHERE code = ?", (its["code"],), one=True)["id"]
@@ -859,7 +859,7 @@ def test_company_prices_customer_price_lock_warning_and_two_tab_invoice_excel(ap
         assert q("SELECT price FROM item_company_prices WHERE item_id = ? AND company_id = ?", (it["id"], gst["company_id"]), one=True)["price"] == 11440.68
         assert not q("SELECT 1 FROM item_company_prices WHERE item_id = ? AND company_id = ?", (it["id"], other))
     page = admin.get(f"/items?company={gst['company_id']}").text
-    assert "PL1" in page and "Company prices" in page
+    assert "PL1" in page and "<th>Company</th>" in page
     assert "PL1" not in admin.get(f"/items?company={other}").text
     api = admin.get(f"/api/customer/{gst['id']}").get_json()
     assert api["company_prices"][str(it["id"])] == "114.4068" and api["price_mode"] == "customer"
@@ -897,4 +897,21 @@ def test_company_can_hide_boxes_of_the_invoice_entry_screen(app):
     assert 'checked' not in _re.findall(r'<input type="checkbox" name="show_via"([^>]*)>', page)[0] and 'checked' in _re.findall(r'<input type="checkbox" name="show_po_no"([^>]*)>', page)[0]
     with app.app_context():
         x("UPDATE companies SET hide_fields = '' WHERE id = ?", (c["company_id"],))
+        commit()
+
+
+def test_item_category_set_filter_and_import(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        it = q("SELECT id, code FROM items WHERE kind = 'item' AND active = 1 ORDER BY id LIMIT 1", one=True)
+    t = _tok(admin, "/items")
+    admin.post("/items/set-category", data={"_csrf": t, "iid": [str(it["id"])], "category": "Hygiene product", "back": "/items"})
+    with app.app_context():
+        assert q("SELECT category FROM items WHERE id = ?", (it["id"],), one=True)["category"] == "Hygiene product"
+    page = admin.get("/items?category=Hygiene+product").text
+    assert it["code"] in page and "<th>Category</th>" in page and "<th>Cost code</th>" in page
+    assert it["code"] not in admin.get("/items?category=Paper").text
+    from erp.db import commit, x
+    with app.app_context():
+        x("UPDATE items SET category = '' WHERE id = ?", (it["id"],))
         commit()

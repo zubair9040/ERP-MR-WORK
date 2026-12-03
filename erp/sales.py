@@ -398,18 +398,22 @@ def items():
     if groups_sel:
         sql += f" AND COALESCE(grp, '') IN ({','.join('?' * len(groups_sel))})"
         args += [("" if g_ == "(none)" else g_) for g_ in groups_sel]
+    cats_sel = [c_ for c_ in a.getlist("category") if c_]
+    if cats_sel:
+        sql += f" AND COALESCE(category, '') IN ({','.join('?' * len(cats_sel))})"
+        args += [("" if c_ == "(none)" else c_) for c_ in cats_sel]
     if not a.get("inactive"):
         sql += " AND active = 1"
     co_f = a.get("company", type=int)
     if co_f:
         sql += " AND id IN (SELECT item_id FROM item_company_prices WHERE company_id = ?)"
         args.append(co_f)
-    order = "COALESCE(NULLIF(grp, ''), 'zzz') COLLATE NOCASE, code" if a.get("sort") == "group" else "kind != 'item', code, name COLLATE NOCASE"
+    order = "COALESCE(NULLIF(category, ''), 'zzz') COLLATE NOCASE, code" if a.get("sort") == "category" else ("COALESCE(NULLIF(grp, ''), 'zzz') COLLATE NOCASE, code" if a.get("sort") == "group" else "kind != 'item', code, name COLLATE NOCASE")
     cps = {}
-    for r in q("SELECT p.item_id, p.company_id, p.price, co.code FROM item_company_prices p JOIN companies co ON co.id = p.company_id ORDER BY co.sort, co.id"):
+    for r in q("SELECT p.item_id, p.company_id, p.price, co.code, co.name FROM item_company_prices p JOIN companies co ON co.id = p.company_id ORDER BY co.sort, co.id"):
         cps.setdefault(r["item_id"], []).append(r)
     return render_template("items.html", rows=q(sql + " ORDER BY " + order, args), kinds=ITEM_KINDS, groups=item_groups(), cps=cps, co_f=co_f, comps=companies(),
-                           groups_sel=groups_sel, filtered=bool(s or groups_sel or a.get("inactive") or a.get("sort") or co_f))
+                           groups_sel=groups_sel, cats=ITEM_CATEGORIES, cats_sel=cats_sel, filtered=bool(s or groups_sel or cats_sel or a.get("inactive") or a.get("sort") or co_f))
 
 
 def item_groups():
@@ -427,6 +431,25 @@ def items_set_group():
         x(f"UPDATE items SET grp = ? WHERE id IN ({','.join('?' * len(ids))})", [grp] + ids)
         commit()
         flash(f"{len(ids)} item(s) " + (f"put in group '{grp}'." if grp else "taken out of their group."), "ok")
+    back = request.form.get("back", "")
+    return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.items"))
+
+
+ITEM_CATEGORIES = ["Stationery item", "Hygiene product", "Note binding", "Paper"]
+
+
+@bp.route("/items/set-category", methods=["POST"])
+def items_set_category():
+    """Put the ticked items in a category (Stationery item, Hygiene product, Note binding, Paper), or take them out."""
+    ids = [int(v) for v in request.form.getlist("iid") if v.isdigit()]
+    cat = request.form.get("category", "").strip()
+    cat = cat if cat in ITEM_CATEGORIES else ""
+    if not ids:
+        flash("Tick the items first.", "err")
+    else:
+        x(f"UPDATE items SET category = ? WHERE id IN ({','.join('?' * len(ids))})", [cat] + ids)
+        commit()
+        flash(f"{len(ids)} item(s) " + (f"put in '{cat}'." if cat else "taken out of their category."), "ok")
     back = request.form.get("back", "")
     return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.items"))
 
@@ -457,22 +480,22 @@ def item_form(item_id=None):
                     " ".join(f.get("grp", "").split())[:60])
         except ValueError as e:
             flash(str(e) if "valid" in str(e) else "Percent, reorder level and opening quantity must be numbers.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), comps=companies(), cp={})
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={})
         dup = q("SELECT id FROM items WHERE code = ? AND code != '' AND id != ?", (vals[0], item_id or -1), one=True)
         if vals[-4] and q("SELECT 1 FROM items WHERE barcode = ? AND id != ?", (vals[-4], item_id or -1)):
             flash(f"Barcode {vals[-4]} is already used by another item.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), comps=companies(), cp={})
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={})
         if dup:
             flash(f"Item code {vals[0]} is already used by another item.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), comps=companies(), cp={})
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={})
         if it:
             x("""UPDATE items SET code=?, name=?, description=?, unit=?, price=?, kind=?, percent=?, active=?, reorder_level=?,
                  opening_cost=?, barcode=?, location=?, pcs_per_ctn=?, grp=? WHERE id=?""", vals + (item_id,))
-            x("UPDATE items SET hbl_code = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), item_id))
+            x("UPDATE items SET hbl_code = ?, category = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "", item_id))
         else:
             new_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, active, reorder_level,
                  opening_cost, barcode, location, pcs_per_ctn, grp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
-            x("UPDATE items SET hbl_code = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), new_id))
+            x("UPDATE items SET hbl_code = ?, category = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "", new_id))
         iid_now = item_id or new_id
         for co_ in companies():                        # this item's price for each company (blank = the normal price above)
             raw = (f.get(f"cp_{co_['id']}") or "").strip()
@@ -488,7 +511,7 @@ def item_form(item_id=None):
         commit()
         flash("Item saved.", "ok")
         return redirect(url_for("sales.items"))
-    return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), comps=companies(),
+    return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(),
                            cp={r["company_id"]: r["price"] for r in q("SELECT company_id, price FROM item_company_prices WHERE item_id = ?", (item_id,))} if item_id else {})
 
 
@@ -1237,16 +1260,16 @@ def items_import_sample():
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "price"
-    ws.append(["Item code", "Item", "Brand", "Unit", "Rates GST exclusive"])
+    ws.append(["Item code", "Item", "Brand", "Unit", "Rates GST exclusive", "Category"])
     for c in ws[1]:
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
-    for r in (["ATT", "Attendance Register", "Noble / Solo as per our sample", "Pcs", 114.4068], ["19MM", "Binder Clip 19mm", "Diamond", "Pkt", 39.8305],
-              ["TRAY", "Letter Tray", "Designer collection", "Pcs", 508.4746]):
+    for r in (["ATT", "Attendance Register", "Noble / Solo as per our sample", "Pcs", 114.4068, "Stationery item"], ["19MM", "Binder Clip 19mm", "Diamond", "Pkt", 39.8305, "Stationery item"],
+              ["TRAY", "Letter Tray", "Designer collection", "Pcs", 508.4746, "Stationery item"]):
         ws.append(r)
-    for col, w in zip("ABCDE", (14, 34, 34, 8, 20)):
+    for col, w in zip("ABCDEF", (14, 34, 34, 8, 20, 18)):
         ws.column_dimensions[col].width = w
-    ws["G1"], ws["G2"] = "How to use", "One row per item. 'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals."
-    ws["G3"] = "Then open Items > Import from Excel, choose this file, check the preview and press Import. Existing item codes are skipped unless you tick 'Update'."
+    ws["H1"], ws["H2"] = "How to use", "One row per item. 'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals."
+    ws["H3"] = "Category (optional): Stationery item, Hygiene product, Note binding or Paper. Then open Items > Import from Excel, choose this file, check the preview and press Import. Existing item codes are skipped unless you tick 'Update'."
     buf = io.BytesIO()
     wb.save(buf)
     return send_file(io.BytesIO(buf.getvalue()), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="items_import_sample.xlsx")

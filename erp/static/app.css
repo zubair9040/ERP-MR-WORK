@@ -642,3 +642,6 @@ table.rzd td { overflow: hidden; text-overflow: ellipsis }
 td.addr { min-width: 160px; max-width: 260px; font-size: 12.5px; color: var(--muted) }
 
 #grid tr.pdiff input[name=price] { background: #fff7ed; box-shadow: inset 0 0 0 2px #fb923c }
+
+.cat-pill { display: inline-block; background: #e8eaff; color: #3730a3; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; margin: 1px 2px 1px 0 }
+a.cat-pill:hover { background: #d8dcff }
