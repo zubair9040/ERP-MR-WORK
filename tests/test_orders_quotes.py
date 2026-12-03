@@ -770,3 +770,32 @@ def test_hbl_pack_style_is_editable_in_the_designer_and_printing_uses_the_edit(a
     with app.app_context():
         x("DELETE FROM print_layouts")
         commit()
+
+
+def test_items_import_from_an_excel_price_list_uses_the_gst_exclusive_rate(app):
+    import io
+    import re as _re
+    import openpyxl
+    admin = _client(app, "admin", "admin12345")
+    wb = openpyxl.Workbook()
+    wb.active.title = "PURCHASE ORDER"
+    wb.active.append(["Line", "Deliver Location"])
+    ws = wb.create_sheet("price")                                 # the price list is NOT the first tab
+    ws.append([None, "MR WORKING CODES", "SR#", "Item", "BRAND", "UNIT", "RATES GST inclusive", "GST 18%", "RATES GST exclusive"])
+    ws.append([None, "ZZ1", 1, "Test Binder Clip", "Diamond", "Pkt", 47, 8.46, 39.83050847457627])
+    ws.append([None, 9301, 2, "Test Calculator", "Casio", "Pcs", 760, 136.8, 644.0677966])
+    ws.append([None, "ZZ3", 3, "No price yet", "", "Pcs", None, 0, 0])
+    b = io.BytesIO()
+    wb.save(b)
+    b.seek(0)
+    assert 'value="items" selected' in admin.get("/import/?kind=items").text and "Import from Excel" in admin.get("/items").text
+    tok = _tok(admin, "/import/")
+    r = admin.post("/import/", data={"_csrf": tok, "kind": "items", "file": (b, "m.xlsx")}, content_type="multipart/form-data")
+    assert "Preview: 3 rows" in r.text and "39.8305" in r.text
+    token = _re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    admin.post("/import/", data={"_csrf": tok, "step": "confirm", "token": token}, follow_redirects=True)
+    with app.app_context():
+        it = q("SELECT price, unit, description FROM items WHERE code = 'ZZ1'", one=True)
+        assert it["price"] == 3983.05 and it["unit"] == "Pkt" and it["description"] == "Diamond"
+        assert q("SELECT price FROM items WHERE code = '9301'", one=True)["price"] == 64406.78
+        assert q("SELECT price FROM items WHERE code = 'ZZ3'", one=True)["price"] == 0

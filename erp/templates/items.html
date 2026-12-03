@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Items{% endblock %}
-{% block actions %}{% if can('items.edit') %}<a class="btn grey" href="{{ url_for('sales.item_form') }}">+ Add item</a>{% endif %}{% endblock %}
+{% block actions %}{% if can('admin.import') %}<a class="btn light" href="{{ url_for('importer.index', kind='items') }}">{{ icon('upload', 16) }} Import from Excel</a>{% endif %}{% if can('items.edit') %}<a class="btn grey" href="{{ url_for('sales.item_form') }}">+ Add item</a>{% endif %}{% endblock %}
 {% block content %}
 <div class="card">
 <form class="filters"><label class="grow-s">Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Code, name, description or group"></label>

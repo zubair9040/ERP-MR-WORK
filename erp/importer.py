@@ -16,20 +16,24 @@ bp = Blueprint("importer", __name__, url_prefix="/import")
 
 KINDS = {
     "customers": "Customers (QuickBooks: Reports > List > Customer Contact List)",
-    "items": "Items (QuickBooks: Reports > List > Item Price List, or Lists > Item List > Excel)",
+    "items": "Items (an Excel price list, or QuickBooks: Reports > List > Item Price List). A column 'Rates GST exclusive' is used as the price",
     "open_invoices": "Open invoices / bill-wise balances (QuickBooks: Reports > Customers & Receivables > Open Invoices)",
 }
 
 
 # ---- reading files ----------------------------------------------------------------------------
 def read_table(file_storage):
+    return read_tables(file_storage)[0]
+
+
+def read_tables(file_storage):
+    """Every sheet of an Excel file (or the one table of a CSV), each as a list of rows: the importer uses the first sheet that has the right headings."""
     name = (file_storage.filename or "").lower()
     raw = file_storage.read()
     if name.endswith((".xlsx", ".xlsm")):
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
-        ws = wb.worksheets[0]
-        return [["" if v is None else v for v in row] for row in ws.iter_rows(values_only=True)]
+        return [[["" if v is None else v for v in row] for row in ws.iter_rows(values_only=True)] for ws in wb.worksheets]
     if name.endswith(".xls"):
         raise ValueError("Old .xls files aren't supported. In Excel choose File > Save As > Excel Workbook (.xlsx), "
                          "or export from QuickBooks as CSV.")
@@ -39,7 +43,7 @@ def read_table(file_storage):
             break
         except UnicodeDecodeError:
             continue
-    return [row for row in csv.reader(io.StringIO(text))]
+    return [[row for row in csv.reader(io.StringIO(text))]]
 
 
 def norm(h):
@@ -133,7 +137,45 @@ def parse_customers(rows):
     return out
 
 
+def parse_items_excl(rows):
+    """A price list with a column 'RATES GST exclusive' (e.g. the Meezan Bank working sheet: code, item, brand, unit, rate with and without GST).
+    The item's price is the GST-exclusive rate, because the 18% is added on the bill."""
+    from .db import to_rate
+    hdr = None
+    for n, row in enumerate(rows[:40]):
+        cells = [norm(c) for c in row]
+        if any(c.startswith("rates gst exclusive") or c.startswith("rate gst exclusive") for c in cells):
+            hdr = (n, cells)
+            break
+    if not hdr:
+        return None
+    h, cells = hdr
+    c_price = next(k for k, c in enumerate(cells) if c.startswith("rate") and "exclusive" in c)
+    c_code = col(cells, "mr working codes", "working code", "code", "item code")
+    c_item = col(cells, "item", "name", "description")
+    c_brand = col(cells, "brand")
+    c_unit = col(cells, "unit", "u/m")
+    out, seen = [], set()
+    for row in rows[h + 1:]:
+        name = str(cell(row, c_item) or "").strip()
+        code = cell(row, c_code)
+        if not name or code in ("", None):
+            continue
+        code = (str(int(code)) if isinstance(code, float) and code == int(code) else str(code)).strip().upper()
+        if code in seen:
+            continue
+        seen.add(code)
+        v = cell(row, c_price)
+        price = to_rate(f"{float(v):.4f}") if isinstance(v, (int, float)) else 0
+        out.append({"code": code, "name": name, "kind": "item", "percent": 0, "description": str(cell(row, c_brand) or "").strip(),
+                    "unit": str(cell(row, c_unit) or "").strip(), "price": price})
+    return out
+
+
 def parse_items(rows):
+    special = parse_items_excl(rows)
+    if special is not None:
+        return special
     h, cells = find_header(rows, ["item", "name"])
     c_item = col(cells, "item", "name")
     c_type = col(cells, "type", exact=True)
@@ -248,8 +290,8 @@ def do_import(kind, rows, opts):
                 else:
                     stats["skipped"] += 1
                 continue
-            x("INSERT INTO items (code, name, description, unit, price, kind, percent) VALUES (?,?,?,?,?,?,?)",
-              (r["code"], r["name"], r["description"], r["unit"], r["price"], r["kind"], r["percent"]))
+            x("INSERT INTO items (code, name, description, unit, price, kind, percent, grp) VALUES (?,?,?,?,?,?,?,?)",
+              (r["code"], r["name"], r["description"], r["unit"], r["price"], r["kind"], r["percent"], r.get("grp") or ""))
             stats["added"] += 1
     elif kind == "open_invoices":
         pay_no = next_number("payments", "next_payment_number")
@@ -332,7 +374,17 @@ def index():
             flash("Choose what you're importing and pick a file.", "err")
             return redirect(url_for("importer.index"))
         try:
-            rows = PARSERS[kind](read_table(f))
+            rows, err = [], None
+            for table in read_tables(f):                         # the first sheet that has the right headings (the price list is often not the first tab)
+                try:
+                    rows = PARSERS[kind](table)
+                except ValueError as e:
+                    err = err or e
+                    continue
+                if rows:
+                    break
+            if not rows and err:
+                raise err
         except ValueError as e:
             flash(str(e), "err")
             return redirect(url_for("importer.index"))
@@ -352,5 +404,5 @@ def index():
                                total=total, opts=opts)
     counts = {k: q(f"SELECT COUNT(*) AS n FROM {t}", one=True)["n"] for k, t in
               (("customers", "customers"), ("items", "items"), ("invoices", "invoices"))}
-    return render_template("import.html", kinds=KINDS, preview=None, counts=counts,
+    return render_template("import.html", kinds=KINDS, preview=None, counts=counts, pre=request.args.get("kind", ""),
                            custs=q("SELECT id, name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE"))
