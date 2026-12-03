@@ -879,3 +879,22 @@ def test_company_prices_customer_price_lock_warning_and_two_tab_invoice_excel(ap
     book = openpyxl.load_workbook(io.BytesIO(admin.get("/invoices?export=xlsx").data))
     assert book.sheetnames == ["Invoices", "Items"]
     assert "REQ no" in [c.value for c in book["Invoices"][1]] and "Item code" in [c.value for c in book["Items"][1]] and book["Items"].max_row > 1
+
+
+def test_company_can_hide_boxes_of_the_invoice_entry_screen(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id, c.company_id FROM customers c WHERE c.active = 1 LIMIT 1", one=True)
+        x("UPDATE companies SET hide_fields = 'via,ctn_count,courier' WHERE id = ?", (c["company_id"],))
+        commit()
+    api = admin.get(f"/api/customer/{c['id']}").get_json()
+    assert api["company"]["hide"] == ["via", "ctn_count", "courier"]
+    page = admin.get(f"/settings/companies?edit={c['company_id']}").text
+    import re as _re
+    first = _re.findall(r'<input type="checkbox" name="show_(via|po_no)"[^>]*>', page)
+    boxes = dict(zip(first[::1], _re.findall(r'<input type="checkbox" name="show_(?:via|po_no)"([^>]*)>', page)))
+    assert 'checked' not in _re.findall(r'<input type="checkbox" name="show_via"([^>]*)>', page)[0] and 'checked' in _re.findall(r'<input type="checkbox" name="show_po_no"([^>]*)>', page)[0]
+    with app.app_context():
+        x("UPDATE companies SET hide_fields = '' WHERE id = ?", (c["company_id"],))
+        commit()

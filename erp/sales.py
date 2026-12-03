@@ -9,7 +9,7 @@ from .auth import can, check_customer_access, is_rep, rep_filter, roles
 from .db import commit, fmt, fmt_rate, next_number, pct_rnd, nice_date, now, parse_date, plain, q, settings, to_paisa, to_rate, rate_str, today, x
 from .ledger import apply_payments, balance, customers_with_balance, open_items, statement
 from .export import table_response
-from .companies import co_images, co_settings, companies, customer_company, default_company_id, get_company, next_invoice_number
+from .companies import co_images, co_settings, companies, customer_company, default_company_id, get_company, hidden_fields, next_invoice_number
 from .lines import compute, parse_price, parse_qty, price_text, qty_text
 
 bp = Blueprint("sales", __name__)
@@ -371,7 +371,7 @@ def customer_api(cid):
         pcts = [r["percent"] for r in q("SELECT percent FROM invoice_lines WHERE invoice_id = ? AND percent IS NOT NULL ORDER BY sort", (last["id"],))]
         last_discount = {"number": last["number"], "date": nice_date(last["date"]), "percents": pcts}
     return jsonify(prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
-                             "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"])} if co else None),
+                             "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"]), "hide": hidden_fields(co)} if co else None),
                    id=c["id"], name=c["name"], payment_mode=c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
                    balance=plain(balance(cid)), credit_limit=plain(c["credit_limit"]),

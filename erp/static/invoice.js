@@ -196,6 +196,16 @@
       ensureBlank(); recalc(); dirty = true;
     });
   }
+  // boxes this company does not use are hidden (set in Companies)
+  const HIDEABLE = ['bilti_no', 'via', 'ref_no', 'ctn_count', 'due_date', 'po_no', 'branch_id', 'delivery_mode', 'courier', 'tracking_no', 'contact_person', 'contact_phone', 'deliver_to', 'customer_message', 'notes'];
+  function applyHidden(list) {
+    HIDEABLE.forEach(n => {
+      const el = document.querySelector('#invform [name=' + n + ']'), lab = el && el.closest('label');
+      if (!lab) return;
+      if (list.includes(n)) { lab.style.display = 'none'; lab.dataset.hid = '1'; }
+      else if (lab.dataset.hid) { lab.style.display = ''; delete lab.dataset.hid; }
+    });
+  }
   const setText = (id, t) => { document.getElementById(id).textContent = t; };
   function loadCustomer() {
     if (!cust.value) return;
@@ -220,6 +230,7 @@
         `<a href="/customers/${c.id}">Customer account &amp; statement →</a><br><a href="/payments/new?customer_id=${c.id}">Receive payment →</a>`;
       const co = c.company, box = document.getElementById('invco');
       if (co) {
+        applyHidden(co.hide || []);
         // non-GST firm: PO no., ship-to, courier, tracking and delivery address belong on the delivery challan, so tuck them away
         const dcf = document.getElementById('dcfields'), dcd = document.getElementById('dcdetails');
         if (dcf && dcd) {

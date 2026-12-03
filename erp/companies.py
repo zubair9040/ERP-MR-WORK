@@ -99,6 +99,19 @@ def co_images(cid):
             "letterhead": image_path(f"lh_c{cid}") if cid else None}
 
 
+# boxes of the invoice entry screen that a company can switch off (everything is shown unless you untick it)
+INVOICE_FIELDS = [("bilti_no", "Bilti no."), ("via", "Via"), ("ref_no", "Ref no."), ("ctn_count", "No. of CTN"), ("due_date", "Due date"), ("po_no", "PO no."),
+                  ("branch_id", "Ship to (branch)"), ("delivery_mode", "Delivery by (courier / self)"), ("courier", "Courier"), ("tracking_no", "CN / tracking no."),
+                  ("contact_person", "Contact person"), ("contact_phone", "Contact no."), ("deliver_to", "Deliver to (address)"), ("customer_message", "Customer message"),
+                  ("notes", "Memo")]
+
+
+def hidden_fields(co):
+    raw = (co["hide_fields"] or "") if co and "hide_fields" in co.keys() else ""
+    ok = {k for k, _ in INVOICE_FIELDS}
+    return [k for k in raw.split(",") if k in ok]
+
+
 def price_mode(co):
     """'customer' = every customer has their own price per item; 'catalogue' = one price for everybody (the item's own price, or this company's price for it).
     Unset: the GST firms price per customer, the non-GST firm uses the catalogue."""
@@ -176,6 +189,7 @@ def manage():
         vals["gst_registered"] = 1 if f.get("gst_registered") else 0
         vals["hbl_enabled"] = 1 if f.get("hbl_enabled") else 0
         vals["price_mode"] = f.get("price_mode") if f.get("price_mode") in ("customer", "catalogue") else ""
+        vals["hide_fields"] = ",".join(k for k, _ in INVOICE_FIELDS if not f.get("show_" + k))
         try:
             vals["default_tax_rate"] = float(f.get("default_tax_rate") or 0) if vals["gst_registered"] else 0
             vals["next_invoice_number"] = int(f.get("next_invoice_number") or 1)
@@ -231,7 +245,7 @@ def manage():
         rows.append({"c": c, "customers": n_c, "invoices": n_i, "logo": bool(image_path(f"logo_c{c['id']}")),
                      "next": next_invoice_number(c["id"])})
     s = settings()
-    return render_template("companies.html", rows=rows, edit=edit, purchase_co=s.get("default_purchase_company"),
+    return render_template("companies.html", rows=rows, edit=edit, purchase_co=s.get("default_purchase_company"), invoice_fields=INVOICE_FIELDS,
                            salary_co=s.get("salary_company"))
 
 

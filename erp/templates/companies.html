@@ -12,6 +12,10 @@
     <label class="wide">Prices <select name="price_mode"><option value="" {{ 'selected' if not c or not c.price_mode }}>Automatic (GST firm: every customer has own prices · non-GST: one price for all)</option>
       <option value="customer" {{ 'selected' if c and c.price_mode == 'customer' }}>Every customer has their own price for each item</option>
       <option value="catalogue" {{ 'selected' if c and c.price_mode == 'catalogue' }}>One fixed price for all customers (the item's price, or this company's price for it)</option></select></label>
+    <div class="wide" style="border:1px solid var(--line);border-radius:10px;padding:10px 12px"><b>Boxes on the invoice entry screen for this company</b>
+      <span class="muted" style="font-size:12.5px"> (tick what you want to see; the rest are hidden for this company's customers)</span>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px 14px;margin-top:8px">
+      {% for k, t in invoice_fields %}<label class="check"><input type="checkbox" name="show_{{ k }}" value="1" {{ 'checked' if not c or k not in c.hide_fields.split(',') }}> {{ t }}</label>{% endfor %}</div></div>
     <label>NTN<input name="ntn" value="{{ c.ntn if c else '' }}"></label>
     <label>GST / STRN number<input name="gst_no" value="{{ c.gst_no if c else '' }}"></label>
     <label>Default sales tax %<input name="default_tax_rate" value="{{ '%g'|format(c.default_tax_rate) if c else '0' }}" inputmode="decimal"></label>
