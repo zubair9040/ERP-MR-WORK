@@ -690,3 +690,44 @@ def test_same_po_twice_needs_a_tick_and_ctn_column_is_gone(app):
     assert len(j["dcs"]) == 2
     page = admin.get("/invoices/new").text
     assert "CTN QTY" not in page and "NO. OF CTN" in page
+
+
+def test_qr_codes_hold_the_printed_dc_or_invoice_number(app):
+    import pytest
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+    import pymupdf
+    from erp.db import commit, set_setting, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id FROM customers c WHERE c.active = 1 AND c.company_id = (SELECT id FROM companies WHERE gst_registered = 1 ORDER BY id LIMIT 1) LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+        x("DELETE FROM print_layouts")
+        commit()
+    admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-10-02", "po_no": "QR-1", "confirm_po": "1",
+                                      "code": [it], "qty": ["3"], "price": ["100"], "unit": [""], "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "18"})
+    with app.app_context():
+        inv = q("SELECT * FROM invoices ORDER BY id DESC", one=True)
+
+    def codes(pdf_bytes):
+        out = []
+        for page in pymupdf.open(stream=pdf_bytes, filetype="pdf"):
+            pix = page.get_pixmap(dpi=200)
+            img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.h, pix.w, pix.n)[:, :, :3]
+            val, _, _ = cv2.QRCodeDetector().detectAndDecode(np.ascontiguousarray(img))
+            out.append(val)
+        return out
+    num = str(inv["number"])
+    assert num in codes(admin.get(f"/invoices/{inv['id']}.pdf").data)
+    assert num in codes(admin.get(f"/invoices/{inv['id']}/dc.pdf").data)
+    t = _tok(admin, "/invoices")
+    for what in ("invoices", "dcs", "slips"):
+        r = admin.post("/invoices/print", data={"_csrf": t, "what": what, "inv": [str(inv["id"])]})
+        assert r.status_code == 200 and num in codes(r.data), what
+    with app.app_context():
+        set_setting("qr_link", "1")
+        commit()
+    assert "/t/" in codes(admin.get(f"/invoices/{inv['id']}.pdf").data)[0]
+    with app.app_context():
+        set_setting("qr_link", "0")
+        commit()

@@ -5,7 +5,7 @@ from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
 
 from .auth import allowed_companies, check_customer_access, current_company
-from .batchpdf import track_url
+from .batchpdf import qr_value, track_url
 from .db import commit, nice_date, now, q, today, x
 from .ledger import open_items
 
@@ -74,8 +74,13 @@ def dispatch(number):
 @bp.route("/qr/<int:number>.svg")
 def qr(number):
     """The QR code picture (used by the HBL pack pages)."""
-    inv = _find(number)
-    w = QrCodeWidget(track_url(inv["company_id"], number), barLevel="M", barBorder=0)
+    from .db import settings
+    if settings().get("qr_link") == "1":
+        inv = _find(number)
+        text = track_url(inv["company_id"], number)
+    else:
+        text = str(number)                      # the DC / invoice number as printed on the page
+    w = QrCodeWidget(text, barLevel="M", barBorder=0)
     b = w.getBounds()
     d = Drawing(100, 100, transform=[100 / (b[2] - b[0]), 0, 0, 100 / (b[3] - b[1]), 0, 0])
     d.add(w)

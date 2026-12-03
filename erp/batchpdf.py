@@ -34,6 +34,15 @@ def track_url(company_id, number):
     return f"{base}/t/{number}?c={company_id}"
 
 
+def qr_value(company_id, inv_number, shown_number):
+    """What the QR code holds. By default just the DC / invoice number printed on the page (a scanner types it, and the ERP search finds it).
+    With the setting 'QR opens the status page' it holds the link instead."""
+    from .db import settings
+    if settings().get("qr_link") == "1":
+        return track_url(company_id, inv_number)
+    return str(shown_number)
+
+
 def safe_name(text, limit=40):
     import re
     t = re.sub(r"[^A-Za-z0-9 _.\-]+", "", str(text or "")).strip()
@@ -357,7 +366,7 @@ def bill_pages(doc, d):
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 8)
     top = 76
     pages = _pack(rh, 232 - top - hh, 280 - 44 - hh, 8)
-    url = track_url(inv["company_id"], inv["number"])
+    url = qr_value(inv["company_id"], inv["number"], inv["number"])
     for pn, idx in enumerate(pages, 1):
         doc.header("INVOICE", inv["number"], _dmy(inv["date"]), url)
         keys = [("INVOICE #", inv["number"]), ("DC #", d["dc"]), ("PO #", _po_for_bill(doc, d)), ("REQ #", d["req"]), ("BR. CODE #", d["cc"])]
@@ -384,7 +393,7 @@ def dc_pages(doc, d):
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 4)
     top = 76
     pages = _pack(rh, 262 - top - hh, 262 - 44 - hh, 0)
-    url = track_url(inv["company_id"], inv["number"])
+    url = qr_value(inv["company_id"], inv["number"], d["dc"])
     for pn, idx in enumerate(pages, 1):
         doc.header("DELIVERY CHALLAN", d["dc"], _dmy(inv["date"]), url)
         keys = [("DC #", d["dc"]), ("INVOICE #", inv["number"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH / COST CODE", d["cc"])]
@@ -556,7 +565,7 @@ def slip_page(doc, d):
     dcx = x0 + left_w + (bw - left_w - qs - 4) / 2
     doc.text(dcx, mid + 2.5, "DC NO.", "Helvetica-Bold", 11, "c", color=doc.accent)
     doc.text(dcx, mid + 8.5, str(d["dc"]), "Helvetica-Bold", 22, "c")
-    doc.qr(x0 + bw - qs - 3, mid + 2, qs, track_url(inv["company_id"], inv["number"]))
+    doc.qr(x0 + bw - qs - 3, mid + 2, qs, qr_value(inv["company_id"], inv["number"], d["dc"]))
     doc.hline(x0, x0 + bw, y0 + bh - 9, 1.0, doc.accent)
     frm = f"FROM: {(s.get('company_name') or '').upper()}, {s.get('company_address') or ''}   {s.get('company_phone') or ''}"
     doc.text(105, y0 + bh - 6.6, frm[:150], "Helvetica-Bold", 7.5, "c")
