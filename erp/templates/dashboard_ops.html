@@ -2,11 +2,43 @@
 {% block title %}Work to do{% endblock %}
 {% block content %}
 <div class="hello"><div><h2>{{ greet }}, {{ g.user.name.split()[0] }} 👋</h2><p>Your work to do.</p></div><span class="muted">{{ today|d }}</span></div>
-<div class="attn">
-  {% if can('invoices.view') %}
-  <a href="{{ url_for('sales.invoices', from=today[:8] ~ '01') }}" class="ok">{{ icon('list', 20) }}<span>Bills made<small>This month · {{ made_today }} today</small></span><span class="cnt"><b>{{ made }}</b></span></a>
-  <a href="{{ url_for('sales.invoices', bill='none') }}" class="{{ 'red' if to_bill else 'ok' }}">{{ icon('send', 20) }}<span>Left for billing<small>Invoices of the last 90 days where the bill is not done yet</small></span><span class="cnt"><b>{{ to_bill }}</b></span></a>
-  <a href="{{ url_for('sales.invoices', delivered='no') }}" class="{{ 'blue' if to_dispatch else 'ok' }}">{{ icon('truck', 20) }}<span>Left for dispatch<small>Invoices of the last 90 days not dispatched yet</small></span><span class="cnt"><b>{{ to_dispatch }}</b></span></a>
-  {% else %}<a class="ok">{{ icon('check', 20) }}<span>Nothing to show<small>Your login has no invoice access</small></span></a>{% endif %}
+{% include "_workboxes.html" %}
+{% if can('invoices.view') %}
+{% macro chip(a) %}<span class="agechip {{ 'r' if a > 14 else ('a' if a > 5 else 'b') }}">{{ a }}</span>{% endmacro %}
+<div class="wgrid w2">
+  <div class="card"><h3 class="mini-h">Bills made vs bills done · last 14 days</h3>
+    <svg viewBox="0 0 700 230" width="100%" role="img" aria-label="Bills made and bills done per day">
+      {% for g_ in range(0, 4) %}{% set val = (peak * g_ / 3)|round|int %}{% set y = 200 - (g_ / 3) * 170 %}<line x1="40" x2="700" y1="{{ y }}" y2="{{ y }}" stroke="#eceefa"/><text x="32" y="{{ y + 4 }}" font-size="10" fill="#8a8fa8" text-anchor="end">{{ val }}</text>{% endfor %}
+      {% for c in chart %}{% set bw = 660 / 14 %}{% set x = 46 + loop.index0 * bw %}
+        <rect x="{{ x }}" width="{{ bw * 0.36 }}" y="{{ 200 - c.made / peak * 170 }}" height="{{ c.made / peak * 170 }}" rx="3" fill="#5b5bf0"><title>{{ c.wd }} {{ c.d }}: {{ c.made }} bills made</title></rect>
+        <rect x="{{ x + bw * 0.38 }}" width="{{ bw * 0.36 }}" y="{{ 200 - c.done / peak * 170 }}" height="{{ c.done / peak * 170 }}" rx="3" fill="#34d399"><title>{{ c.wd }} {{ c.d }}: {{ c.done }} bills done</title></rect>
+        <text x="{{ x + bw * 0.37 }}" y="218" font-size="10" fill="#8a8fa8" text-anchor="middle">{{ c.wd }}</text>{% endfor %}
+    </svg>
+    <div class="muted" style="font-size:12px"><span style="color:#5b5bf0">■</span> Bills made &nbsp; <span style="color:#34d399">■</span> Bill done</div></div>
+  <div class="card"><h3 class="mini-h">Where are my bills?</h3>
+    {% for name, n, col in stages %}<div class="row"><span>{{ name }}</span><b>{{ n }}</b></div><div class="bar"><i style="width:{{ (n * 100 / (stages[0][1] or 1))|round }}%;background:{{ col }}"></i></div>{% endfor %}
+    <div class="muted" style="font-size:12px;margin-top:10px">Of your last {{ stages[0][1] }} bills</div></div>
 </div>
+<div class="wgrid w3">
+  <div class="card"><h3 class="mini-h">Oldest · waiting for billing</h3><table><tr><th>Bill</th><th>Customer</th><th class="n">Days</th></tr>
+    {% for r in to_bill %}<tr><td><a href="{{ url_for('sales.invoice_view', iid=r.id) }}">{{ r.number }}</a></td><td>{{ r.customer }}</td><td class="n">{{ chip(r.age) }}</td></tr>{% else %}<tr><td colspan="3" class="muted">Nothing waiting 👍</td></tr>{% endfor %}</table>
+    <p style="margin:10px 0 0"><a class="btn light small" href="{{ url_for('sales.invoices', bill='none') }}">Open all {{ wb.to_bill }} →</a></p></div>
+  <div class="card"><h3 class="mini-h">Oldest · waiting for dispatch</h3><table><tr><th>Bill</th><th>Customer</th><th class="n">Days</th></tr>
+    {% for r in to_disp %}<tr><td><a href="{{ url_for('sales.invoice_view', iid=r.id) }}">{{ r.number }}</a></td><td>{{ r.customer }}</td><td class="n">{{ chip(r.age) }}</td></tr>{% else %}<tr><td colspan="3" class="muted">Nothing waiting 👍</td></tr>{% endfor %}</table>
+    <p style="margin:10px 0 0"><a class="btn light small" href="{{ url_for('sales.invoices', dispatch='no') }}">Open all {{ wb.to_dispatch }} →</a></p></div>
+  <div class="card"><h3 class="mini-h">POs with pending items</h3><table><tr><th>Customer / PO</th><th class="n">Pending</th></tr>
+    {% for r in pend %}<tr><td>{{ r.p.customer }}<br><span class="muted" style="font-size:12px">PO {{ r.p.po_no }} · {{ r.days }} days</span></td><td class="n"><span class="agechip a">{{ r['lines']|length }} item{{ 's' if r['lines']|length != 1 }}</span></td></tr>{% else %}<tr><td colspan="2" class="muted">No pending POs</td></tr>{% endfor %}</table>
+    <p style="margin:10px 0 0"><a class="btn light small" href="{{ url_for('sales.pending_pos') }}">Open Pending POs →</a></p></div>
+</div>
+<div class="wgrid w3">
+  <div class="card"><h3 class="mini-h">Unpaid bills follow-up (count only)</h3>
+    {% for k, v in follow.items() %}<div class="row"><span>{{ k }}</span><b>{{ v }} bills</b></div><div class="bar"><i style="width:{{ (v * 100 / follow_max)|round }}%;background:{{ ['#34d399', '#fbbf24', '#fb923c', '#ef4444'][loop.index0] }}"></i></div>{% endfor %}</div>
+  <div class="card"><h3 class="mini-h">Today's team work</h3>
+    {% for t in team %}<div class="row" style="margin:0;padding:9px 0;border-bottom:1px solid var(--line)"><span>👤 {{ t.name }}</span><b>{{ t.n }} bill{{ 's' if t.n != 1 }}</b></div>{% else %}<p class="muted">No bills made yet today.</p>{% endfor %}</div>
+  <div class="card"><h3 class="mini-h">Quick actions</h3>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><a class="btn" href="{{ url_for('sales.invoice_new') }}">＋ New invoice</a><a class="btn light" href="{{ url_for('sales.invoices') }}">Print bill pack</a>
+      <a class="btn light" href="{{ url_for('sales.invoices', delivered='no') }}">Mark delivered</a><a class="btn light" href="{{ url_for('sales.invoices') }}">Find a bill</a></div>
+    <p class="muted" style="font-size:12.5px;margin-top:14px">Tip: click any number above to open that exact list.</p></div>
+</div>
+{% else %}<a class="ok">{{ icon('check', 20) }}<span>Nothing to show<small>Your login has no invoice access</small></span></a>{% endif %}
 {% endblock %}

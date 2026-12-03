@@ -201,17 +201,78 @@ def _attention(where, args, aging_rows, custs):
     return out
 
 
-def _operator_dashboard(where, args):
-    """For logins without the full dashboard (e.g. computer operator): only the work to do."""
+_FOLLOW_CACHE = {}
+
+
+def _unpaid_ages(where, args):
+    """How many unpaid bills are 0-30 / 31-60 / 61-90 / 90+ days old (counts only, no money). Cached for two minutes: it is the same for everybody."""
+    import time
+    key = (where, tuple(sorted(args.items(), key=lambda kv: kv[0])))
+    hit = _FOLLOW_CACHE.get(key)
+    if hit and time.time() - hit[0] < 120:
+        return hit[1]
+    from .ledger import open_items
+    today_d = date.today()
+    out = {"0-30 days": 0, "31-60 days": 0, "61-90 days": 0, "90+ days": 0}
+    for c in q(f"SELECT c.id FROM customers c WHERE c.active = 1 {where}", dict(args)):
+        o = open_items(c["id"])[0]
+        ids = [i for i, v in o.items() if v > 0]
+        if not ids:
+            continue
+        for r in q(f"SELECT date FROM invoices WHERE id IN ({','.join('?' * len(ids))})", ids):
+            age = (today_d - date.fromisoformat(r["date"])).days
+            out["0-30 days" if age <= 30 else "31-60 days" if age <= 60 else "61-90 days" if age <= 90 else "90+ days"] += 1
+    _FOLLOW_CACHE[key] = (time.time(), out)
+    return out
+
+
+def work_boxes(where, args):
+    """The five work-to-do boxes shown on every dashboard: bills made, left for billing, left for dispatch, not submitted, POs with pending items."""
+    from .sales import pending_counts
     t = date.today()
     since = (t - timedelta(days=90)).isoformat()
     base = f"FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 AND i.notes NOT LIKE 'Imported%' {where}"
-    made = q(f"SELECT COUNT(*) AS n {base} AND i.date >= :m", {**args, "m": t.replace(day=1).isoformat()}, one=True)["n"]
-    made_today = q(f"SELECT COUNT(*) AS n {base} AND i.date = :d", {**args, "d": t.isoformat()}, one=True)["n"]
-    to_bill = q(f"SELECT COUNT(*) AS n {base} AND i.date >= :s AND i.billed_on = '' AND i.submitted_on = ''", {**args, "s": since}, one=True)["n"]
-    to_dispatch = q(f"SELECT COUNT(*) AS n {base} AND i.date >= :s AND i.dispatched_on = '' AND i.delivered_on = ''", {**args, "s": since}, one=True)["n"]
+
+    def n(extra, **kw):
+        return q(f"SELECT COUNT(*) AS n {base} {extra}", {**args, **kw}, one=True)["n"]
+    pn, pi, _ = pending_counts()
+    unsub = q(f"""SELECT COUNT(*) AS n FROM invoices i JOIN customers c ON c.id = i.customer_id
+                  WHERE i.void = 0 AND i.submitted_on = '' AND c.bill_submit = 1 AND i.notes NOT LIKE 'Imported%' {where}""", dict(args), one=True)["n"]
+    return {"made_month": n("AND i.date >= :m", m=t.replace(day=1).isoformat()), "made_today": n("AND i.date = :d", d=t.isoformat()),
+            "to_bill": n("AND i.date >= :s AND i.billed_on = '' AND i.submitted_on = ''", s=since),
+            "to_dispatch": n("AND i.date >= :s AND i.dispatched_on = '' AND i.delivered_on = ''", s=since),
+            "unsub": unsub, "pend_pos": pn, "pend_items": pi, "month_start": t.replace(day=1).isoformat()}
+
+
+def _operator_dashboard(where, args):
+    """For logins without the full dashboard (e.g. computer operator): the work to do, with charts and lists, no money."""
+    from .sales import pending_list
+    t = date.today()
+    since = (t - timedelta(days=90)).isoformat()
+    wb = work_boxes(where, args)
+    base = f"FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 AND i.notes NOT LIKE 'Imported%' {where}"
+    days = [(t - timedelta(days=k)).isoformat() for k in range(13, -1, -1)]
+    made = {r["d"]: r["n"] for r in q(f"SELECT i.date AS d, COUNT(*) AS n {base} AND i.date >= :a GROUP BY i.date", {**args, "a": days[0]})}
+    done = {r["d"]: r["n"] for r in q(f"SELECT i.billed_on AS d, COUNT(*) AS n {base} AND i.billed_on >= :a GROUP BY i.billed_on", {**args, "a": days[0]})}
+    chart = [{"d": d[8:], "wd": date.fromisoformat(d).strftime("%a"), "made": made.get(d, 0), "done": done.get(d, 0)} for d in days]
+    peak = max([c["made"] for c in chart] + [c["done"] for c in chart] + [1])
+    last = q(f"SELECT i.billed_on, i.dispatched_on, i.delivered_on, i.submitted_on {base} ORDER BY i.date DESC, i.number DESC LIMIT 100", dict(args))
+    stages = [("Bill made", len(last), "#5b5bf0"), ("Bill done", sum(1 for r in last if r["billed_on"] or r["submitted_on"]), "#34d399"),
+              ("Dispatched", sum(1 for r in last if r["dispatched_on"] or r["delivered_on"]), "#38bdf8"),
+              ("Delivered", sum(1 for r in last if r["delivered_on"]), "#fbbf24"), ("Submitted", sum(1 for r in last if r["submitted_on"]), "#f472b6")]
+
+    def oldest(extra):
+        return [dict(r, age=(t - date.fromisoformat(r["date"])).days) for r in q(
+            f"SELECT i.id, i.number, i.date, c.name AS customer {base} AND i.date >= :s {extra} ORDER BY i.date, i.number LIMIT 5", {**args, "s": since})]
+    to_bill = oldest("AND i.billed_on = '' AND i.submitted_on = ''")
+    to_disp = oldest("AND i.dispatched_on = '' AND i.delivered_on = ''")
+    pend = pending_list(where, args)[:4]
+    team = q(f"""SELECT COALESCE(u.name, 'Someone') AS name, COUNT(*) AS n FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN users u ON u.id = i.created_by
+                 WHERE i.void = 0 AND i.date = :d {where} GROUP BY i.created_by ORDER BY n DESC LIMIT 6""", {**args, "d": t.isoformat()})
+    follow = _unpaid_ages(where, args)
     hour = datetime.now().hour
-    return render_template("dashboard_ops.html", made=made, made_today=made_today, to_bill=to_bill, to_dispatch=to_dispatch,
+    return render_template("dashboard_ops.html", wb=wb, chart=chart, peak=peak, stages=stages, to_bill=to_bill, to_disp=to_disp, pend=pend, team=team,
+                           follow=follow, follow_max=max(list(follow.values()) + [1]),
                            greet="Good morning" if hour < 12 else ("Good afternoon" if hour < 17 else "Good evening"))
 
 
@@ -299,7 +360,7 @@ def dashboard():
                            series=series, peak=peak, recent=recent, recent_pay=recent_pay, top=top, buckets=buckets,
                            greet=greet, customers_count=len([c for c in custs if c["balance"] > 0]),
                            period=period, start=start, end=end, periods=PERIODS, K=K,
-                           attention=_attention(where, args, aging_rows, custs))
+                           attention=_attention(where, args, aging_rows, custs), wb=work_boxes(where, args))
 
 
 SETTING_FIELDS = [

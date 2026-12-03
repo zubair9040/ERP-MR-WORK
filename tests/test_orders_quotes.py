@@ -358,11 +358,12 @@ def test_customer_prices_last_discount_and_unsubmitted_bills_on_dashboard(app):
         from erp.db import commit, x
         x("UPDATE customers SET bill_submit = 0")
         commit()
-    assert "Bills not submitted" not in admin.get("/").text
+    import re as _r
+    assert _r.search(r"<b>0</b>Bills not submitted", admin.get("/").text)
     with app.app_context():
         x("UPDATE customers SET bill_submit = 1 WHERE id = ?", (gst["id"],))
         commit()
-    assert "Bills not submitted" in admin.get("/").text
+    assert not _r.search(r"<b>0</b>Bills not submitted", admin.get("/").text) and "Bills not submitted" in admin.get("/").text
 
 
 def test_letterhead_upload_template_and_prints(app, tmp_path):

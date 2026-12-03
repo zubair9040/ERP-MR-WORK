@@ -603,3 +603,24 @@ th .rz:hover, th .rz:active { background: var(--accent); opacity: .35 }
 table.rzd td { overflow: hidden; text-overflow: ellipsis }
 
 #grid:not(.showpoq) .c-poq { display: none }
+
+/* work-to-do boxes (every dashboard) */
+.wbx { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px }
+.wbx a { display: flex; gap: 14px; align-items: center; padding: 16px 18px; border-radius: 14px; background: var(--card, #fff); border: 1px solid var(--line); text-decoration: none; color: inherit; box-shadow: 0 1px 2px rgba(20,20,60,.06) }
+.wbx a:hover { box-shadow: 0 4px 14px rgba(20,20,60,.12) }
+.wbx i { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: #eef0ff; color: #5b5bf0; flex: none }
+.wbx b { display: block; font-size: 30px; line-height: 1.05 }
+.wbx span { font-size: 13px; color: var(--muted) } .wbx small { display: block; font-size: 12px; opacity: .85 }
+.wbx a.red i { background: #fee2e2; color: #b91c1c } .wbx a.red b { color: #b91c1c }
+.wbx a.blue i { background: #dbeafe; color: #1d4ed8 } .wbx a.blue b { color: #1d4ed8 }
+.wbx a.amber i { background: #fef3c7; color: #b45309 } .wbx a.amber b { color: #b45309 }
+.wbx a.violet i { background: #ede9fe; color: #6d28d9 } .wbx a.violet b { color: #6d28d9 }
+.wgrid { display: grid; gap: 14px; margin-bottom: 14px }
+.wgrid .card { margin: 0 }
+.wgrid .bar { height: 8px; border-radius: 9px; background: #eceefa; overflow: hidden } .wgrid .bar i { display: block; height: 100%; border-radius: 9px }
+.wgrid .row { display: flex; justify-content: space-between; margin: 11px 0 5px }
+@media (min-width: 1100px) { .w2 { grid-template-columns: 2fr 1fr } .w3 { grid-template-columns: repeat(3, 1fr) } }
+.agechip { display: inline-block; min-width: 34px; text-align: center; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 700 }
+.agechip.r { background: #fee2e2; color: #991b1b } .agechip.a { background: #fef3c7; color: #92400e } .agechip.b { background: #dbeafe; color: #1e40af }
+.mini-h { margin: 0 0 12px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted) }
+.wbx b { color: var(--ink, #12142b) } .wbx a.red b { color: #b91c1c } .wbx a.blue b { color: #1d4ed8 } .wbx a.amber b { color: #b45309 } .wbx a.violet b { color: #6d28d9 }

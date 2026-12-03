@@ -490,6 +490,8 @@ def invoices():
         where += " AND i.submitted_on != ''"
     elif a.get("submitted") == "no":
         where += " AND i.submitted_on = '' AND i.void = 0"
+    if a.get("dispatch") == "no":
+        where += " AND i.dispatched_on = '' AND i.delivered_on = '' AND i.void = 0"
     if a.get("delivered") == "yes":
         where += " AND i.delivered_on != ''"
     elif a.get("delivered") == "no":
