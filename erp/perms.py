@@ -29,6 +29,7 @@ AREAS = [
                  ("reports.costs", "See costs, stock value & profit")]),
     ("Admin", [("approve.voids", "Approve void / delete requests (others must ask)"), ("admin.users", "Users & roles"), ("admin.settings", "Settings, companies, print designer, sales reps"),
                ("admin.import", "Import data")]),
+    ("Money", [("amounts.view", "See money amounts (invoice totals, balances, what customers owe). Without it the invoice and customer lists show only Paid / Unpaid")]),
     ("Dashboard", [("dashboard.full", "See the full dashboard (sales, receivable, charts). Without it only the work to do shows: DCs to deliver and bills to submit")]),
     ("Team", [("team.time", "See the staff active-time report"), ("tasks.assign", "Assign tasks to others and see everyone's tasks")]),
     ("Limits", [("scope.own_customers", "Only their own customers (sales rep login)")]),
@@ -107,7 +108,9 @@ def seed(con):
 
 NEW_GRANTS = {  # role name -> permissions added once (Admin gets everything automatically)
     "team_v1": {"Full Access": ["tasks.assign"]},
-    "dashboard_v1": "ALL",                              # everybody who had the dashboard keeps it; only new slim roles lack it
+    "dashboard_v1": "ALL",
+    "amounts_v1": "AMOUNTS",                            # everybody keeps seeing amounts, except operator roles
+    "dashboard_v2": "NO_OPERATOR_DASH",                 # operator roles get the slim work-to-do dashboard                              # everybody who had the dashboard keeps it; only new slim roles lack it
     "quotes_orders_v1": {
         "Full Access": ["quotes.view", "quotes.create", "quotes.void", "orders.view", "orders.create", "orders.approve", "orders.price"],
         "Accountant": ["quotes.view", "quotes.create", "quotes.void", "orders.view", "orders.approve", "orders.price"],
@@ -123,6 +126,18 @@ def _grant_new(con):
     for key, grants in NEW_GRANTS.items():
         done = con.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
         if done:
+            continue
+        if grants in ("AMOUNTS", "NO_OPERATOR_DASH"):
+            for r in con.execute("SELECT id, name, perms FROM roles").fetchall():
+                ps = set(json.loads(r[2]))
+                oper = "operator" in (r[1] or "").lower()
+                if grants == "AMOUNTS" and not oper:
+                    ps.add("amounts.view")
+                if grants == "NO_OPERATOR_DASH" and oper:
+                    ps.discard("dashboard.full")
+                    ps.discard("amounts.view")
+                con.execute("UPDATE roles SET perms = ? WHERE id = ?", (json.dumps(sorted(ps)), r[0]))
+            con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')", (key,))
             continue
         if grants == "ALL":
             for r in con.execute("SELECT id, perms FROM roles").fetchall():

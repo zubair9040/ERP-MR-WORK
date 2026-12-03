@@ -1,4 +1,4 @@
-# Load test: python3 tools/load_test.py USERS SECONDS THINK_SECONDS  (needs the ERP running on 127.0.0.1:8123 with admin / admin12345 and a demo database)
+# Load test: python3 tools/loadtest.py USERS SECONDS THINK_SECONDS  (needs the ERP running on 127.0.0.1:8123 with admin / admin12345 and a demo database)
 import requests, threading, time, random, re, statistics, sys, collections
 BASE="http://127.0.0.1:8123"; USERS=int(sys.argv[1]); DUR=int(sys.argv[2]); THINK=float(sys.argv[3])
 stats=collections.defaultdict(list); errors=collections.Counter(); lock=threading.Lock()

@@ -125,7 +125,12 @@ def test_computer_operator_sees_only_the_work_to_do_and_amounts_are_hidden_by_de
     t = re.search(r'name="_csrf" value="([^"]+)"', c.get("/login").text).group(1)
     assert c.post("/login", data={"username": "op1", "password": "opop12345", "_csrf": t}).status_code == 302
     html = c.get("/").text
-    assert "DCs pending to deliver" in html and "Bills not submitted" in html
+    assert "Bills made" in html and "Left for billing" in html and "Left for dispatch" in html
+    assert "Customers overdue" not in html and "Overdue" not in html and "Receivable" not in html and "Sales vs payments" not in html
+    assert "amounts.view" not in role["perms"]
+    inv = c.get("/invoices").text
+    assert "<th class=\"n\">Total</th>" not in inv and "<th class=\"n\">Open</th>" not in inv and "Status" in inv
+    assert "<th class=\"n\">Balance</th>" not in c.get("/customers").text
     assert "Total receivable" not in html and "Sales vs payments" not in html and "Quick actions" not in html
     # the admin's dashboard hides the receivable until the eye is clicked
     a = app.test_client()
@@ -160,3 +165,21 @@ def test_company_bar_can_show_two_companies_together(app):
     # an old-style single switch still works
     a.get(f"/company/{cos[2]}")
     assert customers_shown(f"c={cos[2]}")[0] == n[cos[2]]
+
+
+def test_operator_named_roles_lose_the_full_dashboard_and_amounts_once(app):
+    import json
+
+    from erp.db import commit, get_db, q, x
+    from erp.perms import _grant_new
+    with app.app_context():
+        x("DELETE FROM roles WHERE name = 'Sales computer operator'")
+        x("INSERT INTO roles (name, description, perms, builtin, sort) VALUES ('Sales computer operator', '', ?, 0, 90)",
+          (json.dumps(["invoices.view", "dashboard.full", "amounts.view"]),))
+        x("DELETE FROM settings WHERE key IN ('amounts_v1', 'dashboard_v2')")
+        commit()
+        _grant_new(get_db())
+        commit()
+        r = q("SELECT perms FROM roles WHERE name = 'Sales computer operator'", one=True)
+        assert "dashboard.full" not in r["perms"] and "amounts.view" not in r["perms"] and "invoices.view" in r["perms"]
+        assert "amounts.view" in q("SELECT perms FROM roles WHERE name = 'Accountant'", one=True)["perms"]

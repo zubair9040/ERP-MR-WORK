@@ -48,7 +48,7 @@
       {% if can('invoices.view') and all_companies()|selectattr('gst_registered')|list %}<a href="{{ url_for('gst.index') }}" class="{{ 'on' if ep.startswith('gst.') }}">{{ icon('invoice') }}<span>GST invoices</span></a>{% endif %}
       {% if can('invoices.view') and CUR and CUR.hbl_enabled %}<a href="{{ url_for('hbl.index') }}" class="{{ 'on' if ep.startswith('hbl.') }}">{{ icon('send') }}<span>HBL setup &amp; old record</span></a>{% endif %}
       {% if can('payments.view') %}<a href="{{ url_for('sales.payments') }}" class="{{ 'on' if ep.startswith('sales.payment') }}">{{ icon('wallet') }}<span>Payments</span></a>{% endif %}
-      {% if can('invoices.view') or can('payments.view') %}<a href="{{ url_for('sales.transactions') }}" class="{{ 'on' if ep == 'sales.transactions' }}">{{ icon('list') }}<span>All transactions</span></a>{% endif %}
+      {% if (can('invoices.view') or can('payments.view')) and can('amounts.view') %}<a href="{{ url_for('sales.transactions') }}" class="{{ 'on' if ep == 'sales.transactions' }}">{{ icon('list') }}<span>All transactions</span></a>{% endif %}
       {% if can('approve.voids') %}{% set pc = pending_count() %}<a href="{{ url_for('ap.index') }}" class="{{ 'on' if ep.startswith('ap.') }}">{{ icon('shield') }}<span>Void approvals</span>{% if pc %}<em class="nav-badge">{{ pc }}</em>{% endif %}</a>
       {% elif can('invoices.void') or can('payments.void') %}<a href="{{ url_for('ap.index') }}" class="{{ 'on' if ep.startswith('ap.') }}">{{ icon('shield') }}<span>My void requests</span></a>{% endif %}
       {% if can('returns.view') %}<a href="{{ url_for('ops.credit_notes') }}" class="{{ 'on' if 'credit' in ep }}">{{ icon('return') }}<span>Returns</span></a>{% endif %}

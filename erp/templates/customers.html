@@ -25,12 +25,12 @@
 </form>
 {% if filtered %}<p class="muted" style="margin:-4px 0 10px;font-size:13px">Filter on: {{ rows|length }} customer(s) shown.{% if reps_sel %} Reps: {% for r in reps if r.id in reps_sel %}{{ r.code }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}{% if cities_sel %} Cities: {{ cities_sel|join(', ') }}.{% endif %}</p>{% endif %}
 <div class="tablewrap"><table>
-<tr><th>Code</th><th>Customer</th><th>City</th><th>Rep</th><th class="hide-sm">WhatsApp</th><th class="n">Balance</th><th></th></tr>
+<tr><th>Code</th><th>Customer</th><th>City</th><th>Rep</th><th class="hide-sm">WhatsApp</th>{% if can('amounts.view') %}<th class="n">Balance</th>{% endif %}<th></th></tr>
 {% for c in rows %}
 <tr><td class="muted nowrap">{{ c.code or '' }}</td><td><a href="{{ url_for('sales.customer_view', cid=c.id) }}"><b>{{ c.name }}</b></a>{% if all_companies()|length > 1 and not cur_company() %} {{ co_tag(c.company_id) }}{% endif %}{% if not c.active %} <span class="tag">inactive</span>{% endif %}
   {% if c.contact %}<div class="muted">{{ c.contact }}</div>{% endif %}</td>
   <td>{{ c.city or '' }}</td><td>{{ c.rep_code or '' }}</td><td class="hide-sm">{{ c.whatsapp or '' }}{% if not c.whatsapp %}<span class="muted">none</span>{% endif %}</td>
-  <td class="n">{{ c.balance|money }}{% if c.credit_limit and c.balance > c.credit_limit %} <span class="tag over">over limit</span>{% endif %}</td>
+  {% if can('amounts.view') %}<td class="n">{{ c.balance|money }}{% if c.credit_limit and c.balance > c.credit_limit %} <span class="tag over">over limit</span>{% endif %}</td>{% endif %}
   <td class="n nowrap">
     {% if c.whatsapp %}
     <form method="post" action="{{ url_for('sales.customer_whatsapp', cid=c.id, what='balance') }}" class="inl">{{ csrf_field() }}

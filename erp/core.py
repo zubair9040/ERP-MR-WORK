@@ -203,15 +203,15 @@ def _attention(where, args, aging_rows, custs):
 
 def _operator_dashboard(where, args):
     """For logins without the full dashboard (e.g. computer operator): only the work to do."""
-    since = (date.today() - timedelta(days=90)).isoformat()
-    undel = q(f"""SELECT COUNT(*) AS n FROM invoices i JOIN customers c ON c.id = i.customer_id
-                  WHERE i.void = 0 AND i.date >= :since AND i.delivered_on = '' {where}""", {**args, "since": since}, one=True)["n"]
-    unsub = q(f"""SELECT COUNT(*) AS n FROM invoices i JOIN customers c ON c.id = i.customer_id
-                  WHERE i.void = 0 AND i.submitted_on = '' AND c.bill_submit = 1 {where}""", dict(args), one=True)["n"]
+    t = date.today()
+    since = (t - timedelta(days=90)).isoformat()
+    base = f"FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 AND i.notes NOT LIKE 'Imported%' {where}"
+    made = q(f"SELECT COUNT(*) AS n {base} AND i.date >= :m", {**args, "m": t.replace(day=1).isoformat()}, one=True)["n"]
+    made_today = q(f"SELECT COUNT(*) AS n {base} AND i.date = :d", {**args, "d": t.isoformat()}, one=True)["n"]
+    to_bill = q(f"SELECT COUNT(*) AS n {base} AND i.date >= :s AND i.billed_on = '' AND i.submitted_on = ''", {**args, "s": since}, one=True)["n"]
+    to_dispatch = q(f"SELECT COUNT(*) AS n {base} AND i.date >= :s AND i.dispatched_on = '' AND i.delivered_on = ''", {**args, "s": since}, one=True)["n"]
     hour = datetime.now().hour
-    from .sales import pending_counts
-    pend_pos, pend_items, _ = pending_counts()
-    return render_template("dashboard_ops.html", undel=undel, unsub=unsub, pend_pos=pend_pos, pend_items=pend_items,
+    return render_template("dashboard_ops.html", made=made, made_today=made_today, to_bill=to_bill, to_dispatch=to_dispatch,
                            greet="Good morning" if hour < 12 else ("Good afternoon" if hour < 17 else "Good evening"))
 
 
