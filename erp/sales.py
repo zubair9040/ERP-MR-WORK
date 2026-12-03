@@ -1100,6 +1100,31 @@ def invoice_import_lines():
     return jsonify(rows=out, unknown=unknown[:20])
 
 
+@bp.route("/items/import-sample")
+def items_import_sample():
+    """A ready-made Excel sheet to fill in and load with Items > Import from Excel."""
+    import io
+
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "price"
+    ws.append(["Item code", "Item", "Brand", "Unit", "Rates GST exclusive"])
+    for c in ws[1]:
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
+    for r in (["ATT", "Attendance Register", "Noble / Solo as per our sample", "Pcs", 114.4068], ["19MM", "Binder Clip 19mm", "Diamond", "Pkt", 39.8305],
+              ["TRAY", "Letter Tray", "Designer collection", "Pcs", 508.4746]):
+        ws.append(r)
+    for col, w in zip("ABCDE", (14, 34, 34, 8, 20)):
+        ws.column_dimensions[col].width = w
+    ws["G1"], ws["G2"] = "How to use", "One row per item. 'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals."
+    ws["G3"] = "Then open Items > Import from Excel, choose this file, check the preview and press Import. Existing item codes are skipped unless you tick 'Update'."
+    buf = io.BytesIO()
+    wb.save(buf)
+    return send_file(io.BytesIO(buf.getvalue()), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="items_import_sample.xlsx")
+
+
 @bp.route("/invoices/import-template")
 def invoice_import_template():
     from .export import table_response

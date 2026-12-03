@@ -2,6 +2,11 @@
 {% block title %}Items{% endblock %}
 {% block actions %}{% if can('admin.import') %}<a class="btn light" href="{{ url_for('importer.index', kind='items') }}">{{ icon('upload', 16) }} Import from Excel</a>{% endif %}{% if can('items.edit') %}<a class="btn grey" href="{{ url_for('sales.item_form') }}">+ Add item</a>{% endif %}{% endblock %}
 {% block content %}
+{% if can('admin.import') %}<div class="card" style="margin-bottom:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+  <b>Add many items at once:</b>
+  <a class="btn" href="{{ url_for('importer.index', kind='items') }}">{{ icon('upload', 16) }} Import items from Excel</a>
+  <a class="btn light" href="{{ url_for('sales.items_import_sample') }}">{{ icon('excel', 16) }} Download the sample Excel file</a>
+  <span class="muted" style="font-size:12.5px">Use the column <b>Rates GST exclusive</b> for the price: the 18% GST is added on the bill.</span></div>{% endif %}
 <div class="card">
 <form class="filters"><label class="grow-s">Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Code, name, description or group"></label>
   <details class="msel"><summary>Group{% if groups_sel %} <b>({{ groups_sel|length }})</b>{% endif %}</summary><div class="msel-box">

@@ -814,3 +814,16 @@ def test_invoice_and_payment_lists_show_req_branch_code_and_address(app):
     pay = admin.get("/payments").text
     assert "<th>PO no</th><th>REQ no</th><th>Branch code</th><th>Address</th>" in pay
     assert admin.get("/invoices?export=xlsx").data[:2] == b"PK" and admin.get("/payments?export=xlsx").data[:2] == b"PK"
+
+
+def test_items_page_shows_the_excel_import_and_the_sample_file_loads_back(app):
+    import io
+    import re as _re
+    admin = _client(app, "admin", "admin12345")
+    page = admin.get("/items").text
+    assert "Import items from Excel" in page and "Download the sample Excel file" in page
+    r = admin.get("/items/import-sample")
+    assert r.status_code == 200 and r.data[:2] == b"PK"
+    tok = _tok(admin, "/import/")
+    p = admin.post("/import/", data={"_csrf": tok, "kind": "items", "file": (io.BytesIO(r.data), "items_import_sample.xlsx")}, content_type="multipart/form-data")
+    assert "Preview: 3 rows" in p.text and "114.4068" in p.text
