@@ -3,7 +3,7 @@ import copy
 
 from .db import fmt, nice_date, q
 
-DOCS = {"invoice": "Invoice", "dc": "Delivery challan", "receipt": "Payment receipt"}
+DOCS = {"invoice": "Invoice", "dc": "Delivery memo", "receipt": "Payment receipt"}
 
 COMPANY_FIELDS = [
     ("company_name", "Company name"), ("company_address", "Company address"), ("company_phone", "Company phone"),
@@ -83,7 +83,7 @@ def invoice_data(s, inv, lines, customer, rep, open_amt, images, doc="invoice"):
     cur = s.get("currency", "Rs")
     f = {**_co_fields(s), **_cust(customer)}
     gst = s.get("company_gst") == "1" and inv["tax"]
-    f.update(title=("VOID " if inv["void"] else "") + ("Delivery Challan" if doc == "dc" else ("Sales Tax Invoice" if gst else "Invoice")),
+    f.update(title=("VOID " if inv["void"] else "") + ("Delivery Memo" if doc == "dc" else ("Sales Tax Invoice" if gst else "Invoice")),
              number=str(inv["number"]), date=nice_date(inv["date"]), due_date=nice_date(inv["due_date"]), bilti_no=inv["bilti_no"] or "",
              via=inv["via"] or "", ref_no=inv["ref_no"] or "", ctn_count=inv["ctn_count"] or "", po_no=inv["po_no"] or "",
              rep=(rep["name"] if rep else ""), total=f"{cur} {fmt(inv['total'])}", tax_rate=f"{inv['tax_rate']:g}",
@@ -198,7 +198,7 @@ def _on_letterhead(doc, cols, co=None):
     foot = float((co["lh_foot"] if co and co["lh_foot"] else 14) or 14)
     ink, grey, line = "#0f172a", "#64748b", "#cbd5e1"
     font = "Helvetica"
-    title = {"invoice": "{title}", "dc": "DELIVERY CHALLAN", "receipt": "PAYMENT RECEIPT"}[doc]
+    title = {"invoice": "{title}", "dc": "DELIVERY MEMO", "receipt": "PAYMENT RECEIPT"}[doc]
     meta = {"invoice": [("Invoice no.", "{number}"), ("Date", "{date}"), ("Due date", "{due_date}"), ("Customer ID", "{customer_code}"),
                         ("PO no.", "{po_no}")],
             "dc": [("Challan no.", "{number}"), ("Date", "{date}"), ("Customer ID", "{customer_code}"), ("PO no.", "{po_no}")],
@@ -253,6 +253,15 @@ def _on_letterhead(doc, cols, co=None):
 
 
 def preset(name, doc, co=None):
+    layout = _preset_raw(name, doc, co)
+    if doc == "dc":                  # the delivery memo title is smaller, so it never touches the company name
+        for e in layout.get("elements", []):
+            if e.get("id") == "title" and isinstance(e.get("style"), dict):
+                e["style"]["size"] = min(float(e["style"].get("size") or 14), 14)
+    return layout
+
+
+def _preset_raw(name, doc, co=None):
     """name: classic | modern | minimal | ... | letterhead (co = the company row, for its letterhead room)."""
     B = "#1f4e79"
     if doc == "receipt":
@@ -323,7 +332,7 @@ def _modern(doc, cols):
     """Clean, modern print that matches the ERP screens. 'accent' = the company's colour (Settings → Companies)."""
     F = "Poppins"
     ink, grey, soft, line = "#0f172a", "#64748b", "#f5f7fb", "#e2e8f0"
-    title = {"invoice": "{title}", "dc": "DELIVERY CHALLAN", "receipt": "PAYMENT RECEIPT"}[doc]
+    title = {"invoice": "{title}", "dc": "DELIVERY MEMO", "receipt": "PAYMENT RECEIPT"}[doc]
     meta = {"invoice": [("Invoice no.", "{number}"), ("Date", "{date}"), ("Due date", "{due_date}"), ("Customer ID", "{customer_code}")],
             "dc": [("Challan no.", "{number}"), ("Date", "{date}"), ("Customer ID", "{customer_code}")],
             "receipt": [("Receipt no.", "{number}"), ("Date", "{date}")]}[doc]
@@ -404,7 +413,7 @@ def _variant(doc, cols, name):
     'Deliver to' only when it is filled."""
     ink, grey, soft, line = "#0f172a", "#64748b", "#f5f7fb", "#e2e8f0"
     font = {"bold": "Poppins", "elegant": "Times", "corporate": "Helvetica", "compact": "DejaVu Sans"}[name]
-    title = {"invoice": "{title}", "dc": "DELIVERY CHALLAN", "receipt": "PAYMENT RECEIPT"}[doc]
+    title = {"invoice": "{title}", "dc": "DELIVERY MEMO", "receipt": "PAYMENT RECEIPT"}[doc]
     meta = {"invoice": [("Invoice no.", "{number}"), ("Date", "{date}"), ("Due date", "{due_date}"), ("Customer ID", "{customer_code}"),
                         ("PO no.", "{po_no}")],
             "dc": [("Challan no.", "{number}"), ("Date", "{date}"), ("Customer ID", "{customer_code}"), ("PO no.", "{po_no}")],

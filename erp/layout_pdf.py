@@ -104,6 +104,7 @@ PH = re.compile(r"\{([a-z0-9_]+)\}")
 
 
 def fill(template, fields):
+    template = (template or "").replace("DELIVERY CHALLAN", "DELIVERY MEMO").replace("Delivery Challan", "Delivery Memo").replace("Delivery challan", "Delivery memo")      # also in layouts saved earlier
     return PH.sub(lambda m: str(fields.get(m.group(1), "") if fields.get(m.group(1)) is not None else ""), template or "")
 
 

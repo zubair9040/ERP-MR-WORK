@@ -322,7 +322,7 @@ def _brand_header(s, images, title, info_rows):
                                             (f"GST {s['company_gst_no']}" if s.get("company_gst_no") else "")) if v), SMALL))
     info = _boxed([[k for k, _ in info_rows], [v for _, v in info_rows]], [28 * mm] * len(info_rows), fs=9)
     right = [Paragraph(f"<para alignment='right'><b>{escape(title)}</b></para>",
-                       ParagraphStyle("bt", parent=N, fontSize=19, leading=23, textColor=ACCENT)), Spacer(1, 4), info]
+                       ParagraphStyle("bt", parent=N, fontSize=(14 if "MEMO" in title.upper() else 19), leading=(17 if "MEMO" in title.upper() else 23), textColor=ACCENT)), Spacer(1, 4), info]
     h = Table([[left, right]], colWidths=[100 * mm, 80 * mm])
     h.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (1, 0), (1, 0), "RIGHT"),
                            ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
@@ -392,7 +392,7 @@ def receipt(path, s, p, customer, balance_after, applied=None, images=None, bala
 def delivery_challan(path, s, inv, lines, customer, images=None):
     """Delivery challan printed from an invoice: quantities only, no prices. Not linked to the warehouse."""
     B = ParagraphStyle("b", parent=N, fontName="Helvetica-Bold", fontSize=8.5, leading=10.5)
-    story = [_brand_header(s, images, "DELIVERY CHALLAN", [("DC #", str(inv["number"])), ("Date", nice_date(inv["date"])),
+    story = [_brand_header(s, images, "DELIVERY MEMO", [("DC #", str(inv["number"])), ("Date", nice_date(inv["date"])),
                                                               ("Invoice #", str(inv["number"]))]), Spacer(1, 6 * mm)]
     to = [Paragraph("<font size=8 color='#667085'>DELIVER TO</font>", N), Paragraph(f"<b>{escape(customer['name'])}</b>", B)]
     dl = (inv["deliver_to"] or "").strip() if "deliver_to" in inv.keys() else ""
@@ -427,7 +427,7 @@ def delivery_challan(path, s, inv, lines, customer, images=None):
     story.append(_grid(rows, [9 * mm, 131 * mm, 20 * mm, 20 * mm], [2], 1))
     story += [Spacer(1, 6 * mm), P("Received the above goods in good condition.", N), Spacer(1, 16 * mm),
               _signatures(["Prepared by", "Checked / packed by", "Driver", "Received by (sign & stamp)"])]
-    _doc(path, f"Delivery challan {inv['number']}").build(story)
+    _doc(path, f"Delivery memo {inv['number']}").build(story)
     return path
 
 

@@ -188,7 +188,12 @@ class Doc:
         if qr:
             self.qr(RM - 25, 8, 25, qr)
             right = RM - 28
-        self.text(right, 9, title, "Helvetica-Bold", 19, "r", color=self.accent)
+        # the title never runs into the company name: it shrinks to the room that is left (the delivery memo is also smaller by choice)
+        tsize = 14 if "MEMO" in title.upper() else 19
+        room = right - (x0 + c.stringWidth(name, "Times-Bold", size) / mm + 8)
+        while tsize > 9 and c.stringWidth(title, "Helvetica-Bold", tsize) / mm > room:
+            tsize -= 0.5
+        self.text(right, 9.5, title, "Helvetica-Bold", tsize, "r", color=self.accent)
         if date:                              # the date goes on the left, in bold, above the line (not next to the QR code)
             self.text(LM, 34.2, "Date:", "Helvetica", 9, color=SOFT)
             self.text(LM + 9, 33.8, date, "Helvetica-Bold", 10.5)
@@ -395,7 +400,7 @@ def dc_pages(doc, d):
     pages = _pack(rh, 262 - top - hh, 262 - 44 - hh, 0)
     url = qr_value(inv["company_id"], inv["number"], d["dc"])
     for pn, idx in enumerate(pages, 1):
-        doc.header("DELIVERY CHALLAN", d["dc"], _dmy(inv["date"]), url)
+        doc.header("DELIVERY MEMO", d["dc"], _dmy(inv["date"]), url)
         keys = [("DC #", d["dc"]), ("INVOICE #", inv["number"]), ("PO NO", d["po"]), ("PR NO", d["req"]), ("BRANCH / COST CODE", d["cc"])]
         hh_ = max(doc.party(43, "", inv["cname"], d["addr"], d["phone"], d["person"], draw=False), 5.3 * len(keys))
         lh = doc.party(43, "DELIVER TO  (M/S)", inv["cname"], d["addr"], d["phone"], d["person"], height=hh_)

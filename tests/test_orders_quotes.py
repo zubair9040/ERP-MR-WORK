@@ -425,7 +425,7 @@ def test_ticked_invoices_print_as_bills_dcs_slips_and_summaries_and_bulk_marks(a
     assert len(pdf("pack")) >= 9              # 2 summaries + 2 sales tax invoices (GST companies) + item summary + a bill for every invoice
     text = pdf("invoices")[0].get_text()
     assert "NET AMOUNT (TOTAL INCL. TAX)" in text and "SUB TOTAL (TAX ITEMS)" in text           # the totals box at the end, like the HBL pack
-    assert "DELIVERY CHALLAN" in pdf("dcs")[0].get_text()
+    assert "DELIVERY MEMO" in pdf("dcs")[0].get_text()
     # nothing ticked / unknown kind
     assert admin.post("/invoices/print", data={"_csrf": t, "what": "invoices"}, follow_redirects=True).status_code == 200
     assert admin.post("/invoices/print", data={"_csrf": t, "what": "nope", "inv": [str(ids[0])]}).status_code == 400
@@ -469,7 +469,7 @@ def test_pack_style_everywhere_qr_scan_page_and_file_names(app):
         assert os.path.basename(invoice_pdf(inv["id"])) == f"{inv['number']}_{safe}.pdf"
         assert os.path.basename(dc_pdf(inv["id"])) == f"{inv['number']}_{safe}_DC.pdf"
     dcp = pymupdf.open(stream=admin.get(f"/invoices/{inv['id']}/dc.pdf").data, filetype="pdf")[0].get_text()
-    assert "DELIVERY CHALLAN" in dcp and "Dispatch Date" in dcp
+    assert "DELIVERY MEMO" in dcp and "Dispatch Date" in dcp
     # the QR code opens the status page; the operator can mark the phases there
     page = admin.get(f"/t/{inv['number']}?c={inv['company_id']}")
     assert page.status_code == 200 and "With the dispatch department" in page.text and "DISPATCHED" in page.text
