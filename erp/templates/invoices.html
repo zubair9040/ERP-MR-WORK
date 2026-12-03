@@ -21,8 +21,8 @@
 <div class="selbar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;margin:8px 0;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:10px">
   <b id="selcount">0 invoices ticked</b>
   <span class="muted">Print ticked:</span>
-  {% for w, t in [('invoices', 'Invoices'), ('dcs', 'DCs'), ('slips', 'Address slips'), ('summary', 'Branch summary'), ('items', 'Item summary'), ('pack', 'Bill pack (summary no + sales tax invoice + item summary + bills)')] %}
-  <button class="btn {{ 'alt' if w == 'pack' else 'light' }} small" formaction="{{ url_for('sales.invoices_print') }}" formtarget="_blank" name="what" value="{{ w }}" disabled data-sel>{{ icon('print', 14) }} {{ t }}</button>{% endfor %}
+  {% for w, t in [('invoices', 'Invoices'), ('dcs', 'DCs'), ('slips', 'Address slips'), ('summary', 'Branch summary'), ('items', 'Item summary')] %}
+  <button class="btn light small" formaction="{{ url_for('sales.invoices_print') }}" formtarget="_blank" name="what" value="{{ w }}" disabled data-sel>{{ icon('print', 14) }} {{ t }}</button>{% endfor %}
   <span class="sepv"></span>
   <button class="btn light small" name="state" value="yes" disabled data-sel>{{ icon('check', 14) }} Mark delivered</button>
   <button class="btn light small" name="state" value="no" disabled data-sel>Mark NOT delivered</button>
@@ -31,7 +31,6 @@
   <button class="btn light small" formaction="{{ url_for('sales.bulk_bill') }}" name="stage" value="clear" disabled data-sel>Clear bill status</button>
   <button class="btn light small" formaction="{{ url_for('gst.new') }}" formmethod="get" formtarget="_self" disabled data-sel title="Make ONE combined GST invoice for the ticked invoices">{{ icon('invoice', 14) }} Make ONE GST invoice</button>
   <a class="btn light small" href="{{ url_for('sales.summaries') }}" title="See the summaries made and undo a wrong one">Summaries (undo)</a>
-  {% if any_hbl %}<button class="btn alt small" id="packbtn" formaction="{{ url_for('hbl.app_page') }}" formmethod="get" formtarget="_blank" disabled data-sel>{{ icon('print', 14) }} HBL bill pack (saves the summary no)</button>{% endif %}
 </div>
 <div class="tablewrap"><table>
 <tr><th><input type="checkbox" id="selall" title="Tick all invoices shown"></th>{% if any_hbl %}<th>DC</th>{% endif %}<th>#</th><th>Date</th><th>Customer</th><th>PO no</th><th>REQ no</th><th>Branch code</th><th>Address</th><th>Rep</th><th>Due</th>{% if can('amounts.view') %}<th class="n">Total</th><th class="n">Open</th>{% endif %}<th>Status</th><th>Delivery</th><th>Bill status</th><th>Summary</th><th>GST invoice</th></tr>
