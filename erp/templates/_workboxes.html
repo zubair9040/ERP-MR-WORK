@@ -1,9 +1,10 @@
 {% if can('invoices.view') and wb %}
+{% set rng = {'from': wb.start, 'to': wb.end} %}
 <div class="wbx">
-  <a href="{{ url_for('sales.invoices', **{'from': wb.month_start}) }}" class="ok"><i>{{ icon('list', 22) }}</i><span><b>{{ wb.made_month }}</b>Bills made this month<small>{{ wb.made_today }} today</small></span></a>
-  <a href="{{ url_for('sales.invoices', bill='none') }}" class="{{ 'red' if wb.to_bill else 'ok' }}"><i>{{ icon('send', 22) }}</i><span><b>{{ wb.to_bill }}</b>Left for billing<small>last 90 days, bill not done</small></span></a>
-  <a href="{{ url_for('sales.invoices', dispatch='no') }}" class="{{ 'blue' if wb.to_dispatch else 'ok' }}"><i>{{ icon('truck', 22) }}</i><span><b>{{ wb.to_dispatch }}</b>Left for dispatch<small>last 90 days, not dispatched</small></span></a>
-  <a href="{{ url_for('sales.invoices', submitted='no', corp=1) }}" class="{{ 'amber' if wb.unsub else 'ok' }}"><i>{{ icon('send', 22) }}</i><span><b>{{ wb.unsub }}</b>Bills not submitted<small>corporate customers</small></span></a>
+  <a href="{{ url_for('sales.invoices', **rng) }}" class="ok"><i>{{ icon('list', 22) }}</i><span><b>{{ wb.made }}</b>Bills made<small>{{ wb.start|d }} to {{ wb.end|d }}{% if wb.made_today is not none %} · {{ wb.made_today }} today{% endif %}</small></span></a>
+  <a href="{{ url_for('sales.invoices', bill='none', **rng) }}" class="{{ 'red' if wb.to_bill else 'ok' }}"><i>{{ icon('send', 22) }}</i><span><b>{{ wb.to_bill }}</b>Left for billing<small>bill not done yet</small></span></a>
+  <a href="{{ url_for('sales.invoices', dispatch='no', **rng) }}" class="{{ 'blue' if wb.to_dispatch else 'ok' }}"><i>{{ icon('truck', 22) }}</i><span><b>{{ wb.to_dispatch }}</b>Left for dispatch<small>not dispatched yet</small></span></a>
+  <a href="{{ url_for('sales.invoices', submitted='no', corp=1, **rng) }}" class="{{ 'amber' if wb.unsub else 'ok' }}"><i>{{ icon('send', 22) }}</i><span><b>{{ wb.unsub }}</b>Bills not submitted<small>corporate customers</small></span></a>
   <a href="{{ url_for('sales.pending_pos') }}" class="{{ 'violet' if wb.pend_pos else 'ok' }}"><i>{{ icon('list', 22) }}</i><span><b>{{ wb.pend_pos }}</b>POs with pending items<small>{{ wb.pend_items }} item{{ 's' if wb.pend_items != 1 }} to deliver</small></span></a>
 </div>
 {% endif %}

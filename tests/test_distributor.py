@@ -131,7 +131,7 @@ def test_computer_operator_sees_only_the_work_to_do_and_amounts_are_hidden_by_de
     inv = c.get("/invoices").text
     assert "<th class=\"n\">Total</th>" not in inv and "<th class=\"n\">Open</th>" not in inv and "Status" in inv
     assert "<th class=\"n\">Balance</th>" not in c.get("/customers").text
-    assert "Total receivable" not in html and "Sales vs payments" not in html and "Unpaid bills follow-up" in html and "Today's team work" in html
+    assert "Total receivable" not in html and "Sales vs payments" not in html and "Unpaid bills follow-up" in html and "Team work" in html and "Load" in html
     # the admin's dashboard hides the receivable until the eye is clicked
     a = app.test_client()
     t = re.search(r'name="_csrf" value="([^"]+)"', a.get("/login").text).group(1)

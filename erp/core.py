@@ -226,53 +226,53 @@ def _unpaid_ages(where, args):
     return out
 
 
-def work_boxes(where, args):
-    """The five work-to-do boxes shown on every dashboard: bills made, left for billing, left for dispatch, not submitted, POs with pending items."""
-    from .sales import pending_counts
-    t = date.today()
-    since = (t - timedelta(days=90)).isoformat()
-    base = f"FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 AND i.notes NOT LIKE 'Imported%' {where}"
+def work_boxes(where, args, start, end):
+    """The five work-to-do boxes shown on every dashboard, for the chosen dates: bills made, left for billing, left for dispatch, not submitted, POs with pending items."""
+    from .sales import pending_counts, pending_list
+    base = f"FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 AND i.notes NOT LIKE 'Imported%' AND i.date BETWEEN :a AND :b {where}"
 
-    def n(extra, **kw):
-        return q(f"SELECT COUNT(*) AS n {base} {extra}", {**args, **kw}, one=True)["n"]
-    pn, pi, _ = pending_counts()
-    unsub = q(f"""SELECT COUNT(*) AS n FROM invoices i JOIN customers c ON c.id = i.customer_id
-                  WHERE i.void = 0 AND i.submitted_on = '' AND c.bill_submit = 1 AND i.notes NOT LIKE 'Imported%' {where}""", dict(args), one=True)["n"]
-    return {"made_month": n("AND i.date >= :m", m=t.replace(day=1).isoformat()), "made_today": n("AND i.date = :d", d=t.isoformat()),
-            "to_bill": n("AND i.date >= :s AND i.billed_on = '' AND i.submitted_on = ''", s=since),
-            "to_dispatch": n("AND i.date >= :s AND i.dispatched_on = '' AND i.delivered_on = ''", s=since),
-            "unsub": unsub, "pend_pos": pn, "pend_items": pi, "month_start": t.replace(day=1).isoformat()}
+    def n(extra=""):
+        return q(f"SELECT COUNT(*) AS n {base} {extra}", {**args, "a": start, "b": end}, one=True)["n"]
+    pend = [r for r in pending_list(where, args) if start <= r["p"]["first_date"] <= end]
+    return {"made": n(), "made_today": n("AND i.date = :b") if end == date.today().isoformat() else None,
+            "to_bill": n("AND i.billed_on = '' AND i.submitted_on = ''"),
+            "to_dispatch": n("AND i.dispatched_on = '' AND i.delivered_on = ''"),
+            "unsub": n("AND i.submitted_on = '' AND c.bill_submit = 1"),
+            "pend_pos": len(pend), "pend_items": sum(len(r["lines"]) for r in pend), "start": start, "end": end}
 
 
 def _operator_dashboard(where, args):
-    """For logins without the full dashboard (e.g. computer operator): the work to do, with charts and lists, no money."""
+    """For logins without the full dashboard (e.g. computer operator): the work to do for the chosen dates, with charts and lists, no money."""
     from .sales import pending_list
     t = date.today()
-    since = (t - timedelta(days=90)).isoformat()
-    wb = work_boxes(where, args)
-    base = f"FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 AND i.notes NOT LIKE 'Imported%' {where}"
-    days = [(t - timedelta(days=k)).isoformat() for k in range(13, -1, -1)]
-    made = {r["d"]: r["n"] for r in q(f"SELECT i.date AS d, COUNT(*) AS n {base} AND i.date >= :a GROUP BY i.date", {**args, "a": days[0]})}
-    done = {r["d"]: r["n"] for r in q(f"SELECT i.billed_on AS d, COUNT(*) AS n {base} AND i.billed_on >= :a GROUP BY i.billed_on", {**args, "a": days[0]})}
+    period, start, end = _dash_period()
+    wb = work_boxes(where, args, start, end)
+    base = f"FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 AND i.notes NOT LIKE 'Imported%' AND i.date BETWEEN :a AND :b {where}"
+    ra = {**args, "a": start, "b": end}
+    span = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+    ndays = min(span, 31)
+    days = [(date.fromisoformat(end) - timedelta(days=k)).isoformat() for k in range(ndays - 1, -1, -1)]
+    made = {r["d"]: r["n"] for r in q(f"SELECT i.date AS d, COUNT(*) AS n {base} GROUP BY i.date", ra)}
+    done = {r["d"]: r["n"] for r in q(f"SELECT i.billed_on AS d, COUNT(*) AS n {base} AND i.billed_on != '' GROUP BY i.billed_on", ra)}
     chart = [{"d": d[8:], "wd": date.fromisoformat(d).strftime("%a"), "made": made.get(d, 0), "done": done.get(d, 0)} for d in days]
     peak = max([c["made"] for c in chart] + [c["done"] for c in chart] + [1])
-    last = q(f"SELECT i.billed_on, i.dispatched_on, i.delivered_on, i.submitted_on {base} ORDER BY i.date DESC, i.number DESC LIMIT 100", dict(args))
+    last = q(f"SELECT i.billed_on, i.dispatched_on, i.delivered_on, i.submitted_on {base} ORDER BY i.date DESC, i.number DESC LIMIT 500", ra)
     stages = [("Bill made", len(last), "#5b5bf0"), ("Bill done", sum(1 for r in last if r["billed_on"] or r["submitted_on"]), "#34d399"),
               ("Dispatched", sum(1 for r in last if r["dispatched_on"] or r["delivered_on"]), "#38bdf8"),
               ("Delivered", sum(1 for r in last if r["delivered_on"]), "#fbbf24"), ("Submitted", sum(1 for r in last if r["submitted_on"]), "#f472b6")]
 
     def oldest(extra):
         return [dict(r, age=(t - date.fromisoformat(r["date"])).days) for r in q(
-            f"SELECT i.id, i.number, i.date, c.name AS customer {base} AND i.date >= :s {extra} ORDER BY i.date, i.number LIMIT 5", {**args, "s": since})]
+            f"SELECT i.id, i.number, i.date, c.name AS customer {base} {extra} ORDER BY i.date, i.number LIMIT 5", ra)]
     to_bill = oldest("AND i.billed_on = '' AND i.submitted_on = ''")
     to_disp = oldest("AND i.dispatched_on = '' AND i.delivered_on = ''")
-    pend = pending_list(where, args)[:4]
+    pend = [r for r in pending_list(where, args) if start <= r["p"]["first_date"] <= end][:4]
     team = q(f"""SELECT COALESCE(u.name, 'Someone') AS name, COUNT(*) AS n FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN users u ON u.id = i.created_by
-                 WHERE i.void = 0 AND i.date = :d {where} GROUP BY i.created_by ORDER BY n DESC LIMIT 6""", {**args, "d": t.isoformat()})
+                 WHERE i.void = 0 AND i.date BETWEEN :a AND :b {where} GROUP BY i.created_by ORDER BY n DESC LIMIT 6""", ra)
     follow = _unpaid_ages(where, args)
     hour = datetime.now().hour
     return render_template("dashboard_ops.html", wb=wb, chart=chart, peak=peak, stages=stages, to_bill=to_bill, to_disp=to_disp, pend=pend, team=team,
-                           follow=follow, follow_max=max(list(follow.values()) + [1]),
+                           follow=follow, follow_max=max(list(follow.values()) + [1]), period=period, start=start, end=end, periods=PERIODS,
                            greet="Good morning" if hour < 12 else ("Good afternoon" if hour < 17 else "Good evening"))
 
 
@@ -360,7 +360,7 @@ def dashboard():
                            series=series, peak=peak, recent=recent, recent_pay=recent_pay, top=top, buckets=buckets,
                            greet=greet, customers_count=len([c for c in custs if c["balance"] > 0]),
                            period=period, start=start, end=end, periods=PERIODS, K=K,
-                           attention=_attention(where, args, aging_rows, custs), wb=work_boxes(where, args))
+                           attention=_attention(where, args, aging_rows, custs), wb=work_boxes(where, args, start, end))
 
 
 SETTING_FIELDS = [

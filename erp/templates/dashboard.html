@@ -7,13 +7,7 @@
   <span class="muted">{{ today|d }}</span>
 </div>
 
-{% include "_workboxes.html" %}
-<div class="period">
-  <div class="seg">{% for k, v in periods %}<a href="?p={{ k }}" class="{{ 'on' if period == k }}">{{ v }}</a>{% endfor %}</div>
-  <form><input type="date" name="from" value="{{ start }}"> <span class="muted">→</span> <input type="date" name="to" value="{{ end }}">
-    <button class="btn small">Load</button></form>
-  <span class="muted" style="font-size:13px">{{ start|d }} to {{ end|d }}</span>
-</div>
+{% include "_period.html" %}
 
 {% macro dl(v) %}{% if v is not none %}<span class="delta {{ 'up' if v >= 0 else 'down' }}">{{ '▲' if v >= 0 else '▼' }} {{ v|abs }}%</span>{% endif %}{% endmacro %}
 <div class="sec-h">Summary · selected period</div>
@@ -71,6 +65,8 @@
   {% endif %}
 </div>
 
+<div class="sec-h">Work to do · selected period</div>
+{% include "_workboxes.html" %}
 <div class="sec-h">Needs attention</div>
 <div class="attn">
   {% for a in attention %}<a href="{{ a.url }}" class="{{ a.cls }}">{{ icon(a.icon, 20) }}<span>{{ a.title }}<small>{{ a.sub }}</small></span><span class="cnt"><b>{{ a.n }}</b></span></a>

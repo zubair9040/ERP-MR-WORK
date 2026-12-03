@@ -1,0 +1,6 @@
+<div class="period">
+  <div class="seg">{% for k, v in periods %}<a href="?p={{ k }}" class="{{ 'on' if period == k }}">{{ v }}</a>{% endfor %}</div>
+  <form><input type="date" name="from" value="{{ start }}"> <span class="muted">→</span> <input type="date" name="to" value="{{ end }}">
+    <button class="btn small">Load</button></form>
+  <span class="muted" style="font-size:13px">{{ start|d }} to {{ end|d }}</span>
+</div>
