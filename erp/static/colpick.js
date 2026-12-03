@@ -22,9 +22,12 @@
     rows.forEach(r => [...r.cells].forEach(c => { if (c.colSpan > 1) c.dataset.cs0 = c.colSpan; }));
     rows.forEach(r => [...r.cells].forEach(c => { if (DATE.test(c.textContent.trim())) c.style.whiteSpace = 'nowrap'; }));
     const names = [...head.cells].map(c => c.textContent.replace(/\s+/g, ' ').trim());
-    const key = 'cols:' + location.pathname + ':' + names.join('|');
+    // remembered by column NAME for this page, so it stays the same when a column (like DC) appears or disappears, or the filter changes
+    const key = 'colsv2:' + location.pathname + ':' + [...document.querySelectorAll('.tablewrap')].indexOf(wrap);
+    let hiddenNames = new Set();
+    try { hiddenNames = new Set(JSON.parse(localStorage.getItem(key) || '[]')); } catch (e) {}
     let hidden = new Set();
-    try { hidden = new Set(JSON.parse(localStorage.getItem(key) || '[]')); } catch (e) {}
+    names.forEach((n, i) => { if (n && hiddenNames.has(n)) hidden.add(i); });
     const bar = document.createElement('div');
     bar.className = 'colbar';
     bar.innerHTML = '<span class="cb-label">Show columns:</span>';
@@ -33,18 +36,18 @@
       if (!names[i] || th.querySelector('input') || th.colSpan > 1) return;
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'cb'; b.textContent = names[i]; b.title = 'Click to show or hide this column';
-      b.addEventListener('click', () => { if (hidden.has(i)) hidden.delete(i); else hidden.add(i); paint(); });
+      b.addEventListener('click', () => { if (hidden.has(i)) { hidden.delete(i); hiddenNames.delete(names[i]); } else { hidden.add(i); hiddenNames.add(names[i]); } paint(); });
       bar.appendChild(b); chips.push([b, i]);
     });
     const reset = document.createElement('button');
     reset.type = 'button'; reset.className = 'cb reset'; reset.textContent = 'Show all';
-    reset.addEventListener('click', () => { hidden.clear(); paint(); });
+    reset.addEventListener('click', () => { hidden.clear(); hiddenNames.clear(); paint(); });
     bar.appendChild(reset);
     function paint() {
       chips.forEach(([b, i]) => b.classList.toggle('on', !hidden.has(i)));
       reset.style.display = hidden.size ? '' : 'none';
       apply(table, hidden);
-      try { localStorage.setItem(key, JSON.stringify([...hidden])); } catch (e) {}
+      try { localStorage.setItem(key, JSON.stringify([...hiddenNames])); } catch (e) {}
     }
     wrap.parentNode.insertBefore(bar, wrap);
     paint();

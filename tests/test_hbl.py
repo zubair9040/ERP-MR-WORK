@@ -444,3 +444,47 @@ def test_convert_open_summaries_into_dc_invoices(app, tmp_path):
         assert q("SELECT SUM(amount) AS s FROM payment_allocations WHERE payment_id = (SELECT id FROM payments WHERE reference = 'HBL summary 100')", one=True)["s"] == 112700
     again = admin.post("/hbl/convert", data={"_csrf": t, "step": "preview", "file": (_dc_items_xlsx(), "i.xlsx")}, content_type="multipart/form-data")
     assert "0</b> summaries" in again.text or "summaries are waiting" in again.text
+
+
+def _record_xlsx():
+    import datetime
+    import io
+    import openpyxl
+    wb = openpyxl.Workbook()
+    d = wb.active
+    d.title = "DATA"
+    d.append(["DATE", "PO NO", "DC NO", "INVOICE NO", "REQ NO", "BRANCH CODE", "BRANCH NAME", "CONTACT PERSON", "PHONE", "SE CODE", "ITEM", "UNIT", "PO QTY", "QTY", "PRICE", "AMOUNT EXCL TAX", "TAX %"])
+    d.append([None, "48466-900", 800, 1800, "R9", "102", "BAHAWALPUR", "Ali", "0300", "SE00000081", "BALL PEN BLUE", "PCS", 100, 100, 10, 1000, 0.18])
+    b = wb.create_sheet("BRANCH SUMMARY")
+    b.append(["SUMMARY NO", "DATE", "BR. / COST CODE", "DC NO.", "INVOICE NO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED AMOUNT", "AMOUNT WITHOUT GST", "GST AMOUNT", "NET AMOUNT", "SALES TAX INV", "STATUS"])
+    b.append([101, datetime.datetime(2026, 11, 28), "102", 702, 1702, "R3", "48466-2", "old, already in the old record", 0, 500, 90, 590, None, "BILLED"])
+    b.append([102, datetime.datetime(2026, 11, 30), "102", 800, 1800, "R9", "48466-900", "BAHAWALPUR", 0, 1000, 180, 1180, None, "BILLED"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def test_newer_summaries_from_the_record_file_are_added_and_numbers_continue(app):
+    import re
+    cust = _setup(app)
+    admin = _client(app)
+    t = _csrf(admin)
+    admin.post("/hbl/history/upload", data={"_csrf": t, "master": (_master_xlsx(), "m.xlsx")}, content_type="multipart/form-data")
+    with app.app_context():
+        c = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
+        x("DELETE FROM invoices WHERE number = 1800 AND company_id = ?", (c,))
+        x("DELETE FROM hbl_dcs WHERE dc_no = 800")
+        x("DELETE FROM bill_summaries WHERE number = 102 AND company_id = ?", (c,))
+        commit()
+    r = admin.post("/hbl/newsums", data={"_csrf": t, "step": "preview", "file": (_record_xlsx(), "r.xlsx")}, content_type="multipart/form-data")
+    assert "<b>1</b> summaries" in r.text and "102" in r.text and "48466-900" in r.text      # 101 is already in the old record: not added
+    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    r = admin.post("/hbl/newsums", data={"_csrf": t, "step": "apply", "token": token}, follow_redirects=True)
+    assert "Added 1 summaries" in r.text and "next summary number is" in r.text
+    with app.app_context():
+        inv = q("SELECT * FROM invoices WHERE number = 1800 AND company_id = ?", (c,), one=True)
+        assert inv and inv["total"] == 118000 and inv["billed_on"] and inv["delivered_on"] and not inv["submitted_on"] and inv["contact_person"] == "Ali"
+        assert q("SELECT COUNT(*) AS n FROM invoice_lines WHERE invoice_id = ?", (inv["id"],), one=True)["n"] == 1
+    again = admin.post("/hbl/newsums", data={"_csrf": t, "step": "preview", "file": (_record_xlsx(), "r.xlsx")}, content_type="multipart/form-data")
+    assert "Nothing new" in again.text

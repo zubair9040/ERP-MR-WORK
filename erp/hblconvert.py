@@ -91,6 +91,63 @@ def plan(cid, items):
     return res
 
 
+def _create_dc(cid, cust, rep, sid, billings, sno, b, lines, total, sdate, user, notes, marks=("delivered", "billed", "submitted"), contact=("", "")):
+    """One DC invoice with its items, PO batch, summary link and billing record. Returns (invoice id, total)."""
+    po = b["po"] or ""
+    pb = q("SELECT * FROM po_batches WHERE customer_id = ? AND po_no = ? AND void = 0 ORDER BY id DESC", (cust, po), one=True)
+    if not pb:
+        bid = x("INSERT INTO po_batches (company_id, customer_id, po_no, date, created_by, created_at) VALUES (?,?,?,?,?,?)", (cid, cust, po, sdate, user, now()))
+        pb = q("SELECT * FROM po_batches WHERE id = ?", (bid,), one=True)
+    number = b["binv"] if b["binv"] and not q("SELECT 1 FROM invoices WHERE company_id = ? AND number = ?", (cid, b["binv"])) else next_invoice_number(cid)
+    if b["binv"] and number != b["binv"]:
+        notes.append(f"DC {b['dc']}: invoice number {b['binv']} was taken, used {number}.")
+    code = str(b["bcode"] or "")
+    br = q("SELECT * FROM customer_branches WHERE customer_id = ? AND code IN (?, ?) LIMIT 1", (cust, code, str(int(code)) if code.isdigit() else code), one=True)
+    sub = _total(lines)[0] if lines else rnd(_dec(b["excl"]) * 100)
+    adj = (total - _total(lines)[1]) if lines else 0
+    if lines and 0 < abs(adj) < 100:
+        sub = total - (_total(lines)[1] - sub)                    # a few paisas of rounding: kept in the tax
+        adj = 0
+    mk = lambda k: sdate if k in marks else ""
+    iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, tax_rate, subtotal, discount, tax, total, created_by, created_at,
+               company_id, branch_id, batch_id, ref_no, po_no, deliver_to, delivered_on, delivered_by, billed_on, billed_by, submitted_on, submitted_by,
+               contact_person, contact_phone)
+               VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (number, sdate, sdate, cust, rep, f"HBL PO {po} request {b['req'] or ''}", 18.0 if total > sub else 0.0, sub, total - sub, total, user, now(), cid,
+             br["id"] if br else None, pb["id"], str(b["req"] or ""), po,
+             "\n".join(v for v in (br["name"], br["address"], br["phone"]) if v) if br else str(b["bname"] or ""),
+             mk("delivered"), "Imported" if "delivered" in marks else "", mk("billed"), "Imported" if "billed" in marks else "",
+             mk("submitted"), "Imported" if "submitted" in marks else "", contact[0], contact[1]))
+    x("INSERT INTO hbl_dcs (invoice_id, batch_id, po_no, req, cc, loc, person, phone, date, dc_no) VALUES (?,?,?,?,?,?,?,?,?,?)",
+      (iid, pb["id"], po, str(b["req"] or ""), code, str(b["bname"] or ""), contact[0], contact[1], sdate, b["dc"]))
+    x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, iid))
+    bl = billings.get(pb["id"])
+    if bl is None:
+        bl = billings[pb["id"]] = x("INSERT INTO hbl_billings (batch_id, po_no, sumno, sinv, isn, date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                                    (pb["id"], po, str(sno), str(int(b["st"])) if b.get("st") else "", "", sdate, user, now()))
+    if lines:
+        for n, l in enumerate(lines, start=1):
+            x("INSERT INTO hbl_lines (invoice_id, sort, code, name, unit, orig_qty, qty, price, tax, cancelled) VALUES (?,?,?,?,?,?,?,?,?,0)",
+              (iid, n, l["code"], l["name"], l["unit"], l["qty"], l["qty"], l["price"], l["tax"]))
+            x("INSERT INTO hbl_billing_lines (billing_id, invoice_id, code, name, unit, qty, price, tax) VALUES (?,?,?,?,?,?,?,?)",
+              (bl, iid, l["code"], l["name"], l["unit"], l["qty"], l["price"], l["tax"]))
+            item = q("SELECT id FROM items WHERE code = ?", (l["code"],), one=True)
+            item_id = item["id"] if item else x("INSERT INTO items (code, name, description, unit, price, kind, grp, hbl_code) VALUES (?,?,?,?,?,'item','HBL',?)",
+                                                (l["code"], l["name"], l["name"], l["unit"], rnd(_dec(l["price"]) * 100), l["code"]))
+            x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent, amount, kind, sort)
+                 VALUES (?,?,?,?,?,'',?,?,NULL,?,'item',?)""",
+              (iid, item_id, l["code"], l["name"], l["unit"], l["qty"], rnd(_dec(l["price"]) * 100), rnd(_dec(l["qty"]) * _dec(l["price"]) * 100), n))
+        if adj:
+            x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', ?, NULL, ?, ?, 'item', ?)",
+              (iid, "Adjustment as per the old HBL record", adj, adj, len(lines) + 1))
+            sub += adj
+            x("UPDATE invoices SET subtotal = ?, tax = ? WHERE id = ?", (sub, total - sub, iid))
+    else:
+        x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', ?, NULL, ?, ?, 'item', 1)",
+          (iid, f"Supplies as per HBL PO {po}", sub, sub))
+    return iid, total
+
+
 def apply(cid, items, only_ok=True):
     """Creates the DC invoices; removes the summary-level invoice it replaces. Returns (converted summaries, invoices created, notes)."""
     user = g.user["id"]
@@ -109,56 +166,7 @@ def apply(cid, items, only_ok=True):
         sid = x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (cid, row["sno"], sdate, user, now()))
         billings, new_ids = {}, []
         for b, lines, tot in row["bills"]:
-            po = b["po"] or ""
-            pb = q("SELECT * FROM po_batches WHERE customer_id = ? AND po_no = ? AND void = 0 ORDER BY id DESC", (cust, po), one=True)
-            if not pb:
-                bid = x("INSERT INTO po_batches (company_id, customer_id, po_no, date, created_by, created_at) VALUES (?,?,?,?,?,?)", (cid, cust, po, sdate, user, now()))
-                pb = q("SELECT * FROM po_batches WHERE id = ?", (bid,), one=True)
-            number = b["binv"] if b["binv"] and not q("SELECT 1 FROM invoices WHERE company_id = ? AND number = ?", (cid, b["binv"])) else next_invoice_number(cid)
-            if b["binv"] and number != b["binv"]:
-                notes.append(f"DC {b['dc']}: invoice number {b['binv']} was taken, used {number}.")
-            code = str(b["bcode"] or "")
-            br = q("SELECT * FROM customer_branches WHERE customer_id = ? AND code IN (?, ?) LIMIT 1", (cust, code, str(int(code)) if code.isdigit() else code), one=True)
-            total = tot
-            sub = _total(lines)[0] if lines else rnd(_dec(b["excl"]) * 100)
-            adj = (total - _total(lines)[1]) if lines else 0
-            if lines and 0 < abs(adj) < 100:
-                sub = total - (_total(lines)[1] - sub)                    # a few paisas of rounding: kept in the tax
-                adj = 0
-            iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, tax_rate, subtotal, discount, tax, total, created_by, created_at,
-                       company_id, branch_id, batch_id, ref_no, po_no, deliver_to, delivered_on, delivered_by, billed_on, billed_by, submitted_on, submitted_by)
-                       VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (number, sdate, sdate, cust, rep, f"HBL PO {po} request {b['req'] or ''}", 18.0 if total > sub else 0.0, sub, total - sub, total, user, now(), cid,
-                     br["id"] if br else None, pb["id"], str(b["req"] or ""), po,
-                     "\n".join(v for v in (br["name"], br["address"], br["phone"]) if v) if br else str(b["bname"] or ""),
-                     sdate, "Imported", sdate, "Imported", sdate, "Imported"))
-            x("INSERT INTO hbl_dcs (invoice_id, batch_id, po_no, req, cc, loc, person, phone, date, dc_no) VALUES (?,?,?,?,?,?,?,?,?,?)",
-              (iid, pb["id"], po, str(b["req"] or ""), code, str(b["bname"] or ""), "", "", sdate, b["dc"]))
-            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, iid))
-            bl = billings.get(pb["id"])
-            if bl is None:
-                bl = billings[pb["id"]] = x("INSERT INTO hbl_billings (batch_id, po_no, sumno, sinv, isn, date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                                            (pb["id"], po, str(row["sno"]), str(int(b["st"])) if b["st"] else "", "", sdate, user, now()))
-            if lines:
-                for n, l in enumerate(lines, start=1):
-                    x("INSERT INTO hbl_lines (invoice_id, sort, code, name, unit, orig_qty, qty, price, tax, cancelled) VALUES (?,?,?,?,?,?,?,?,?,0)",
-                      (iid, n, l["code"], l["name"], l["unit"], l["qty"], l["qty"], l["price"], l["tax"]))
-                    x("INSERT INTO hbl_billing_lines (billing_id, invoice_id, code, name, unit, qty, price, tax) VALUES (?,?,?,?,?,?,?,?)",
-                      (bl, iid, l["code"], l["name"], l["unit"], l["qty"], l["price"], l["tax"]))
-                    item = q("SELECT id FROM items WHERE code = ?", (l["code"],), one=True)
-                    item_id = item["id"] if item else x("INSERT INTO items (code, name, description, unit, price, kind, grp, hbl_code) VALUES (?,?,?,?,?,'item','HBL',?)",
-                                                        (l["code"], l["name"], l["name"], l["unit"], rnd(_dec(l["price"]) * 100), l["code"]))
-                    x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent, amount, kind, sort)
-                         VALUES (?,?,?,?,?,'',?,?,NULL,?,'item',?)""",
-                      (iid, item_id, l["code"], l["name"], l["unit"], l["qty"], rnd(_dec(l["price"]) * 100), rnd(_dec(l["qty"]) * _dec(l["price"]) * 100), n))
-                if adj:
-                    x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', ?, NULL, ?, ?, 'item', ?)",
-                      (iid, "Adjustment as per the old HBL record", adj, adj, len(lines) + 1))
-                    sub += adj
-                    x("UPDATE invoices SET subtotal = ?, tax = ? WHERE id = ?", (sub, total - sub, iid))
-            else:
-                x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', ?, NULL, ?, ?, 'item', 1)",
-                  (iid, f"Supplies as per HBL PO {po}", sub, sub))
+            iid, total = _create_dc(cid, cust, rep, sid, billings, row["sno"], b, lines, tot, sdate, user, notes)
             new_ids.append((iid, total))
             made += 1
         if row["paid"]:                       # the part the bank already paid: recorded as a payment, so the balance stays what you are still owed
@@ -176,3 +184,87 @@ def apply(cid, items, only_ok=True):
         done += 1
     commit()
     return done, made, notes
+
+
+# ---- newer summaries straight from the HBL record file (made after the MASTER file) ---------------------------------
+def read_record(file_obj):
+    """HBL_RECORD_*.xlsx -> ({summary no: {date, bills: [...]}}, {dc no: [item lines]})."""
+    import openpyxl
+    wb = openpyxl.load_workbook(file_obj, data_only=True, read_only=True)
+    tabs = {w.title.strip().upper(): w for w in wb.worksheets}
+    if "BRANCH SUMMARY" not in tabs or "DATA" not in tabs:
+        raise ValueError("This is not the HBL record file (it needs the tabs BRANCH SUMMARY and DATA).")
+
+    def num(v):
+        try:
+            return float(str(v).replace(",", "")) if v not in (None, "") else None
+        except ValueError:
+            return None
+
+    def day(v):
+        return v.date().isoformat() if hasattr(v, "date") else (str(v)[:10] if v else "")
+    items = {}
+    it = tabs["DATA"].iter_rows(values_only=True)
+    ix = {str(h or "").strip().upper(): i for i, h in enumerate(next(it))}
+    for r in it:
+        dc, qty, price = num(r[ix["DC NO"]]), num(r[ix["QTY"]]), num(r[ix["PRICE"]])
+        if dc is None or not qty or qty <= 0 or price is None:
+            continue
+        items.setdefault(int(dc), []).append({"code": str(r[ix["SE CODE"]] or "").strip(), "name": str(r[ix["ITEM"]] or "").strip(), "unit": str(r[ix["UNIT"]] or "PCS"),
+                                              "qty": qty, "price": price, "tax": num(r[ix["TAX %"]]) if num(r[ix["TAX %"]]) is not None else 0.18,
+                                              "person": str(r[ix["CONTACT PERSON"]] or "").strip() if "CONTACT PERSON" in ix else "",
+                                              "phone": str(r[ix["PHONE"]] or "").strip() if "PHONE" in ix else ""})
+    sums = {}
+    it = tabs["BRANCH SUMMARY"].iter_rows(values_only=True)
+    ix = {str(h or "").strip().upper(): i for i, h in enumerate(next(it))}
+    for r in it:
+        sno = num(r[ix["SUMMARY NO"]])
+        dc = num(r[ix["DC NO."]])
+        if sno is None or dc is None:
+            continue
+        st = num(r[ix["SALES TAX INV"]]) if "SALES TAX INV" in ix else None
+        sums.setdefault(int(sno), {"date": day(r[ix["DATE"]]), "bills": []})["bills"].append(
+            {"dc": int(dc), "binv": int(num(r[ix["INVOICE NO."]]) or 0) or None, "req": str(int(num(r[ix["RQ. NO."]]))) if num(r[ix["RQ. NO."]]) else str(r[ix["RQ. NO."]] or ""),
+             "po": str(r[ix["P.O NO."]] or "").strip(), "bcode": str(r[ix["BR. / COST CODE"]] or "").strip(), "bname": str(r[ix["BRANCH NAME / DEPARTMENT"]] or "").strip(),
+             "excl": num(r[ix["AMOUNT WITHOUT GST"]]) or 0, "net": num(r[ix["NET AMOUNT"]]) or 0, "st": st or None})
+    return sums, items
+
+
+def plan_new(cid, sums, items, include_older=False):
+    """Summaries in the record that are not in the ERP yet and come AFTER the last summary of the old record (not in the old record, not made in the ERP,
+    no DC already there). Older summaries that the old record lacks are returned separately in `older`: they may already be paid, so they are only listed."""
+    out, older = [], []
+    top = q("""SELECT MAX(sno) AS m FROM hbl_hist_summaries WHERE company_id = ?
+               AND date >= date((SELECT MAX(date) FROM hbl_hist_summaries WHERE company_id = ?), '-60 day')""", (cid, cid), one=True)["m"] or 0     # the running series (a few odd manual numbers are far higher)
+    for sno in sorted(sums):
+        if q("SELECT 1 FROM hbl_hist_summaries WHERE company_id = ? AND sno = ?", (cid, sno)) or q("SELECT 1 FROM bill_summaries WHERE company_id = ? AND number = ?", (cid, sno)):
+            continue
+        bills = [b for b in sums[sno]["bills"]
+                 if not q("SELECT 1 FROM hbl_dcs d JOIN po_batches p ON p.id = d.batch_id WHERE p.company_id = ? AND d.dc_no = ?", (cid, b["dc"]))]
+        if not bills:
+            continue
+        row = {"sno": sno, "date": sums[sno]["date"], "pos": sorted({b["po"] for b in bills}), "dcs": len(bills), "with_items": sum(1 for b in bills if items.get(b["dc"])),
+               "net": sum(rnd(_dec(b["net"]) * 100) for b in bills), "bills": bills}
+        (out if (sno > top or include_older) else older).append(row)
+    return (out, older) if not include_older else out
+
+
+def apply_new(cid, cust, sums, items):
+    """Creates the DC invoices (delivered + bill done, NOT submitted, nothing paid) for every new summary. Returns (summaries, invoices, notes, highest dc, highest invoice no)."""
+    user = g.user["id"]
+    rep = q("SELECT rep_id FROM customers WHERE id = ?", (cust,), one=True)["rep_id"]
+    ns, made, notes, dc_max, inv_max = 0, 0, [], 0, 0
+    for row in plan_new(cid, sums, items)[0]:
+        sid = x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (cid, row["sno"], row["date"], user, now()))
+        billings = {}
+        for b in row["bills"]:
+            lines = items.get(b["dc"])
+            tot = rnd(_dec(b["net"]) * 100)
+            who = (lines[0]["person"], lines[0]["phone"]) if lines else ("", "")
+            _create_dc(cid, cust, rep, sid, billings, row["sno"], b, [{k: v for k, v in l.items() if k not in ("person", "phone")} for l in lines] if lines else None,
+                       tot, row["date"], user, notes, marks=("delivered", "billed"), contact=who)
+            made += 1
+            dc_max, inv_max = max(dc_max, b["dc"]), max(inv_max, b["binv"] or 0)
+        ns += 1
+    commit()
+    return ns, made, notes, dc_max, inv_max

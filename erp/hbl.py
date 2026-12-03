@@ -518,6 +518,60 @@ def convert():
     return render_template("hbl/convert.html", plan=pl, token=token, waiting=waiting)
 
 
+@bp.route("/newsums", methods=["GET", "POST"])
+def newsums():
+    """Admin only: add the summaries that are in the HBL record file but not in the ERP yet (made after the MASTER file), as real DC invoices with items."""
+    import os
+    import secrets
+    from flask import current_app
+    from . import hblconvert
+    company = co() or abort(404)
+    cust = customer() or None
+    if not cust:
+        flash("Choose the HBL head-office customer first (HBL setup).", "err")
+        return redirect(url_for("hbl.index"))
+    folder = os.path.join(current_app.config["DATA_DIR"], "imports")
+    os.makedirs(folder, exist_ok=True)
+    pl, token, older = None, "", []
+    if request.method == "POST":
+        if request.form.get("step") == "apply":
+            token = "".join(ch for ch in request.form.get("token", "") if ch.isalnum())
+            path = os.path.join(folder, f"rec_{token}.xlsx")
+            if not os.path.exists(path):
+                flash("That upload has expired. Please upload the file again.", "err")
+                return redirect(url_for("hbl.newsums"))
+            try:
+                sums, items = hblconvert.read_record(path)
+                ns, made, notes, dc_max, inv_max = hblconvert.apply_new(company["id"], cust["id"], sums, items)
+            finally:
+                os.remove(path)
+            if dc_max and dc_max + 1 > int(settings().get(_key("hbl_next_dc")) or 0):
+                set_setting(_key("hbl_next_dc"), str(dc_max + 1))
+            if inv_max:
+                cur = q("SELECT next_invoice_number AS n FROM companies WHERE id = ?", (company["id"],), one=True)["n"] or 1
+                x("UPDATE companies SET next_invoice_number = ? WHERE id = ?", (max(cur, inv_max + 1), company["id"]))
+            commit()
+            from .billsum import next_summary_no
+            flash(f"Added {ns} summaries ({made} DC invoices with their items). The next summary number is {next_summary_no(company['id'])}, the next DC number {next_dc()}."
+                  + (" " + " ".join(notes[:4]) if notes else ""), "ok")
+            return redirect(url_for("hbl.newsums"))
+        f = request.files.get("file")
+        if not f or not f.filename.lower().endswith((".xlsx", ".xlsm")):
+            flash("Choose the HBL_RECORD .xlsx file.", "err")
+            return redirect(url_for("hbl.newsums"))
+        token = secrets.token_hex(8)
+        path = os.path.join(folder, f"rec_{token}.xlsx")
+        f.save(path)
+        try:
+            sums, items = hblconvert.read_record(path)
+            pl, older = hblconvert.plan_new(company["id"], sums, items)
+        except ValueError as e:
+            os.remove(path)
+            flash(str(e), "err")
+            return redirect(url_for("hbl.newsums"))
+    return render_template("hbl/newsums.html", plan=pl, token=token, older=older)
+
+
 @bp.route("/history")
 def history():
     company = co()

@@ -624,3 +624,10 @@ table.rzd td { overflow: hidden; text-overflow: ellipsis }
 .agechip.r { background: #fee2e2; color: #991b1b } .agechip.a { background: #fef3c7; color: #92400e } .agechip.b { background: #dbeafe; color: #1e40af }
 .mini-h { margin: 0 0 12px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted) }
 .wbx b { color: var(--ink, #12142b) } .wbx a.red b { color: #b91c1c } .wbx a.blue b { color: #1d4ed8 } .wbx a.amber b { color: #b45309 } .wbx a.violet b { color: #6d28d9 }
+
+/* the always-visible left-right bar (hscroll.js) */
+.hscroll { position: fixed; bottom: 0; height: 18px; overflow-x: scroll; overflow-y: hidden; z-index: 40; background: rgba(243,244,250,.96); border-top: 1px solid var(--line); display: none }
+.hscroll > div { height: 1px }
+.hscroll::-webkit-scrollbar { height: 14px } .hscroll::-webkit-scrollbar-thumb { background: #8b8fe6; border-radius: 8px; border: 2px solid transparent; background-clip: content-box } .hscroll::-webkit-scrollbar-track { background: #e5e7f6 }
+.tablewrap::-webkit-scrollbar, .grid-wrap::-webkit-scrollbar { height: 14px } .tablewrap::-webkit-scrollbar-thumb, .grid-wrap::-webkit-scrollbar-thumb { background: #8b8fe6; border-radius: 8px } .tablewrap::-webkit-scrollbar-track, .grid-wrap::-webkit-scrollbar-track { background: #e5e7f6 }
+@media print { .hscroll { display: none !important } }
