@@ -393,7 +393,7 @@ MIGRATIONS = {
                  ("submitted_on", "TEXT DEFAULT ''"), ("submitted_by", "TEXT DEFAULT ''"), ("billed_on", "TEXT DEFAULT ''"), ("billed_by", "TEXT DEFAULT ''"), ("dispatched_on", "TEXT DEFAULT ''"), ("dispatched_by", "TEXT DEFAULT ''"), ("contact_person", "TEXT DEFAULT ''"), ("contact_phone", "TEXT DEFAULT ''"), ("delivery_mode", "TEXT DEFAULT ''")],
     "invoice_lines": [("unit", "TEXT DEFAULT ''"), ("ctn_qty", "TEXT DEFAULT ''"), ("code", "TEXT DEFAULT ''"),
                       ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL"), ("po_qty", "REAL")],
-    "items": [("category", "TEXT DEFAULT ''"), ("hbl_code", "TEXT DEFAULT ''"), ("grp", "TEXT DEFAULT ''"), ("pcs_per_ctn", "REAL DEFAULT 0"), ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL DEFAULT 0"), ("reorder_level", "REAL DEFAULT 0"),
+    "items": [("brand", "TEXT DEFAULT ''"), ("category", "TEXT DEFAULT ''"), ("hbl_code", "TEXT DEFAULT ''"), ("grp", "TEXT DEFAULT ''"), ("pcs_per_ctn", "REAL DEFAULT 0"), ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL DEFAULT 0"), ("reorder_level", "REAL DEFAULT 0"),
               ("opening_qty", "REAL DEFAULT 0"), ("opening_cost", "INTEGER DEFAULT 0"), ("track_stock", "INTEGER DEFAULT 1"),
               ("barcode", "TEXT DEFAULT ''"), ("location", "TEXT DEFAULT ''")],
     "payments": [("wht", "INTEGER DEFAULT 0"), ("company_id", "INTEGER"), ("apply_mode", "TEXT DEFAULT 'auto'"), ("updated_at", "TEXT")],

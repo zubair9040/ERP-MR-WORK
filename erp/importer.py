@@ -138,8 +138,9 @@ def parse_customers(rows):
 
 
 def parse_items_excl(rows):
-    """A price list with a column 'RATES GST exclusive' (e.g. the Meezan Bank working sheet: code, item, brand, unit, rate with and without GST).
-    The item's price is the GST-exclusive rate, because the 18% is added on the bill."""
+    """A price list with a column 'Rates GST exclusive' (the sample file, an export of the Items page, or a bank's working sheet).
+    The price is the GST-exclusive rate, because the 18% is added on the bill. Every other column is optional: Description (printed on invoices),
+    Brand (for your record only, never printed), Cost code, Category, Group, Unit and one 'Price - <company>' column per company."""
     from .db import to_rate
     hdr = None
     for n, row in enumerate(rows[:40]):
@@ -151,11 +152,19 @@ def parse_items_excl(rows):
         return None
     h, cells = hdr
     c_price = next(k for k, c in enumerate(cells) if c.startswith("rate") and "exclusive" in c)
-    c_code = col(cells, "mr working codes", "working code", "code", "item code")
-    c_item = col(cells, "item", "name", "description")
+    c_code = col(cells, "mr working codes", "working code", "item code", "code")
+    c_item = col(cells, "item", "name")
+    c_desc = col(cells, "description")
     c_brand = col(cells, "brand")
+    c_cost = col(cells, "cost code", "exp code", "hbl code", "expense code")
     c_unit = col(cells, "unit", "u/m")
     c_cat = col(cells, "category")
+    c_grp = col(cells, "group")
+    comp_cols = {}
+    for co_ in q("SELECT id, name, code FROM companies"):
+        for k, c in enumerate(cells):
+            if c.startswith("price") and (norm(co_["name"]) in c or (co_["code"] and norm(co_["code"]) == c.replace("price", "").strip())):
+                comp_cols[co_["id"]] = k
     cats = {"stationery item": "Stationery item", "stationery": "Stationery item", "hygiene product": "Hygiene product", "hygiene": "Hygiene product",
             "note binding": "Note binding", "paper": "Paper"}
     out, seen = [], set()
@@ -169,9 +178,25 @@ def parse_items_excl(rows):
             continue
         seen.add(code)
         v = cell(row, c_price)
-        price = to_rate(f"{float(v):.4f}") if isinstance(v, (int, float)) else 0
-        out.append({"code": code, "name": name, "kind": "item", "percent": 0, "description": str(cell(row, c_brand) or "").strip(),
-                    "unit": str(cell(row, c_unit) or "").strip(), "price": price, "category": cats.get(str(cell(row, c_cat) or "").strip().lower(), "")})
+        item = {"code": code, "name": name, "kind": "item", "percent": 0, "price": to_rate(f"{float(v):.4f}") if isinstance(v, (int, float)) else 0,
+                "description": None, "brand": None, "cost_code": None, "category": None, "grp": None, "unit": "", "company_prices": {}}
+        if c_desc is not None:
+            item["description"] = str(cell(row, c_desc) or "").strip()
+        if c_brand is not None:
+            item["brand"] = str(cell(row, c_brand) or "").strip()
+        if c_cost is not None:
+            item["cost_code"] = str(cell(row, c_cost) or "").strip().upper()
+        if c_cat is not None:
+            item["category"] = cats.get(str(cell(row, c_cat) or "").strip().lower(), "")
+        if c_grp is not None:
+            item["grp"] = str(cell(row, c_grp) or "").strip()
+        if c_unit is not None:
+            item["unit"] = str(cell(row, c_unit) or "").strip()
+        for cid_, k in comp_cols.items():
+            pv = cell(row, k)
+            if isinstance(pv, (int, float)) and pv:
+                item["company_prices"][cid_] = to_rate(f"{float(pv):.4f}")
+        out.append(item)
     return out
 
 
@@ -290,15 +315,24 @@ def do_import(kind, rows, opts):
             if existing:
                 # with a company / customer chosen, the prices go to THAT price list and the item's own (catalogue) price is left alone
                 if opts.get("update") and not (co_id or cu_id):
-                    x("UPDATE items SET name=?, description=?, unit=?, price=?, kind=?, percent=? WHERE id=?",
-                      (r["name"], r["description"], r["unit"], r["price"], r["kind"], r["percent"], existing["id"]))
+                    sets, vals = ["name = ?", "unit = ?", "price = ?", "kind = ?", "percent = ?"], [r["name"], r["unit"], r["price"], r["kind"], r["percent"]]
+                    for col_, key in (("description", "description"), ("brand", "brand"), ("hbl_code", "cost_code"), ("category", "category"), ("grp", "grp")):
+                        if r.get(key) is not None:                      # only the columns that are in the file are changed
+                            sets.append(f"{col_} = ?")
+                            vals.append(r[key])
+                    x(f"UPDATE items SET {', '.join(sets)} WHERE id = ?", vals + [existing["id"]])
                     stats["updated"] += 1
                 elif not (co_id or cu_id):
                     stats["skipped"] += 1
             else:
-                item_id = x("INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category) VALUES (?,?,?,?,?,?,?,?,?)",
-                            (r["code"], r["name"], r["description"], r["unit"], r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or ""))
+                item_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category, brand, hbl_code) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                            (r["code"], r["name"], r.get("description") or "", r["unit"], r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
+                             r.get("brand") or "", r.get("cost_code") or ""))
                 stats["added"] += 1
+            for cid_, pr in (r.get("company_prices") or {}).items():          # a 'Price - company' column of the file
+                if item_id and pr:
+                    x("""INSERT INTO item_company_prices (item_id, company_id, price, updated_at) VALUES (?,?,?,?)
+                         ON CONFLICT(item_id, company_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (item_id, cid_, pr, now()))
             if item_id and r["kind"] == "item" and r["price"]:
                 if co_id:
                     x("""INSERT INTO item_company_prices (item_id, company_id, price, updated_at) VALUES (?,?,?,?)

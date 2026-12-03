@@ -46,8 +46,9 @@
     {% for r in preview %}<tr><td>{{ r.name }}</td><td>{{ r.contact }}</td><td>{{ r.whatsapp }}</td><td>{{ r.phone }}</td>
       <td style="white-space:pre-line">{{ r.address }}</td><td>{{ r.rep }}</td><td>{{ r.terms or '' }}</td><td class="n">{{ r.balance|money }}</td></tr>{% endfor %}
   {% elif kind == 'items' %}
-    <tr><th>Item code</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th></tr>
-    {% for r in preview %}<tr><td><b>{{ r.code }}</b></td><td>{{ r.description }}</td><td>{{ r.kind }}</td><td>{{ r.unit }}</td>
+    <tr><th>Item code</th><th>Item</th><th>Description (printed)</th><th>Brand (record)</th><th>Cost code</th><th>Category</th><th>Type</th><th>U/M</th><th class="n">Price</th></tr>
+    {% for r in preview %}<tr><td><b>{{ r.code }}</b></td><td>{{ r.name }}</td><td>{{ r.description if r.description is not none else '' }}</td><td class="muted">{{ r.brand if r.brand is not none else '' }}</td>
+      <td>{{ r.cost_code if r.cost_code is not none else '' }}</td><td>{{ r.category if r.category is not none else '' }}</td><td>{{ r.kind }}</td><td>{{ r.unit }}</td>
       <td class="n">{{ ('%g'|format(r.percent) ~ '%') if r.kind == 'discount' else r.price|rate }}</td></tr>{% endfor %}
   {% else %}
     <tr><th>Customer</th><th>Type</th><th>Date</th><th>Num</th><th>Due</th><th class="n">Open balance</th></tr>

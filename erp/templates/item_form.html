@@ -13,7 +13,8 @@
     <label>Category<select name="category"><option value="">—</option>{% for c_ in cats %}<option {{ 'selected' if (request.form.category if request.form else (it.category if it else '')) == c_ }}>{{ c_ }}</option>{% endfor %}</select></label>
     <label>Group (e.g. Staplers, Glue sticks)<input name="grp" value="{{ v('grp') }}" list="grplist" placeholder="Type a new group or pick one"></label>
     <datalist id="grplist">{% for g_ in groups %}<option value="{{ g_ }}">{% endfor %}</datalist>
-    <label class="wide">Description (printed on invoice)<input name="description" value="{{ v('description') }}"></label>
+    <label class="wide">Description (printed on invoice; leave empty to print the name)<input name="description" value="{{ v('description') }}"></label>
+    <label class="wide">Brand (for your record only: never printed on invoices or DCs)<input name="brand" value="{{ v('brand') }}"></label>
     <label class="for-item">U/M (Box, Doz, Pcs…)<input name="unit" value="{{ v('unit') }}"></label>
     <label class="for-item">Sale price per piece<input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}"></label>
     {% if comps|length > 1 %}<div class="wide for-item optbox-label" style="margin-top:6px">Price for each company <span class="muted" style="font-weight:400">(leave blank to use the sale price above; a customer's own price, if set, comes first)</span></div>

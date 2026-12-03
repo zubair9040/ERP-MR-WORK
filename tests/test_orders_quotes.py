@@ -795,8 +795,8 @@ def test_items_import_from_an_excel_price_list_uses_the_gst_exclusive_rate(app):
     token = _re.search(r'name="token" value="([^"]+)"', r.text).group(1)
     admin.post("/import/", data={"_csrf": tok, "step": "confirm", "token": token}, follow_redirects=True)
     with app.app_context():
-        it = q("SELECT price, unit, description FROM items WHERE code = 'ZZ1'", one=True)
-        assert it["price"] == 3983.05 and it["unit"] == "Pkt" and it["description"] == "Diamond"
+        it = q("SELECT price, unit, description, brand FROM items WHERE code = 'ZZ1'", one=True)
+        assert it["price"] == 3983.05 and it["unit"] == "Pkt" and it["description"] == "" and it["brand"] == "Diamond"      # the brand is only for the record, never on the invoice
         assert q("SELECT price FROM items WHERE code = '9301'", one=True)["price"] == 64406.78
         assert q("SELECT price FROM items WHERE code = 'ZZ3'", one=True)["price"] == 0
 
@@ -914,4 +914,40 @@ def test_item_category_set_filter_and_import(app):
     from erp.db import commit, x
     with app.app_context():
         x("UPDATE items SET category = '' WHERE id = ?", (it["id"],))
+        commit()
+
+
+def test_items_export_edit_and_import_back_and_brand_is_not_printed(app):
+    import io
+    import re as _re
+    import openpyxl
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        from erp.db import commit, x
+        x("DELETE FROM items WHERE code = 'RT1'")
+        x("INSERT INTO items (code, name, description, unit, price, kind, category, brand, hbl_code) VALUES ('RT1', 'Round trip item', '', 'Pcs', 10000, 'item', 'Paper', 'Old brand', '')")
+        commit()
+    r = admin.get("/items/export")
+    assert r.status_code == 200 and r.data[:2] == b"PK"
+    wb = openpyxl.load_workbook(io.BytesIO(r.data))
+    ws = wb["price"]
+    head = [c.value for c in ws[1]]
+    for col in ("Item code", "Item", "Description (printed on invoice)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Rates GST exclusive"):
+        assert col in head
+    row = next(rw for rw in ws.iter_rows(min_row=2) if rw[0].value == "RT1")
+    row[head.index("Rates GST exclusive")].value = 123.4567
+    row[head.index("Brand (record only)")].value = "New brand"
+    row[head.index("Cost code")].value = "se0000999"
+    row[head.index("Category")].value = "Hygiene product"
+    b = io.BytesIO()
+    wb.save(b)
+    b.seek(0)
+    tok = _tok(admin, "/import/")
+    p = admin.post("/import/", data={"_csrf": tok, "kind": "items", "update": "1", "file": (b, "items.xlsx")}, content_type="multipart/form-data")
+    token = _re.search(r'name="token" value="([^"]+)"', p.text).group(1)
+    admin.post("/import/", data={"_csrf": tok, "step": "confirm", "token": token}, follow_redirects=True)
+    with app.app_context():
+        it = q("SELECT * FROM items WHERE code = 'RT1'", one=True)
+        assert it["price"] == 12345.67 and it["brand"] == "New brand" and it["hbl_code"] == "SE0000999" and it["category"] == "Hygiene product" and it["description"] == ""
+        x("DELETE FROM items WHERE code = 'RT1'")
         commit()

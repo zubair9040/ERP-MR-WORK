@@ -34,12 +34,12 @@
         const x0 = e.clientX, w0 = ths[i].getBoundingClientRect().width, tot0 = parseFloat(table.style.width);
         document.body.style.cursor = 'col-resize';
         const mv = ev => { const w = Math.max(30, w0 + ev.clientX - x0); ths[i].style.width = ths[i].style.minWidth = ths[i].style.maxWidth = w + 'px'; table.style.width = (tot0 - w0 + w) + 'px'; };
-        const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); document.body.style.cursor = ''; save(k, ths.map(t => Math.round(t.getBoundingClientRect().width))); };
+        const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); document.body.style.cursor = ''; const o = {}; ths.forEach(t => { o[t.textContent.replace(/\s+/g, ' ').trim()] = Math.round(t.getBoundingClientRect().width); }); save(k, o); };
         document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
       });
     });
-    const saved = load(k);
-    if (saved && saved.length === ths.length) freeze(table, ths, saved);
+    const saved = load(k), nm = t => t.textContent.replace(/\s+/g, ' ').trim();
+    if (saved && !Array.isArray(saved)) { const w = ths.map(t => saved[nm(t)]); if (w.every(v => v)) freeze(table, ths, w); }
   }
   document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('table').forEach((t, n) => setup(t, n)));
 })();

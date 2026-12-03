@@ -1,4 +1,5 @@
 """Customers, items, invoices and payments."""
+import io
 from datetime import date, timedelta
 
 from flask import (Blueprint, abort, flash, g, jsonify, redirect, render_template, request,
@@ -491,11 +492,13 @@ def item_form(item_id=None):
         if it:
             x("""UPDATE items SET code=?, name=?, description=?, unit=?, price=?, kind=?, percent=?, active=?, reorder_level=?,
                  opening_cost=?, barcode=?, location=?, pcs_per_ctn=?, grp=? WHERE id=?""", vals + (item_id,))
-            x("UPDATE items SET hbl_code = ?, category = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "", item_id))
+            x("UPDATE items SET hbl_code = ?, category = ?, brand = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "",
+                                                                                   f.get("brand", "").strip(), item_id))
         else:
             new_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, active, reorder_level,
                  opening_cost, barcode, location, pcs_per_ctn, grp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
-            x("UPDATE items SET hbl_code = ?, category = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "", new_id))
+            x("UPDATE items SET hbl_code = ?, category = ?, brand = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "",
+                                                                                   f.get("brand", "").strip(), new_id))
         iid_now = item_id or new_id
         for co_ in companies():                        # this item's price for each company (blank = the normal price above)
             raw = (f.get(f"cp_{co_['id']}") or "").strip()
@@ -1250,9 +1253,10 @@ def invoice_import_lines():
     return jsonify(rows=out, unknown=unknown[:20])
 
 
-@bp.route("/items/import-sample")
-def items_import_sample():
-    """A ready-made Excel sheet to fill in and load with Items > Import from Excel."""
+ITEM_SHEET_HEAD = ["Item code", "Item", "Description (printed on invoice)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Rates GST exclusive"]
+
+
+def _items_workbook(rows, comps, sample=False):
     import io
 
     import openpyxl
@@ -1260,19 +1264,50 @@ def items_import_sample():
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "price"
-    ws.append(["Item code", "Item", "Brand", "Unit", "Rates GST exclusive", "Category"])
+    ws.append(ITEM_SHEET_HEAD + [f"Price - {c['name']}" for c in comps])
     for c in ws[1]:
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
-    for r in (["ATT", "Attendance Register", "Noble / Solo as per our sample", "Pcs", 114.4068, "Stationery item"], ["19MM", "Binder Clip 19mm", "Diamond", "Pkt", 39.8305, "Stationery item"],
-              ["TRAY", "Letter Tray", "Designer collection", "Pcs", 508.4746, "Stationery item"]):
-        ws.append(r)
-    for col, w in zip("ABCDEF", (14, 34, 34, 8, 20, 18)):
+    cps = {}
+    for r in q("SELECT item_id, company_id, price FROM item_company_prices"):
+        cps.setdefault(r["item_id"], {})[r["company_id"]] = r["price"]
+    for it in rows:
+        ws.append([it["code"], it["name"], it["description"] or "", it["brand"] or "", it["hbl_code"] or "", it["category"] or "", it["grp"] or "", it["unit"] or "",
+                   round((it["price"] or 0) / 100, 4)] + [(round(cps.get(it["id"], {}).get(c["id"], 0) / 100, 4) or None) for c in comps])
+    for col, w in zip("ABCDEFGHI", (14, 34, 34, 28, 16, 18, 16, 8, 20)):
         ws.column_dimensions[col].width = w
-    ws["H1"], ws["H2"] = "How to use", "One row per item. 'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals."
-    ws["H3"] = "Category (optional): Stationery item, Hygiene product, Note binding or Paper. Then open Items > Import from Excel, choose this file, check the preview and press Import. Existing item codes are skipped unless you tick 'Update'."
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    note = wb.create_sheet("How to use")
+    for line in ("One row per item. Change anything, then load the file again with Items > Import from Excel and tick 'Update records that already exist'.",
+                 "'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals.",
+                 "Description is printed on invoices and DCs (empty = the item name is printed). Brand is only for your record and is never printed.",
+                 "Cost code = the code printed as EXP CODE on HBL memos (leave empty if there is none). Category: Stationery item, Hygiene product, Note binding or Paper.",
+                 "A 'Price - <company>' column holds that company's own price for the item; leave it empty if the company uses the normal price.",
+                 "Columns you delete from the file are simply not changed. Never change the Item code of a row you want to update."):
+        note.append([line])
+    note.column_dimensions["A"].width = 150
     buf = io.BytesIO()
     wb.save(buf)
-    return send_file(io.BytesIO(buf.getvalue()), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="items_import_sample.xlsx")
+    return buf.getvalue()
+
+
+@bp.route("/items/import-sample")
+def items_import_sample():
+    """A ready-made Excel sheet with every column, to fill in and load with Items > Import from Excel."""
+    sample = [{"id": 0, "code": "ATT", "name": "Attendance Register", "description": "", "brand": "Noble / Solo as per our sample", "hbl_code": "", "category": "Stationery item",
+               "grp": "", "unit": "Pcs", "price": 11440.68}, {"id": 0, "code": "19MM", "name": "Binder Clip 19mm", "description": "", "brand": "Diamond", "hbl_code": "SE00000123",
+               "category": "Stationery item", "grp": "", "unit": "Pkt", "price": 3983.05}, {"id": 0, "code": "HS1", "name": "Hand Sanitizer 500ml", "description": "Hand sanitizer 500 ml",
+               "brand": "Dettol", "hbl_code": "", "category": "Hygiene product", "grp": "", "unit": "Pcs", "price": 45000}]
+    return send_file(io.BytesIO(_items_workbook(sample, companies(), sample=True)), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                     as_attachment=True, download_name="items_import_sample.xlsx")
+
+
+@bp.route("/items/export")
+def items_export():
+    """Every item in one Excel sheet: edit prices, names, categories, cost codes in bulk and load it back (Import from Excel, tick Update)."""
+    rows = q("SELECT * FROM items WHERE kind IN ('item', 'service') AND active = 1 ORDER BY code")
+    return send_file(io.BytesIO(_items_workbook(rows, companies())), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                     as_attachment=True, download_name=f"items {today()}.xlsx")
 
 
 @bp.route("/invoices/import-template")

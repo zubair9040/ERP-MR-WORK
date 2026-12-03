@@ -645,3 +645,6 @@ td.addr { min-width: 160px; max-width: 260px; font-size: 12.5px; color: var(--mu
 
 .cat-pill { display: inline-block; background: #e8eaff; color: #3730a3; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; margin: 1px 2px 1px 0 }
 a.cat-pill:hover { background: #d8dcff }
+
+/* movable column headings (colmove.js) */
+th.movable { cursor: grab } th.movable.dragging { opacity: .4 } th.movable.dropt { box-shadow: inset 3px 0 0 var(--accent) }
