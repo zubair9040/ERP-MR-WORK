@@ -827,3 +827,55 @@ def test_items_page_shows_the_excel_import_and_the_sample_file_loads_back(app):
     tok = _tok(admin, "/import/")
     p = admin.post("/import/", data={"_csrf": tok, "kind": "items", "file": (io.BytesIO(r.data), "items_import_sample.xlsx")}, content_type="multipart/form-data")
     assert "Preview: 3 rows" in p.text and "114.4068" in p.text
+
+
+def test_company_prices_customer_price_lock_warning_and_two_tab_invoice_excel(app):
+    import io
+    import re as _re
+    import openpyxl
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        gst = q("SELECT c.id, c.company_id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 1 AND c.active = 1 LIMIT 1", one=True)
+        other = q("SELECT id FROM companies WHERE id != ? AND active = 1 LIMIT 1", (gst["company_id"],), one=True)["id"]
+        x("DELETE FROM items WHERE code IN ('PL1', 'PL2')")
+        x("UPDATE customers SET price_lock = 0 WHERE id = ?", (gst["id"],))
+        commit()
+    # an Excel price list loaded into ONE company's list: the item's normal price is untouched, the other company does not see it
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Item code", "Item", "Brand", "Unit", "Rates GST exclusive"])
+    ws.append(["PL1", "Price list item one", "", "Pcs", 114.4068])
+    ws.append(["PL2", "Price list item two", "", "Pcs", 50])
+    b = io.BytesIO()
+    wb.save(b)
+    b.seek(0)
+    tok = _tok(admin, "/import/")
+    r = admin.post("/import/", data={"_csrf": tok, "kind": "items", "company_id": str(gst["company_id"]), "file": (b, "p.xlsx")}, content_type="multipart/form-data")
+    token = _re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    admin.post("/import/", data={"_csrf": tok, "step": "confirm", "token": token}, follow_redirects=True)
+    with app.app_context():
+        it = q("SELECT id, price FROM items WHERE code = 'PL1'", one=True)
+        assert q("SELECT price FROM item_company_prices WHERE item_id = ? AND company_id = ?", (it["id"], gst["company_id"]), one=True)["price"] == 11440.68
+        assert not q("SELECT 1 FROM item_company_prices WHERE item_id = ? AND company_id = ?", (it["id"], other))
+    page = admin.get(f"/items?company={gst['company_id']}").text
+    assert "PL1" in page and "Company prices" in page
+    assert "PL1" not in admin.get(f"/items?company={other}").text
+    api = admin.get(f"/api/customer/{gst['id']}").get_json()
+    assert api["company_prices"][str(it["id"])] == "114.4068" and api["price_mode"] == "customer"
+    # the lock: a different price saves, but warns, and the saved customer price is not overwritten
+    with app.app_context():
+        x("INSERT OR REPLACE INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,'x')", (gst["id"], it["id"], 12000))
+        x("UPDATE customers SET price_lock = 1 WHERE id = ?", (gst["id"],))
+        commit()
+    r = admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": gst["id"], "date": "2026-11-10", "code": ["PL1"], "qty": ["2"], "price": ["130"],
+                                          "unit": [""], "description": [""], "item_id": [str(it["id"])], "kind": ["item"], "tax_rate": "18"}, follow_redirects=True)
+    assert "Price lock" in r.text and "list 120" in r.text
+    with app.app_context():
+        assert q("SELECT price FROM customer_prices WHERE customer_id = ? AND item_id = ?", (gst["id"], it["id"]), one=True)["price"] == 12000
+        x("UPDATE customers SET price_lock = 0 WHERE id = ?", (gst["id"],))
+        commit()
+    # the Excel of the Invoices tab has an invoice-wise tab and an item-wise tab
+    book = openpyxl.load_workbook(io.BytesIO(admin.get("/invoices?export=xlsx").data))
+    assert book.sheetnames == ["Invoices", "Items"]
+    assert "REQ no" in [c.value for c in book["Invoices"][1]] and "Item code" in [c.value for c in book["Items"][1]] and book["Items"].max_row > 1

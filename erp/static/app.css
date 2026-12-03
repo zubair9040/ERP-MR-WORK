@@ -640,3 +640,5 @@ table.rzd td { overflow: hidden; text-overflow: ellipsis }
 
 /* long address cells in the lists: wrap, but stay narrow */
 td.addr { min-width: 160px; max-width: 260px; font-size: 12.5px; color: var(--muted) }
+
+#grid tr.pdiff input[name=price] { background: #fff7ed; box-shadow: inset 0 0 0 2px #fb923c }

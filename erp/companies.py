@@ -99,6 +99,15 @@ def co_images(cid):
             "letterhead": image_path(f"lh_c{cid}") if cid else None}
 
 
+def price_mode(co):
+    """'customer' = every customer has their own price per item; 'catalogue' = one price for everybody (the item's own price, or this company's price for it).
+    Unset: the GST firms price per customer, the non-GST firm uses the catalogue."""
+    if not co:
+        return "catalogue"
+    m = (co["price_mode"] or "") if "price_mode" in co.keys() else ""
+    return m if m in ("customer", "catalogue") else ("customer" if co["gst_registered"] else "catalogue")
+
+
 def next_invoice_number(cid):
     c = get_company(cid)
     start = (c["next_invoice_number"] if c else 1) or 1
@@ -166,6 +175,7 @@ def manage():
         vals["code"] = vals["code"].upper()[:12]
         vals["gst_registered"] = 1 if f.get("gst_registered") else 0
         vals["hbl_enabled"] = 1 if f.get("hbl_enabled") else 0
+        vals["price_mode"] = f.get("price_mode") if f.get("price_mode") in ("customer", "catalogue") else ""
         try:
             vals["default_tax_rate"] = float(f.get("default_tax_rate") or 0) if vals["gst_registered"] else 0
             vals["next_invoice_number"] = int(f.get("next_invoice_number") or 1)

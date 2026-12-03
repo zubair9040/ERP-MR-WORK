@@ -3,7 +3,7 @@
   const grid = JSON.parse(document.getElementById('griddata').textContent);
   const inv = JSON.parse(document.getElementById('invdata').textContent);
   const byCode = {};
-  let custPrices = {}, custGst = false;
+  let custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
   items.forEach(i => { byCode[i.code.toUpperCase()] = i; });
   const body = document.querySelector('#grid tbody');
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isNaN(n) ? 0 : n; };
@@ -32,7 +32,7 @@
       tr.querySelector('[name=kind]').value = it ? it.kind : 'item';
       if (it) {
         tr.querySelector('[name=description]').value = it.desc;
-        tr.querySelector('[name=price]').value = (custGst && it.kind === 'item' && custPrices[it.id]) ? custPrices[it.id] : it.price;
+        tr.querySelector('[name=price]').value = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price;
         if (it.unit && !tr.querySelector('[name=unit]').value) tr.querySelector('[name=unit]').value = it.unit;
         if (it.kind === 'subtotal') { tr.querySelector('[name=qty]').value = ''; tr.querySelector('[name=price]').value = ''; }
       }
@@ -118,6 +118,23 @@
     document.getElementById('t_total').textContent = fmt(res.grand / 100);
     document.getElementById('t_paid').textContent = fmt(paid / 100);
     document.getElementById('t_bal').textContent = fmt((res.grand - paid) / 100);
+    checkPrices();
+  }
+
+  // price lock: a warning (not a stop) when a price differs from this customer's price list, or the customer has no price for the item
+  function checkPrices() {
+    const box = document.getElementById('pricewarn'); if (!box) return;
+    const bad = [];
+    if (priceLock) body.querySelectorAll('tr').forEach(tr => {
+      const id = tr.querySelector('[name=item_id]').value, kind = tr.querySelector('[name=kind]').value, p = tr.querySelector('[name=price]').value.trim();
+      tr.classList.remove('pdiff');
+      if (!id || kind !== 'item' || !p || p.endsWith('%')) return;
+      const want = custPrices[id], name = tr.querySelector('[name=code]').value;
+      if (want == null) { bad.push(name + ': no price set for this customer'); tr.classList.add('pdiff'); }
+      else if (Math.abs(num(want) - num(p)) > 0.00005) { bad.push(name + ': list price ' + want + ', you typed ' + p); tr.classList.add('pdiff'); }
+    });
+    box.style.display = bad.length ? '' : 'none';
+    box.innerHTML = bad.length ? '<b>Price lock:</b> ' + bad.map(esc).join(' · ') : '';
   }
 
   grid.forEach(r => addRow(r));
@@ -183,7 +200,7 @@
   function loadCustomer() {
     if (!cust.value) return;
     fetch('/api/customer/' + cust.value + (inv.id ? '?exclude_invoice=' + inv.id : '')).then(r => r.json()).then(c => {
-      custPrices = c.prices || {}; custGst = !!(c.company && c.company.gst);
+      custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices();
       setText('s_name', c.name);
       showLastDiscount(c.last_discount);
       setText('s_bal', fmt(num(c.balance)));

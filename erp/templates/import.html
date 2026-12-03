@@ -11,12 +11,18 @@
         <b>{{ cur_company().name if cur_company() else all_companies()[0].name }}</b>.{% if not cur_company() %} Pick the right company in the bar at the top first.{% endif %}</span></p>{% endif %}
       <label>What are you importing?<select name="kind" id="kind">{% for k, t in kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == pre }}>{{ t }}</option>{% endfor %}</select></label>
       <label>File (Excel .xlsx or .csv)<input type="file" name="file" accept=".xlsx,.xlsm,.csv" required></label>
+      <div id="priceopts" style="display:none;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:6px 0">
+        <b>Items only: whose prices are these?</b>
+        <label>Put the prices in this company's price list<select name="company_id"><option value="">— no: they are the normal (catalogue) prices —</option>{% for c_ in comps %}<option value="{{ c_.id }}">{{ c_.name }}</option>{% endfor %}</select></label>
+        <label>…and also in this one customer's own price list<select name="price_customer"><option value="">— no customer —</option>{% for c_ in custs %}<option value="{{ c_.id }}">{{ c_.name }}</option>{% endfor %}</select></label>
+        <p class="muted" style="margin:4px 0 0;font-size:12.5px">When you choose a company or a customer, the normal price of items already in the system is not changed.</p></div>
       <label>Cut-over date (the day you stop entering in QuickBooks)<input type="date" name="cutover" value="{{ today }}"></label>
       <label class="check"><input type="checkbox" name="update" value="1"> Update records that already exist (otherwise they're skipped)</label>
       <label>Open invoices only: put every row on this customer (leave blank to use the names in the file)<select name="force_customer"><option value="">— use the names in the file —</option>{% for c in custs %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
       <label class="check" id="ubal"><input type="checkbox" name="use_balance" value="1"> Use the customer's total balance as a single opening balance
         <span class="muted">(only if you are NOT importing Open Invoices; for bill-wise payments import Open Invoices instead)</span></label>
       <button class="btn">Upload and preview</button>
+      <script>(function(){const k=document.getElementById('kind'),b=document.getElementById('priceopts');const f=()=>{b.style.display=k.value==='items'?'':'none'};k.addEventListener('change',f);f();})();</script>
       <p class="muted">Nothing is saved until you check the preview and press Import.</p>
     </form>
   </div>

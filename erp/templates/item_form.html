@@ -15,6 +15,8 @@
     <label class="wide">Description (printed on invoice)<input name="description" value="{{ v('description') }}"></label>
     <label class="for-item">U/M (Box, Doz, Pcs…)<input name="unit" value="{{ v('unit') }}"></label>
     <label class="for-item">Sale price per piece<input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}"></label>
+    {% if comps|length > 1 %}<div class="wide for-item optbox-label" style="margin-top:6px">Price for each company <span class="muted" style="font-weight:400">(leave blank to use the sale price above; a customer's own price, if set, comes first)</span></div>
+    {% for co_ in comps %}<label class="for-item">{{ co_.name }} <span class="muted">{{ co_.code }}</span><input name="cp_{{ co_.id }}" value="{{ request.form['cp_' ~ co_.id] if request.form and ('cp_' ~ co_.id) in request.form else (cp.get(co_.id)|rate_plain if cp.get(co_.id) else '') }}" inputmode="decimal"></label>{% endfor %}{% endif %}
     <div class="wide for-stock optbox-label" style="margin-top:6px">Warehouse</div>
     <label class="for-stock">Usual pieces per carton (can be changed on each warehouse line)<input name="pcs_per_ctn" value="{{ request.form.pcs_per_ctn if request.form else ('%g'|format(it.pcs_per_ctn) if it and it.pcs_per_ctn else '') }}" inputmode="decimal" placeholder="e.g. 24"></label>
     <label class="for-stock">Barcode (for scanning)<input name="barcode" value="{{ v('barcode') }}"></label>

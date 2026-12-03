@@ -9,6 +9,9 @@
     <label class="check wide"><input type="checkbox" name="hbl_enabled" value="1" {{ 'checked' if c and c.hbl_enabled }}> HBL PO pack is switched on for this company (shows in PO batch billing; the bank's PO PDF makes the branch bills, DCs and summary pack)</label>
     <label class="wide">Extra contact lines printed on HBL documents (one per line, e.g. PTCL: 021-3455…, MOB: 0300-…, WA: 0326-…)<textarea name="hbl_lines" rows="2">{{ c.hbl_lines if c else '' }}</textarea></label>
     <label class="check wide"><input type="checkbox" name="gst_registered" value="1" {{ 'checked' if c and c.gst_registered }}> GST registered (sales tax is charged on its invoices)</label>
+    <label class="wide">Prices <select name="price_mode"><option value="" {{ 'selected' if not c or not c.price_mode }}>Automatic (GST firm: every customer has own prices · non-GST: one price for all)</option>
+      <option value="customer" {{ 'selected' if c and c.price_mode == 'customer' }}>Every customer has their own price for each item</option>
+      <option value="catalogue" {{ 'selected' if c and c.price_mode == 'catalogue' }}>One fixed price for all customers (the item's price, or this company's price for it)</option></select></label>
     <label>NTN<input name="ntn" value="{{ c.ntn if c else '' }}"></label>
     <label>GST / STRN number<input name="gst_no" value="{{ c.gst_no if c else '' }}"></label>
     <label>Default sales tax %<input name="default_tax_rate" value="{{ '%g'|format(c.default_tax_rate) if c else '0' }}" inputmode="decimal"></label>

@@ -113,6 +113,7 @@
       <datalist id="vias">{% for x in vias %}<option value="{{ x }}">{% endfor %}</datalist>
       <datalist id="itemcodes">{% for it in item_data %}<option value="{{ it.code }}">{{ it.name }}{{ ' · in stock ' ~ it.stock if it.stock != '' }}</option>{% endfor %}</datalist>
 
+      <div id="pricewarn" style="display:none;margin:0 0 10px;padding:9px 12px;border:1px solid #fcd34d;background:#fffbeb;color:#92400e;border-radius:8px"></div>
       <div id="pobox" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #fca5a5;background:#fef2f2;color:#7f1d1d;border-radius:8px">
         <div id="potext"></div>
         <label style="display:flex;gap:8px;align-items:center;margin-top:8px;font-weight:600"><input type="checkbox" name="confirm_po" value="1" id="confirmpo" style="width:auto"> Yes, this is another delivery of the same PO</label>

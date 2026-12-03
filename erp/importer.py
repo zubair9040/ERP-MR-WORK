@@ -277,22 +277,34 @@ def do_import(kind, rows, opts):
                                                        "co": default_company_id(), "ca": now()})
             stats["added"] += 1
     elif kind == "items":
+        co_id, cu_id = opts.get("company_id"), opts.get("price_customer")
         for r in rows:
             existing = q("SELECT id FROM items WHERE code = ?", (r["code"],), one=True)
             if r["kind"] == "subtotal" and q("SELECT 1 FROM items WHERE kind = 'subtotal'"):
                 stats["skipped"] += 1
                 continue
+            item_id = existing["id"] if existing else None
             if existing:
-                if opts.get("update"):
+                # with a company / customer chosen, the prices go to THAT price list and the item's own (catalogue) price is left alone
+                if opts.get("update") and not (co_id or cu_id):
                     x("UPDATE items SET name=?, description=?, unit=?, price=?, kind=?, percent=? WHERE id=?",
                       (r["name"], r["description"], r["unit"], r["price"], r["kind"], r["percent"], existing["id"]))
                     stats["updated"] += 1
-                else:
+                elif not (co_id or cu_id):
                     stats["skipped"] += 1
-                continue
-            x("INSERT INTO items (code, name, description, unit, price, kind, percent, grp) VALUES (?,?,?,?,?,?,?,?)",
-              (r["code"], r["name"], r["description"], r["unit"], r["price"], r["kind"], r["percent"], r.get("grp") or ""))
-            stats["added"] += 1
+            else:
+                item_id = x("INSERT INTO items (code, name, description, unit, price, kind, percent, grp) VALUES (?,?,?,?,?,?,?,?)",
+                            (r["code"], r["name"], r["description"], r["unit"], r["price"], r["kind"], r["percent"], r.get("grp") or ""))
+                stats["added"] += 1
+            if item_id and r["kind"] == "item" and r["price"]:
+                if co_id:
+                    x("""INSERT INTO item_company_prices (item_id, company_id, price, updated_at) VALUES (?,?,?,?)
+                         ON CONFLICT(item_id, company_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (item_id, co_id, r["price"], now()))
+                    stats["updated"] += 1 if existing else 0
+                if cu_id:
+                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
+                         ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cu_id, item_id, r["price"], now()))
+                    stats["updated"] += 1 if existing and not co_id else 0
     elif kind == "open_invoices":
         pay_no = next_number("payments", "next_payment_number")
         for r in rows:
@@ -396,7 +408,8 @@ def index():
             return redirect(url_for("importer.index"))
         opts = {"update": bool(request.form.get("update")), "use_balance": bool(request.form.get("use_balance")),
                 "cutover": request.form.get("cutover") or date.today().isoformat(),
-                "force_customer": request.form.get("force_customer", type=int) or None}
+                "force_customer": request.form.get("force_customer", type=int) or None,
+                "company_id": request.form.get("company_id", type=int) or None, "price_customer": request.form.get("price_customer", type=int) or None}
         token = secrets.token_hex(8)
         json.dump({"kind": kind, "rows": rows, "opts": opts}, open(_stash_path(token), "w"))
         total = sum(r.get("open", r.get("balance", 0)) or 0 for r in rows)
@@ -404,5 +417,5 @@ def index():
                                total=total, opts=opts)
     counts = {k: q(f"SELECT COUNT(*) AS n FROM {t}", one=True)["n"] for k, t in
               (("customers", "customers"), ("items", "items"), ("invoices", "invoices"))}
-    return render_template("import.html", kinds=KINDS, preview=None, counts=counts, pre=request.args.get("kind", ""),
+    return render_template("import.html", kinds=KINDS, preview=None, counts=counts, pre=request.args.get("kind", ""), comps=q("SELECT id, name FROM companies WHERE active = 1 ORDER BY sort, id"),
                            custs=q("SELECT id, name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE"))

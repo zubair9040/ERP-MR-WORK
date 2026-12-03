@@ -6,7 +6,7 @@ from flask import (Blueprint, abort, flash, g, jsonify, redirect, render_templat
 
 from . import notify
 from .auth import can, check_customer_access, is_rep, rep_filter, roles
-from .db import commit, fmt, next_number, pct_rnd, nice_date, now, parse_date, plain, q, settings, to_paisa, to_rate, rate_str, today, x
+from .db import commit, fmt, fmt_rate, next_number, pct_rnd, nice_date, now, parse_date, plain, q, settings, to_paisa, to_rate, rate_str, today, x
 from .ledger import apply_payments, balance, customers_with_balance, open_items, statement
 from .export import table_response
 from .companies import co_images, co_settings, companies, customer_company, default_company_id, get_company, next_invoice_number
@@ -109,7 +109,7 @@ def customer_form(cid=None):
                 rep_id=int(f["rep_id"]) if f.get("rep_id") else None, terms_days=int(f.get("terms_days") or 0),
                 credit_limit=to_paisa(f.get("credit_limit")), opening_balance=to_paisa(f.get("opening_balance")),
                 opening_date=parse_date(f.get("opening_date")), notes=f.get("notes", "").strip(),
-                active=1 if f.get("active") else 0, bill_submit=1 if f.get("bill_submit") else 0,
+                active=1 if f.get("active") else 0, bill_submit=1 if f.get("bill_submit") else 0, price_lock=1 if f.get("price_lock") else 0,
                 payment_mode="billwise" if f.get("payment_mode") == "billwise" else "fifo",
                 statement_mode="open" if f.get("statement_mode") == "open" else "activity",
                 send_by=f.get("send_by") if f.get("send_by") in ("whatsapp", "email", "both") else "whatsapp",
@@ -154,6 +154,35 @@ def customer_form(cid=None):
         flash("Customer saved.", "ok")
         return redirect(url_for("sales.customer_view", cid=cid))
     return render_template("customer_form.html", c=c, reps=reps, f={})
+
+
+@bp.route("/customers/<int:cid>/prices/import", methods=["POST"])
+def customer_prices_import(cid):
+    """Load this customer's price list from an Excel sheet (item code + 'Rates GST exclusive'). Items not in the list yet are added."""
+    from . import importer
+    c = get_customer(cid)
+    f = request.files.get("file")
+    if not f or not f.filename:
+        flash("Choose the Excel file.", "err")
+        return redirect(url_for("sales.customer_prices", cid=cid))
+    rows, err = [], None
+    try:
+        for table in importer.read_tables(f):
+            try:
+                rows = importer.parse_items(table)
+            except ValueError as e:
+                err = err or e
+                continue
+            if rows:
+                break
+    except Exception as e:  # noqa: BLE001
+        err = e
+    if not rows:
+        flash(f"Couldn't read prices from that file: {err or 'no rows found'}", "err")
+        return redirect(url_for("sales.customer_prices", cid=cid))
+    st = importer.do_import("items", rows, {"price_customer": cid})
+    flash(f"{len(rows)} prices loaded for {c['name']} ({st['added']} new items added to the item list).", "ok")
+    return redirect(url_for("sales.customer_prices", cid=cid))
 
 
 @bp.route("/customers/<int:cid>/prices", methods=["GET", "POST"])
@@ -330,8 +359,10 @@ def customer_api(cid):
                     SELECT 'Payment', id, number, date, amount FROM payments WHERE customer_id = :c AND void = 0)
                   ORDER BY date DESC, number DESC LIMIT 6""", {"c": cid})
     co = get_company(c["company_id"])
-    prices = {str(r["item_id"]): rate_str(r["price"]) for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ?", (cid,))} \
-        if co and co["gst_registered"] else {}
+    from .companies import price_mode
+    mode = price_mode(co)
+    prices = {str(r["item_id"]): rate_str(r["price"]) for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ?", (cid,))} if mode == "customer" else {}
+    comp_prices = {str(r["item_id"]): rate_str(r["price"]) for r in q("SELECT item_id, price FROM item_company_prices WHERE company_id = ?", (co["id"],))} if co else {}
     last = q("SELECT id, number, date FROM invoices WHERE customer_id = ? AND void = 0 AND id != ? AND EXISTS "
              "(SELECT 1 FROM invoice_lines l WHERE l.invoice_id = invoices.id AND l.percent IS NOT NULL) ORDER BY date DESC, number DESC LIMIT 1",
              (cid, request.args.get("exclude_invoice", type=int) or -1), one=True)
@@ -339,7 +370,7 @@ def customer_api(cid):
     if last:
         pcts = [r["percent"] for r in q("SELECT percent FROM invoice_lines WHERE invoice_id = ? AND percent IS NOT NULL ORDER BY sort", (last["id"],))]
         last_discount = {"number": last["number"], "date": nice_date(last["date"]), "percents": pcts}
-    return jsonify(prices=prices, last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
+    return jsonify(prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
                              "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"])} if co else None),
                    id=c["id"], name=c["name"], payment_mode=c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
@@ -369,9 +400,16 @@ def items():
         args += [("" if g_ == "(none)" else g_) for g_ in groups_sel]
     if not a.get("inactive"):
         sql += " AND active = 1"
+    co_f = a.get("company", type=int)
+    if co_f:
+        sql += " AND id IN (SELECT item_id FROM item_company_prices WHERE company_id = ?)"
+        args.append(co_f)
     order = "COALESCE(NULLIF(grp, ''), 'zzz') COLLATE NOCASE, code" if a.get("sort") == "group" else "kind != 'item', code, name COLLATE NOCASE"
-    return render_template("items.html", rows=q(sql + " ORDER BY " + order, args), kinds=ITEM_KINDS, groups=item_groups(),
-                           groups_sel=groups_sel, filtered=bool(s or groups_sel or a.get("inactive") or a.get("sort")))
+    cps = {}
+    for r in q("SELECT p.item_id, p.company_id, p.price, co.code FROM item_company_prices p JOIN companies co ON co.id = p.company_id ORDER BY co.sort, co.id"):
+        cps.setdefault(r["item_id"], []).append(r)
+    return render_template("items.html", rows=q(sql + " ORDER BY " + order, args), kinds=ITEM_KINDS, groups=item_groups(), cps=cps, co_f=co_f, comps=companies(),
+                           groups_sel=groups_sel, filtered=bool(s or groups_sel or a.get("inactive") or a.get("sort") or co_f))
 
 
 def item_groups():
@@ -419,14 +457,14 @@ def item_form(item_id=None):
                     " ".join(f.get("grp", "").split())[:60])
         except ValueError as e:
             flash(str(e) if "valid" in str(e) else "Percent, reorder level and opening quantity must be numbers.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups())
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), comps=companies(), cp={})
         dup = q("SELECT id FROM items WHERE code = ? AND code != '' AND id != ?", (vals[0], item_id or -1), one=True)
         if vals[-4] and q("SELECT 1 FROM items WHERE barcode = ? AND id != ?", (vals[-4], item_id or -1)):
             flash(f"Barcode {vals[-4]} is already used by another item.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups())
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), comps=companies(), cp={})
         if dup:
             flash(f"Item code {vals[0]} is already used by another item.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups())
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), comps=companies(), cp={})
         if it:
             x("""UPDATE items SET code=?, name=?, description=?, unit=?, price=?, kind=?, percent=?, active=?, reorder_level=?,
                  opening_cost=?, barcode=?, location=?, pcs_per_ctn=?, grp=? WHERE id=?""", vals + (item_id,))
@@ -435,10 +473,23 @@ def item_form(item_id=None):
             new_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, active, reorder_level,
                  opening_cost, barcode, location, pcs_per_ctn, grp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
             x("UPDATE items SET hbl_code = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), new_id))
+        iid_now = item_id or new_id
+        for co_ in companies():                        # this item's price for each company (blank = the normal price above)
+            raw = (f.get(f"cp_{co_['id']}") or "").strip()
+            try:
+                rate = to_rate(raw) if raw else 0
+            except ValueError:
+                rate = 0
+            if rate:
+                x("""INSERT INTO item_company_prices (item_id, company_id, price, updated_at) VALUES (?,?,?,?)
+                     ON CONFLICT(item_id, company_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (iid_now, co_["id"], rate, now()))
+            else:
+                x("DELETE FROM item_company_prices WHERE item_id = ? AND company_id = ?", (iid_now, co_["id"]))
         commit()
         flash("Item saved.", "ok")
         return redirect(url_for("sales.items"))
-    return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups())
+    return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), comps=companies(),
+                           cp={r["company_id"]: r["price"] for r in q("SELECT company_id, price FROM item_company_prices WHERE item_id = ?", (item_id,))} if item_id else {})
 
 
 # ---- invoices ----------------------------------------------------------------------------
@@ -522,6 +573,8 @@ def invoices():
         if status and not ((status == "open" and cls in ("open", "over")) or status == cls):
             continue
         out.append({"i": i, "open": 0 if i["void"] else o, "cls": cls, "label": label})
+    if a.get("export") == "xlsx":
+        return _invoices_workbook(out)
     if a.get("export") in ("xlsx", "pdf"):
         data = [[r["i"]["number"], nice_date(r["i"]["date"]), r["i"]["customer"], r["i"]["po_no"] or "", r["i"]["req_no"] or "", r["i"]["br_code"] or "", (r["i"]["addr"] or "").replace("\n", ", "),
                  r["i"]["rep_code"] or "", nice_date(r["i"]["due_date"]), r["i"]["total"], r["open"], r["label"],
@@ -537,6 +590,67 @@ def invoices():
     return render_template("invoices.html", pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
                            total=sum(r["i"]["total"] for r in out if not r["i"]["void"]),
                            open_total=sum(r["open"] for r in out))
+
+
+def _invoices_workbook(out):
+    """The Excel download of the Invoices tab: one tab with every invoice (all its data, invoice-wise) and one tab with every item line (item-wise)."""
+    import io
+
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    ids = [r["i"]["id"] for r in out]
+    gst = {}
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        for r in q(f"""SELECT gl.invoice_id, group_concat(g.prefix || g.number, ', ') AS no FROM gst_invoice_links gl JOIN gst_invoices g ON g.id = gl.gst_id AND g.void = 0
+                       WHERE gl.invoice_id IN ({','.join('?' * len(part))}) GROUP BY gl.invoice_id""", part):
+            gst[r["invoice_id"]] = r["no"]
+    co_names = {c["id"]: c["name"] for c in companies()}
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Invoices"
+    head = ["Invoice no", "Date", "Due date", "Customer", "Company", "PO no", "REQ no", "Branch code", "Address", "DC no", "Summary no", "GST invoice", "Rep",
+            "Sub total", "Discount", "Tax", "Total", "Paid", "Open", "Status", "Delivered on", "Delivery", "Courier", "CN / tracking no", "Bilti no", "Contact person", "Contact no",
+            "Bill done on", "Submitted on", "Memo"]
+    ws.append(head)
+    money_cols = {14, 15, 16, 17, 18, 19}
+    for r in out:
+        i = r["i"]
+        paid = 0 if i["void"] else max(0, i["total"] - r["open"])
+        ws.append([i["number"], i["date"], i["due_date"] or "", i["customer"], co_names.get(i["company_id"], ""), i["po_no"] or "", str(i["req_no"] or ""), str(i["br_code"] or ""),
+                   (i["addr"] or "").replace("\n", ", "), i["hbl_dc"] or "", i["summary_no"] or "", gst.get(i["id"], ""), i["rep_code"] or "",
+                   i["subtotal"] / 100, (i["discount"] or 0) / 100, (i["tax"] or 0) / 100, i["total"] / 100, paid / 100, r["open"] / 100, "VOID" if i["void"] else r["label"],
+                   i["delivered_on"] or "", delivery_text(i), i["courier"] or "", i["tracking_no"] or "", i["bilti_no"] or "", i["contact_person"] or "", i["contact_phone"] or "",
+                   i["billed_on"] or "", i["submitted_on"] or "", i["notes"] or ""])
+    ws2 = wb.create_sheet("Items")
+    ws2.append(["Invoice no", "Date", "Customer", "PO no", "REQ no", "Branch code", "DC no", "Item code", "Item", "Unit", "Qty", "Price (each)", "Amount"])
+    by_id = {r["i"]["id"]: r["i"] for r in out}
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        for l in q(f"""SELECT l.* FROM invoice_lines l WHERE l.invoice_id IN ({','.join('?' * len(part))}) AND l.kind = 'item' ORDER BY l.invoice_id, l.sort""", part):
+            i = by_id[l["invoice_id"]]
+            ws2.append([i["number"], i["date"], i["customer"], i["po_no"] or "", str(i["req_no"] or ""), str(i["br_code"] or ""), i["hbl_dc"] or "", l["code"] or "",
+                        l["description"] or "", l["unit"] or "", l["qty"] if l["qty"] is not None else "", (l["rate"] or 0) / 100 if l["percent"] is None else f"{l['percent']:g}%", l["amount"] / 100])
+    for sheet, mcols in ((ws, money_cols), (ws2, {12, 13})):
+        for c in sheet[1]:
+            c.font, c.fill, c.alignment = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79"), Alignment(horizontal="center", vertical="center", wrap_text=True)
+        for row in sheet.iter_rows(min_row=2):
+            for c in row:
+                if c.column in mcols and isinstance(c.value, (int, float)):
+                    c.number_format = "#,##0.00"
+        for n in range(1, sheet.max_column + 1):
+            sheet.column_dimensions[get_column_letter(n)].width = 14
+        sheet.freeze_panes = "A2"
+        sheet.auto_filter.ref = sheet.dimensions
+    ws.column_dimensions["D"].width = 30
+    ws.column_dimensions["I"].width = 40
+    ws2.column_dimensions["C"].width = 30
+    ws2.column_dimensions["I"].width = 40
+    buf = io.BytesIO()
+    wb.save(buf)
+    return send_file(io.BytesIO(buf.getvalue()), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True,
+                     download_name=f"Invoices {today()}.xlsx")
 
 
 LINE_FIELDS = ("qty", "po_qty", "unit", "ctn_qty", "code", "description", "price", "item_id", "kind")
@@ -766,7 +880,20 @@ def invoice_form(iid=None):
             x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, po_qty, rate, percent,
                  amount, kind, sort) VALUES (:iid, :item_id, :code, :description, :unit, :ctn_qty, :qty, :po_qty, :rate,
                  :percent, :amount, :kind, :sort)""", {**l, "iid": iid})
-        if co["gst_registered"]:       # customer-wise prices belong to the GST firms; the non-GST firm sells at catalogue price less a discount
+        from .companies import price_mode
+        if price_mode(co) == "customer" and c["price_lock"]:        # a locked customer: the saved prices are not changed by an invoice, only warned about
+            off = []
+            for l in lines:
+                if l["item_id"] and l["kind"] == "item" and l["percent"] is None:
+                    cp = q("SELECT price FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, l["item_id"]), one=True)
+                    nm = l["code"] or l["description"]
+                    if not cp:
+                        off.append(f"{nm}: no price set for this customer")
+                    elif abs((cp["price"] or 0) - (l["rate"] or 0)) > 0.0001:
+                        off.append(f"{nm}: list {fmt_rate(cp['price'])}, used {fmt_rate(l['rate'])}")
+            if off:
+                flash(f"Price lock: {c['name']}'s prices are locked, but this invoice differs: " + "; ".join(off[:8]) + (" …" if len(off) > 8 else "") + ".", "err")
+        elif price_mode(co) == "customer":       # each customer's own prices are learned from their invoices
             for l in lines:
                 if l["item_id"] and l["kind"] == "item" and l["rate"] and l["percent"] is None:
                     x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)

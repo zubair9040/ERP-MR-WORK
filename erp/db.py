@@ -298,6 +298,10 @@ CREATE INDEX IF NOT EXISTS ix_ish_code ON item_sales_hist(company_id, code);
 CREATE TABLE IF NOT EXISTS po_closed (
   customer_id INTEGER NOT NULL, po_no TEXT NOT NULL, closed_at TEXT, closed_by TEXT DEFAULT '', PRIMARY KEY (customer_id, po_no));
 
+CREATE TABLE IF NOT EXISTS item_company_prices (
+  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE, company_id INTEGER NOT NULL, price REAL NOT NULL DEFAULT 0, updated_at TEXT,
+  PRIMARY KEY (item_id, company_id));
+
 CREATE TABLE IF NOT EXISTS hbl_billing_lines (
   id INTEGER PRIMARY KEY, billing_id INTEGER NOT NULL REFERENCES hbl_billings(id) ON DELETE CASCADE, invoice_id INTEGER NOT NULL,
   code TEXT, name TEXT, unit TEXT, qty REAL, price REAL, tax REAL);
@@ -399,7 +403,7 @@ MIGRATIONS = {
     "order_lines": [("ctn_qty", "TEXT DEFAULT ''")],
     "customer_branches": [("region", "TEXT DEFAULT ''")],
     "hbl_dcs": [("dc_no", "INTEGER")],
-    "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''"), ("lh_top", "REAL"), ("lh_foot", "REAL")],
+    "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''"), ("lh_top", "REAL"), ("lh_foot", "REAL"), ("price_mode", "TEXT DEFAULT ''")],
     "audit_log": [("company_id", "INTEGER")],
     "po_batches": [("po_excl", "REAL"), ("po_tax", "REAL"), ("po_incl", "REAL")],
     "quotes": [("invoice_id", "INTEGER"), ("customer_email", "TEXT DEFAULT ''")],
@@ -409,7 +413,7 @@ MIGRATIONS = {
     "messages": [("channel", "TEXT DEFAULT 'whatsapp'"), ("supplier_id", "INTEGER")],
     "gst_invoices": [("qty_text", "TEXT DEFAULT '1 LOT'"), ("desc_text", "TEXT DEFAULT 'STATIONERY ITEMS'"), ("buyer_ntn", "TEXT DEFAULT ''"), ("buyer_gst", "TEXT DEFAULT ''"), ("hbl_billing_id", "INTEGER")],
     "users": [("role_id", "INTEGER"), ("company_ids", "TEXT DEFAULT ''")],
-    "customers": [("code", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''"), ("send_by", "TEXT DEFAULT 'whatsapp'"), ("company_id", "INTEGER"), ("payment_mode", "TEXT DEFAULT 'fifo'"), ("statement_mode", "TEXT DEFAULT 'activity'"), ("bill_submit", "INTEGER DEFAULT 0")],
+    "customers": [("code", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''"), ("send_by", "TEXT DEFAULT 'whatsapp'"), ("company_id", "INTEGER"), ("payment_mode", "TEXT DEFAULT 'fifo'"), ("statement_mode", "TEXT DEFAULT 'activity'"), ("bill_submit", "INTEGER DEFAULT 0"), ("price_lock", "INTEGER DEFAULT 0")],
 }
 
 

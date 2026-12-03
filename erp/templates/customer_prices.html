@@ -13,5 +13,10 @@
       <td class="n"><input name="new_price" placeholder="price" inputmode="decimal" style="width:110px;text-align:right"></td></tr></table>
     <p style="margin-top:12px"><button class="btn">Save prices</button> <a class="btn light" href="{{ url_for('sales.customer_view', cid=c.id) }}">Back</a></p>
   </form>
+  <hr style="margin:18px 0">
+  <h4 style="margin:0 0 6px">Load this customer's price list from Excel</h4>
+  <p class="muted" style="margin:0 0 8px">One row per item with the item code and the column <b>Rates GST exclusive</b> (see the sample on the Items page). Items that are not in your item list yet are added.</p>
+  <form method="post" action="{{ url_for('sales.customer_prices_import', cid=c.id) }}" enctype="multipart/form-data">{{ csrf_field() }}
+    <input type="file" name="file" accept=".xlsx,.xlsm" required> <button class="btn light">Load prices</button> <a class="btn light" href="{{ url_for('sales.items_import_sample') }}">Sample file</a></form>
 </div>
 {% endblock %}
