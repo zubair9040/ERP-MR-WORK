@@ -18,6 +18,7 @@ KINDS = {
     "customers": "Customers (QuickBooks: Reports > List > Customer Contact List)",
     "items": "Items (an Excel price list, or QuickBooks: Reports > List > Item Price List). A column 'Rates GST exclusive' is used as the price",
     "open_invoices": "Open invoices / bill-wise balances (QuickBooks: Reports > Customers & Receivables > Open Invoices)",
+    "old_bills": "Old bills with their items (the Excel working sheet, tab BILLS: one row per item, with INVO# and DC no). Each invoice number becomes an invoice; you choose which stay unpaid",
 }
 
 
@@ -264,7 +265,63 @@ def parse_open_invoices(rows):
     return out
 
 
-PARSERS = {"customers": parse_customers, "items": parse_items, "open_invoices": parse_open_invoices}
+def parse_old_bills(rows):
+    """The BILLS tab of a working sheet: one row per item (DENO = quantity, NAME OF ITEMS, UNIT, PRICE INCLUSIVE TAX, ..., DC/NO, INVO#, ...).
+    Returns one dict per invoice number with its lines."""
+    hdr = None
+    for n, row in enumerate(rows[:60]):
+        cells = [norm(c) for c in row]
+        if "deno" in cells and any(c.startswith("invo") for c in cells) and any("price inclusive" in c for c in cells):
+            hdr = (n, cells)
+            break
+    if not hdr:
+        raise ValueError("No bills found: this file needs a tab with the columns DENO, NAME OF ITEMS, PRICE INCLUSIVE TAX and INVO#.")
+    h, cells = hdr
+    c_qty, c_item, c_unit = col(cells, "deno"), col(cells, "name of items"), col(cells, "unit")
+    c_incl = next(k for k, c in enumerate(cells) if "price inclusive" in c)
+    c_dc, c_inv = col(cells, "dc"), next(k for k, c in enumerate(cells) if c.startswith("invo"))
+    c_req, c_po, c_loc, c_cc, c_date = col(cells, "requisition"), col(cells, "pono"), col(cells, "deliver"), col(cells, "cost code"), col(cells, "date")
+    customer = ""
+    for row in rows[:h]:
+        for v in row:
+            if isinstance(v, str) and v.strip().upper().startswith("M/S "):
+                customer = v.strip()[4:].strip()
+    out = {}
+    for row in rows[h + 1:]:
+        qty, incl, inv = cell(row, c_qty), cell(row, c_incl), cell(row, c_inv)
+        name = str(cell(row, c_item) or "").strip()
+        if not isinstance(qty, (int, float)) or not isinstance(incl, (int, float)) or not isinstance(inv, (int, float)) or not name or not qty or int(inv) < 1:
+            continue
+        d = out.setdefault(int(inv), {"number": int(inv), "dc": "", "date": "", "req": "", "po": "", "loc": "", "cc": "", "customer": customer, "lines": []})
+        dcv = cell(row, c_dc)
+        if isinstance(dcv, (int, float)) and dcv:
+            d["dc"] = str(int(dcv))
+        dt = cell(row, c_date)
+        if dt and not d["date"]:
+            d["date"] = to_date(dt) or ""
+        for key, c_ in (("req", c_req), ("po", c_po), ("loc", c_loc), ("cc", c_cc)):
+            v = cell(row, c_)
+            if v not in ("", None, "-", 0) and not d[key]:
+                d[key] = str(v).strip()
+        d["lines"].append({"desc": name, "unit": str(cell(row, c_unit) or "").strip(), "qty": float(qty), "incl": float(incl)})
+    for d in out.values():
+        d["total_incl"] = round(sum(l["qty"] * l["incl"] for l in d["lines"]), 2)
+    return sorted(out.values(), key=lambda d: d["number"])
+
+
+def _unpaid_set(text):
+    """'1141-1146, 1150' -> {1141, ..., 1146, 1150}"""
+    s = set()
+    for part in re.split(r"[,;\s]+", str(text or "").strip()):
+        m = re.fullmatch(r"(\d+)\s*-\s*(\d+)", part)
+        if m:
+            s.update(range(int(m.group(1)), int(m.group(2)) + 1))
+        elif part.isdigit():
+            s.add(int(part))
+    return s
+
+
+PARSERS = {"customers": parse_customers, "items": parse_items, "open_invoices": parse_open_invoices, "old_bills": parse_old_bills}
 
 
 # ---- importing ------------------------------------------------------------------------------
@@ -361,6 +418,62 @@ def do_import(kind, rows, opts):
                     x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
                          ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cu_id, item_id, r["price"], now()))
                     stats["updated"] += 1 if existing and not co_id else 0
+    elif kind == "old_bills":
+        from .companies import customer_company, next_invoice_number
+        from .db import pct_rnd, to_rate
+        from .lines import compute
+        cust = opts.get("force_customer")
+        if not cust:
+            name = rows[0].get("customer") or "MEEZAN BANK LIMITED"
+            found = q("SELECT id FROM customers WHERE name LIKE ? COLLATE NOCASE ORDER BY active DESC, id LIMIT 2", (f"%{name.split()[0]}%",))
+            if len(found) == 1:
+                cust = found[0]["id"]
+            else:
+                cust, created = _customer_id(name)
+                stats["customers_created"] += created
+        co = customer_company(cust)
+        rate_c = q("SELECT rep_id, terms_days FROM customers WHERE id = ?", (cust,), one=True)
+        unpaid = _unpaid_set(opts.get("unpaid"))
+        d_paid, d_unpaid = opts.get("bill_date") or "2026-10-31", opts.get("unpaid_date") or opts.get("bill_date") or "2026-11-03"
+        paid_ids = []
+        for r in rows:
+            if q("SELECT 1 FROM invoices WHERE company_id = ? AND number = ?", (co, r["number"])):
+                stats["skipped"] += 1
+                if len(stats["notes"]) < 8:
+                    stats["notes"].append(f"Invoice {r['number']} already exists: skipped.")
+                continue
+            lines = []
+            for n, l in enumerate(r["lines"], start=1):
+                lines.append({"description": l["desc"], "unit": l["unit"], "ctn_qty": "", "code": "", "item_id": None, "qty": l["qty"], "rate": to_rate(f"{l['incl'] / 1.18:.4f}"),
+                              "percent": None, "kind": "item", "sort": n})
+            subtotal = compute(lines)
+            tax = pct_rnd(subtotal, 18.0)
+            target = int(round(r["total_incl"] * 100))
+            if abs(subtotal + tax - target) <= 200:          # the file's own total (qty x price with tax): the few paisas of rounding are kept in the tax
+                tax = target - subtotal
+            total = subtotal + tax
+            is_unpaid = r["number"] in unpaid
+            day = r["date"] or (d_unpaid if is_unpaid else d_paid)
+            iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, tax_rate, subtotal, discount, tax, total, ref_no, po_no, deliver_to, contact_person,
+                       created_by, created_at, company_id, delivered_on, delivered_by, billed_on, billed_by, submitted_on, submitted_by)
+                       VALUES (?,?,?,?,?,?,18,?,0,?,?,?,?,?,'',?,?,?,?,?,?,?,?,?)""",
+                    (r["number"], day, day, cust, rate_c["rep_id"], f"Old bill from the Excel working sheet (DC {r['dc']})" if r["dc"] else "Old bill from the Excel working sheet",
+                     subtotal, tax, total, r["req"], r["po"], r["loc"], g.user["id"], now(), co, day, "Imported", day, "Imported", day, "Imported"))
+            for l in lines:
+                x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent, amount, kind, sort)
+                     VALUES (?,NULL,'',?,?,'',?,?,NULL,?,'item',?)""", (iid, l["description"], l["unit"], l["qty"], l["rate"], l["amount"], l["sort"]))
+            stats["added"] += 1
+            if not is_unpaid:
+                paid_ids.append((iid, total))
+        if paid_ids:                       # every bill except the unpaid ones was paid before the ERP: one payment covers them, bill by bill
+            amount = sum(t for _, t in paid_ids)
+            pid = x("""INSERT INTO payments (number, date, customer_id, amount, method, reference, notes, apply_mode, created_by, created_at, company_id)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    (next_number("payments", "next_payment_number"), opts.get("pay_date") or d_paid, cust, amount, "Other", "Old bills (paid before the ERP)",
+                     f"Marks {len(paid_ids)} old bills as paid. Invoices still unpaid: {opts.get('unpaid') or 'none'}.", "manual", g.user["id"], now(), co))
+            for iid, t in paid_ids:
+                x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?,?,?)", (pid, iid, t))
+            stats["notes"].append(f"{len(paid_ids)} bills marked paid with one payment of {amount / 100:,.2f}.")
     elif kind == "open_invoices":
         pay_no = next_number("payments", "next_payment_number")
         for r in rows:
@@ -465,12 +578,14 @@ def index():
         opts = {"update": bool(request.form.get("update")), "use_balance": bool(request.form.get("use_balance")),
                 "cutover": request.form.get("cutover") or date.today().isoformat(),
                 "force_customer": request.form.get("force_customer", type=int) or None,
-                "company_id": request.form.get("company_id", type=int) or None, "price_customer": request.form.get("price_customer", type=int) or None}
+                "company_id": request.form.get("company_id", type=int) or None, "price_customer": request.form.get("price_customer", type=int) or None,
+                "unpaid": request.form.get("unpaid", ""), "bill_date": request.form.get("bill_date") or "", "unpaid_date": request.form.get("unpaid_date") or "",
+                "pay_date": request.form.get("pay_date") or ""}
         token = secrets.token_hex(8)
         json.dump({"kind": kind, "rows": rows, "opts": opts}, open(_stash_path(token), "w"))
         total = sum(r.get("open", r.get("balance", 0)) or 0 for r in rows)
-        return render_template("import.html", kinds=KINDS, preview=rows[:200], count=len(rows), kind=kind, token=token,
-                               total=total, opts=opts)
+        return render_template("import.html", kinds=KINDS, preview=rows[:400], count=len(rows), kind=kind, token=token,
+                               total=total, opts=opts, unpaid_ids=_unpaid_set(opts.get("unpaid")) if kind == "old_bills" else set(), rows_all=rows)
     counts = {k: q(f"SELECT COUNT(*) AS n FROM {t}", one=True)["n"] for k, t in
               (("customers", "customers"), ("items", "items"), ("invoices", "invoices"))}
     return render_template("import.html", kinds=KINDS, preview=None, counts=counts, pre=request.args.get("kind", ""), comps=q("SELECT id, name FROM companies WHERE active = 1 ORDER BY sort, id"),

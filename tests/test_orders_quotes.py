@@ -1014,3 +1014,37 @@ def test_items_excel_with_customer_rows_sets_each_customers_own_price(app):
         x("DELETE FROM customer_prices WHERE item_id IN (SELECT id FROM items WHERE code IN ('ATT', '19MM', 'HS1'))")
         x("DELETE FROM items WHERE code IN ('ATT', '19MM', 'HS1')")
         commit()
+
+
+def test_old_bills_import_marks_paid_except_the_unpaid_range(app):
+    import io
+    import re as _re
+    import openpyxl
+    admin = _client(app, "admin", "admin12345")
+    wb = openpyxl.Workbook()
+    wb.active.title = "PURCHASE ORDER"
+    ws = wb.create_sheet("BILLS")
+    ws.append(["INVOICE"])
+    ws.append(["M/S MEEZAN TEST BANK LIMITED"])
+    ws.append([])
+    ws.append(["DENO", "NAME OF ITEMS", "UNIT", "PRICE\nINCLUSIVE TAX", "PRICE EXCLUSIVE TAX", "TAX VALUE 18%", "TOTAL AMOUNT INCLUSIVE TAX ", "MR CODES", "DC/ NO", "INVO#", "Requisition", "PONO", "Deliver-To", "COST CODE", "DATE", "summry "])
+    for inv, dc, qty, incl in ((9001, 1, 100, 265), (9002, 2, 10, 135), (9141, 141, 7, 1000), (9142, 142, 3, 333)):
+        ws.append([qty, f"ITEM {inv}", "PCS", incl, 0, 0, qty * incl, None, dc, inv, "-", "-", "BANK HEAD OFFICE", "-", None, None])
+    ws.append([12, "FREE SAMPLE", "PCS", None, 0, 0, 0, None, 70, 9070, "-", "-", "X", "-", None, None])          # no price: left out
+    b = io.BytesIO()
+    wb.save(b)
+    b.seek(0)
+    assert 'value="old_bills"' in admin.get("/import/").text
+    tok = _tok(admin, "/import/")
+    r = admin.post("/import/", data={"_csrf": tok, "kind": "old_bills", "unpaid": "9141-9142", "bill_date": "2026-01-15", "unpaid_date": "2026-11-03", "pay_date": "2026-01-20",
+                                     "file": (b, "m.xlsx")}, content_type="multipart/form-data")
+    assert "4 invoices" in r.text and "Unpaid" in r.text and "Paid" in r.text
+    token = _re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    done = admin.post("/import/", data={"_csrf": tok, "step": "confirm", "token": token}, follow_redirects=True).text
+    assert "4 added" in done and "2 bills marked paid" in done
+    from erp.ledger import balance
+    with app.app_context():
+        c = q("SELECT customer_id AS id FROM invoices WHERE number = 9001", one=True)
+        rows = {r_["number"]: r_ for r_ in q("SELECT * FROM invoices WHERE customer_id = ?", (c["id"],))}
+        assert rows[9001]["total"] == 2650000 + 0 and rows[9001]["date"] == "2026-01-15" and rows[9141]["date"] == "2026-11-03" and rows[9141]["total"] == 700000
+        assert balance(c["id"]) == 700000 + 99900                           # only the two unpaid bills remain: 7 x 1000 and 3 x 333
