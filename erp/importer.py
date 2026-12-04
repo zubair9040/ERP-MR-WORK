@@ -436,6 +436,25 @@ def do_import(kind, rows, opts):
         unpaid = _unpaid_set(opts.get("unpaid"))
         d_paid, d_unpaid = opts.get("bill_date") or "2026-10-31", opts.get("unpaid_date") or opts.get("bill_date") or "2026-11-03"
         paid_ids = []
+        in_file = {r["number"] for r in rows}
+        gone = _unpaid_set(opts.get("remove")) - in_file          # bills you deleted from the file: if they are already in the ERP they go too
+        if opts.get("remove_extra") and in_file:                  # ...or every bill of this customer inside the file's number range that the file no longer has
+            gone |= {o["number"] for o in q("SELECT number FROM invoices WHERE customer_id = ? AND company_id = ? AND number BETWEEN ? AND ?",
+                                            (cust, co, min(in_file), max(in_file))) if o["number"] not in in_file}
+        removed = []
+        for no in sorted(gone):
+            old = q("SELECT id FROM invoices WHERE company_id = ? AND number = ? AND customer_id = ?", (co, no, cust), one=True)
+            if not old:
+                continue
+            x("DELETE FROM payment_allocations WHERE invoice_id = ?", (old["id"],))
+            for t_ in ("hbl_dcs", "hbl_lines", "bill_summary_invoices", "gst_invoice_links"):
+                x(f"DELETE FROM {t_} WHERE invoice_id = ?", (old["id"],))
+            x("UPDATE wh_docs SET invoice_id = NULL WHERE invoice_id = ?", (old["id"],))
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (old["id"],))
+            x("DELETE FROM invoices WHERE id = ?", (old["id"],))
+            removed.append(no)
+        if removed:
+            stats["notes"].append(f"Removed {len(removed)} old bills that are not in the file: {', '.join(map(str, removed))}.")
         for r in rows:
             if q("SELECT 1 FROM invoices WHERE company_id = ? AND number = ?", (co, r["number"])):
                 stats["skipped"] += 1
@@ -580,7 +599,8 @@ def index():
                 "force_customer": request.form.get("force_customer", type=int) or None,
                 "company_id": request.form.get("company_id", type=int) or None, "price_customer": request.form.get("price_customer", type=int) or None,
                 "unpaid": request.form.get("unpaid", ""), "bill_date": request.form.get("bill_date") or "", "unpaid_date": request.form.get("unpaid_date") or "",
-                "pay_date": request.form.get("pay_date") or ""}
+                "pay_date": request.form.get("pay_date") or "",
+                "remove": request.form.get("remove", ""), "remove_extra": bool(request.form.get("remove_extra"))}
         token = secrets.token_hex(8)
         json.dump({"kind": kind, "rows": rows, "opts": opts}, open(_stash_path(token), "w"))
         total = sum(r.get("open", r.get("balance", 0)) or 0 for r in rows)

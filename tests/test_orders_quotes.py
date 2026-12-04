@@ -1033,10 +1033,11 @@ def test_old_bills_import_marks_paid_except_the_unpaid_range(app):
     ws.append([12, "FREE SAMPLE", "PCS", None, 0, 0, 0, None, 70, 9070, "-", "-", "X", "-", None, None])          # no price: left out
     b = io.BytesIO()
     wb.save(b)
+    raw_xlsx = b.getvalue()
     b.seek(0)
     assert 'value="old_bills"' in admin.get("/import/").text
     tok = _tok(admin, "/import/")
-    r = admin.post("/import/", data={"_csrf": tok, "kind": "old_bills", "unpaid": "9141-9142", "bill_date": "2026-01-15", "unpaid_date": "2026-11-03", "pay_date": "2026-01-20",
+    r = admin.post("/import/", data={"_csrf": tok, "kind": "old_bills", "unpaid": "9141-9142", "remove": "9003", "remove_extra": "1", "bill_date": "2026-01-15", "unpaid_date": "2026-11-03", "pay_date": "2026-01-20",
                                      "file": (b, "m.xlsx")}, content_type="multipart/form-data")
     assert "4 invoices" in r.text and "Unpaid" in r.text and "Paid" in r.text
     token = _re.search(r'name="token" value="([^"]+)"', r.text).group(1)
@@ -1048,3 +1049,16 @@ def test_old_bills_import_marks_paid_except_the_unpaid_range(app):
         rows = {r_["number"]: r_ for r_ in q("SELECT * FROM invoices WHERE customer_id = ?", (c["id"],))}
         assert rows[9001]["total"] == 2650000 + 0 and rows[9001]["date"] == "2026-01-15" and rows[9141]["date"] == "2026-11-03" and rows[9141]["total"] == 700000
         assert balance(c["id"]) == 700000 + 99900                           # only the two unpaid bills remain: 7 x 1000 and 3 x 333
+        # a stray bill of the same customer inside the file's number range (a bill you deleted from the file) is removed on the next import
+        from erp.db import x, commit
+        x("INSERT INTO invoices (number, date, due_date, customer_id, subtotal, tax, total, company_id) VALUES (9100,'2026-01-01','2026-01-01',?,100,0,100,?)",
+          (c["id"], rows[9001]["company_id"]))
+        commit()
+    b2 = io.BytesIO(raw_xlsx)
+    tok = _tok(admin, "/import/")
+    r = admin.post("/import/", data={"_csrf": tok, "kind": "old_bills", "unpaid": "9141-9142", "remove_extra": "1", "file": (b2, "m.xlsx")}, content_type="multipart/form-data")
+    token = _re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    done = admin.post("/import/", data={"_csrf": tok, "step": "confirm", "token": token}, follow_redirects=True).text
+    assert "Removed 1 old bills" in done and "9100" in done
+    with app.app_context():
+        assert not q("SELECT 1 FROM invoices WHERE number = 9100")
