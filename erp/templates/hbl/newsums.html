@@ -5,6 +5,7 @@
   <h3>Add newer HBL summaries from the record file</h3>
   <p class="muted">Summaries that are in your HBL_RECORD file but not in the ERP yet (made after the MASTER file). Each one becomes real DC invoices with their items, marked delivered and bill done, <b>not submitted</b> and <b>not paid</b>. The next summary and DC numbers continue after them.</p>
   {% if not plan %}
+  <p><a href="{{ url_for('hbl.openbills') }}">Delivered DCs that are not billed yet? Add them as open DCs here.</a></p>
   <form method="post" enctype="multipart/form-data">{{ csrf_field() }}<input type="hidden" name="step" value="preview">
     <label>HBL_RECORD_01-Dec-2026.xlsx<input type="file" name="file" accept=".xlsx,.xlsm" required></label>
     <button class="btn" onclick="this.textContent='Checking, please wait...'">Check first (nothing is changed yet)</button>

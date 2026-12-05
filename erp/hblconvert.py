@@ -6,7 +6,7 @@ from decimal import Decimal
 from flask import g
 
 from .companies import next_invoice_number
-from .db import commit, next_number, now, q, rnd, x
+from .db import commit, next_number, now, q, rnd, today, x
 
 TOLERANCE = 5000     # paisa: a summary whose bills differ from the old record by more than Rs 50 is left for you to check
 
@@ -92,7 +92,8 @@ def plan(cid, items):
 
 
 def _create_dc(cid, cust, rep, sid, billings, sno, b, lines, total, sdate, user, notes, marks=("delivered", "billed", "submitted"), contact=("", "")):
-    """One DC invoice with its items, PO batch, summary link and billing record. Returns (invoice id, total)."""
+    """One DC invoice with its items, PO batch, summary link and billing record. Returns (invoice id, total).
+    With sid=None the DC is only delivered: no summary, no billing record (the bill is still to be made)."""
     po = b["po"] or ""
     pb = q("SELECT * FROM po_batches WHERE customer_id = ? AND po_no = ? AND void = 0 ORDER BY id DESC", (cust, po), one=True)
     if not pb:
@@ -120,17 +121,20 @@ def _create_dc(cid, cust, rep, sid, billings, sno, b, lines, total, sdate, user,
              mk("submitted"), "Imported" if "submitted" in marks else "", contact[0], contact[1]))
     x("INSERT INTO hbl_dcs (invoice_id, batch_id, po_no, req, cc, loc, person, phone, date, dc_no) VALUES (?,?,?,?,?,?,?,?,?,?)",
       (iid, pb["id"], po, str(b["req"] or ""), code, str(b["bname"] or ""), contact[0], contact[1], sdate, b["dc"]))
-    x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, iid))
-    bl = billings.get(pb["id"])
-    if bl is None:
+    bl = None
+    if sid is not None:
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, iid))
+        bl = billings.get(pb["id"])
+    if sid is not None and bl is None:
         bl = billings[pb["id"]] = x("INSERT INTO hbl_billings (batch_id, po_no, sumno, sinv, isn, date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
                                     (pb["id"], po, str(sno), str(int(b["st"])) if b.get("st") else "", "", sdate, user, now()))
     if lines:
         for n, l in enumerate(lines, start=1):
             x("INSERT INTO hbl_lines (invoice_id, sort, code, name, unit, orig_qty, qty, price, tax, cancelled) VALUES (?,?,?,?,?,?,?,?,?,0)",
               (iid, n, l["code"], l["name"], l["unit"], l["qty"], l["qty"], l["price"], l["tax"]))
-            x("INSERT INTO hbl_billing_lines (billing_id, invoice_id, code, name, unit, qty, price, tax) VALUES (?,?,?,?,?,?,?,?)",
-              (bl, iid, l["code"], l["name"], l["unit"], l["qty"], l["price"], l["tax"]))
+            if bl is not None:
+                x("INSERT INTO hbl_billing_lines (billing_id, invoice_id, code, name, unit, qty, price, tax) VALUES (?,?,?,?,?,?,?,?)",
+                  (bl, iid, l["code"], l["name"], l["unit"], l["qty"], l["price"], l["tax"]))
             item = q("SELECT id FROM items WHERE code = ?", (l["code"],), one=True)
             item_id = item["id"] if item else x("INSERT INTO items (code, name, description, unit, price, kind, grp, hbl_code) VALUES (?,?,?,?,?,'item','HBL',?)",
                                                 (l["code"], l["name"], l["name"], l["unit"], rnd(_dec(l["price"]) * 100), l["code"]))
@@ -268,3 +272,81 @@ def apply_new(cid, cust, sums, items):
         ns += 1
     commit()
     return ns, made, notes, dc_max, inv_max
+
+
+# ---- DCs delivered but not billed yet (BRANCH SUMMARY status "NOT YET BILLED") ------------------------------------
+def read_open(file_obj):
+    """The DCs of the HBL record that are delivered but not billed: ([bill, ...], {dc: [item lines]}, {po: [billed dcs, billed amount]})."""
+    sums, items = read_record(file_obj)
+    import openpyxl
+    wb = openpyxl.load_workbook(file_obj, data_only=True, read_only=True)
+    tabs = {w.title.strip().upper(): w for w in wb.worksheets}
+    it = tabs["BRANCH SUMMARY"].iter_rows(values_only=True)
+    ix = {str(h or "").strip().upper(): i for i, h in enumerate(next(it))}
+    if "STATUS" not in ix:
+        raise ValueError("The BRANCH SUMMARY tab has no STATUS column.")
+
+    def num(v):
+        try:
+            return float(str(v).replace(",", "")) if v not in (None, "") else None
+        except ValueError:
+            return None
+    ddate = {}
+    di = tabs["DATA"].iter_rows(values_only=True)
+    dx = {str(h or "").strip().upper(): i for i, h in enumerate(next(di))}
+    for r in di:
+        if hasattr(r[dx["DATE"]], "date") and num(r[dx["DC NO"]]) is not None:
+            ddate[int(num(r[dx["DC NO"]]))] = r[dx["DATE"]].date().isoformat()
+    open_, billed = [], {}
+    for r in it:
+        dc = num(r[ix["DC NO."]])
+        if dc is None:
+            continue
+        po = str(r[ix["P.O NO."]] or "").strip()
+        st = str(r[ix["STATUS"]] or "").strip().upper()
+        d = r[ix["DATE"]]
+        if st == "NOT YET BILLED":
+            open_.append({"dc": int(dc), "binv": int(num(r[ix["INVOICE NO."]]) or 0) or None, "req": str(int(num(r[ix["RQ. NO."]]))) if num(r[ix["RQ. NO."]]) else str(r[ix["RQ. NO."]] or ""),
+                          "po": po, "bcode": str(r[ix["BR. / COST CODE"]] or "").strip(), "bname": str(r[ix["BRANCH NAME / DEPARTMENT"]] or "").strip(),
+                          "excl": num(r[ix["AMOUNT WITHOUT GST"]]) or 0, "net": num(r[ix["NET AMOUNT"]]) or 0, "st": None,
+                          "date": d.date().isoformat() if hasattr(d, "date") else ddate.get(int(dc), "")})
+        elif st == "BILLED":
+            b = billed.setdefault(po, [0, 0.0])
+            b[0] += 1
+            b[1] += num(r[ix["NET AMOUNT"]]) or 0
+    return open_, items, billed
+
+
+def plan_open(cid, open_, items, billed):
+    """Per PO: what is delivered and not billed (nothing written). DCs that are already in the ERP are left out."""
+    by = {}
+    for b in open_:
+        if q("SELECT 1 FROM hbl_dcs d JOIN po_batches p ON p.id = d.batch_id WHERE p.company_id = ? AND d.dc_no = ?", (cid, b["dc"])):
+            by.setdefault(b["po"], {"po": b["po"], "dcs": 0, "with_items": 0, "net": 0, "have": 0, "bills": []})["have"] += 1
+            continue
+        r = by.setdefault(b["po"], {"po": b["po"], "dcs": 0, "with_items": 0, "net": 0, "have": 0, "bills": []})
+        r["dcs"] += 1
+        r["with_items"] += 1 if items.get(b["dc"]) else 0
+        r["net"] += rnd(_dec(b["net"]) * 100)
+        r["bills"].append(b)
+    for po, r in by.items():
+        r["billed_dcs"], r["billed_net"] = billed.get(po, [0, 0.0])[0], rnd(_dec(billed.get(po, [0, 0.0])[1]) * 100)
+    return sorted(by.values(), key=lambda r: r["po"])
+
+
+def apply_open(cid, cust, plan, items, fallback=None):
+    """Creates each unbilled DC as an invoice (delivered, NOT billed, no summary, not paid) with its items. Returns (made, notes, highest dc, highest invoice no)."""
+    user = g.user["id"]
+    rep = q("SELECT rep_id FROM customers WHERE id = ?", (cust,), one=True)["rep_id"]
+    made, notes, dc_max, inv_max = 0, [], 0, 0
+    for row in plan:
+        for b in row["bills"]:
+            lines = items.get(b["dc"])
+            tot = rnd(_dec(b["net"]) * 100)
+            who = (lines[0]["person"], lines[0]["phone"]) if lines else ("", "")
+            _create_dc(cid, cust, rep, None, {}, None, b, [{k: v for k, v in l.items() if k not in ("person", "phone")} for l in lines] if lines else None,
+                       tot, b["date"] or fallback or today(), user, notes, marks=("delivered",), contact=who)
+            made += 1
+            dc_max, inv_max = max(dc_max, b["dc"]), max(inv_max, b["binv"] or 0)
+    commit()
+    return made, notes, dc_max, inv_max

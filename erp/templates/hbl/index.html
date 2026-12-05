@@ -33,7 +33,7 @@
     <label>Next summary no<input name="next_sumno" value="{{ next_sumno }}" size="8"></label>
     <label>Next sales tax invoice no (MR-)<input name="next_sinv" value="{{ next_sinv }}" size="8"></label>
     <button class="btn alt small">Save numbers</button></form>
-  <p style="margin-top:12px"><a class="btn light small" href="{{ url_for('hbl.history') }}">Old HBL record (all summaries, bills and payments)</a> <a class="btn light small" href="{{ url_for('hbl.item_report') }}">Item movement report (fast / slow items)</a> <a class="btn light small" href="{{ url_for('hbl.convert') }}">Convert open summaries into DC invoices</a> <a class="btn light small" href="{{ url_for('hbl.newsums') }}">Add newer summaries from the record file</a></p>
+  <p style="margin-top:12px"><a class="btn light small" href="{{ url_for('hbl.history') }}">Old HBL record (all summaries, bills and payments)</a> <a class="btn light small" href="{{ url_for('hbl.item_report') }}">Item movement report (fast / slow items)</a> <a class="btn light small" href="{{ url_for('hbl.convert') }}">Convert open summaries into DC invoices</a> <a class="btn light small" href="{{ url_for('hbl.newsums') }}">Add newer summaries from the record file</a>  <a class="btn light small" href="{{ url_for('hbl.openbills') }}">Add delivered DCs not billed yet</a></p>
   <form method="post" action="{{ url_for('hbl.read_record') }}" enctype="multipart/form-data" class="rowform" style="margin-top:10px">{{ csrf_field() }}
     <label>Or read your old HBL_RECORD Excel to continue its numbers<input type="file" name="record" accept=".xlsx,.xlsm"></label>
     <button class="btn light small">Read record</button></form>
