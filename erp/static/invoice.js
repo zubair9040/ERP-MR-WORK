@@ -205,6 +205,8 @@
       if (list.includes(n)) { lab.style.display = 'none'; lab.dataset.hid = '1'; }
       else if (lab.dataset.hid) { lab.style.display = ''; delete lab.dataset.hid; }
     });
+    const cb = document.getElementById('courierbox');
+    if (cb) cb.style.display = ['delivery_mode', 'courier', 'tracking_no'].every(n => list.includes(n)) ? 'none' : '';
   }
   const setText = (id, t) => { document.getElementById(id).textContent = t; };
   function loadCustomer() {

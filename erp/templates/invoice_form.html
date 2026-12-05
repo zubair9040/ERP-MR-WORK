@@ -97,9 +97,6 @@
       <div class="qb-row2 qb-row3" id="dcfields">
         <label>PO NO.<input name="po_no" value="{{ v('po_no') }}" placeholder="Customer's PO"></label>
         <label class="grow2">SHIP TO (BRANCH)<select name="branch_id" id="branch" data-sel="{{ v('branch_id') }}"><option value="">— head office / no branch —</option></select></label>
-        <label>DELIVERY BY<select name="delivery_mode" id="dmode"><option value="">—</option><option value="courier" {{ 'selected' if v('delivery_mode') == 'courier' }}>Courier</option><option value="self" {{ 'selected' if v('delivery_mode') == 'self' }}>Self delivery</option></select></label>
-        <label class="dmc">COURIER<input name="courier" value="{{ v('courier') }}" list="couriers" placeholder="TCS, LCS…"></label>
-        <label class="dmc">CN / TRACKING NO.<input name="tracking_no" value="{{ v('tracking_no') }}"></label>
         <label>CONTACT PERSON<input name="contact_person" value="{{ v('contact_person') }}" placeholder="Name printed on the bill and DC"></label>
         <label>CONTACT NO.<input name="contact_phone" value="{{ v('contact_phone') }}" placeholder="Number printed on the bill and DC"></label>
         <input type="hidden" name="batch_id" value="{{ v('batch_id') }}">
@@ -107,7 +104,7 @@
           <textarea name="deliver_to" id="deliver_to" rows="3" placeholder="e.g. HBL Branch, Mall Road, Lahore">{{ v('deliver_to') }}</textarea></label>
       </div>
       </div>
-      <details class="dc-details" id="dcdetails" style="display:none;margin:0 0 12px"><summary style="cursor:pointer;font-weight:600;color:var(--accent)">Delivery challan details &mdash; PO no., ship to, courier, tracking, delivery address <span class="muted" style="font-weight:400">(printed on the DC only, not on the invoice)</span></summary>
+      <details class="dc-details" id="dcdetails" style="display:none;margin:0 0 12px"><summary style="cursor:pointer;font-weight:600;color:var(--accent)">Delivery challan details &mdash; PO no., ship to, delivery address <span class="muted" style="font-weight:400">(printed on the DC only, not on the invoice)</span></summary>
         <div id="dcslot-dc"></div></details>
       <datalist id="couriers">{% for c in couriers %}<option value="{{ c.name }}">{% endfor %}</datalist>
       <datalist id="vias">{% for x in vias %}<option value="{{ x }}">{% endfor %}</datalist>
@@ -143,6 +140,12 @@
           <tr class="bal"><td>BALANCE DUE</td><td>{{ cur }}</td><td class="n" id="t_bal">0.00</td></tr>
         </table>
       </div>
+        <div class="qb-courier" style="margin-top:14px" id="courierbox">
+        <div class="muted" style="font-size:11px;letter-spacing:.06em;font-weight:600;text-transform:uppercase;margin-bottom:4px">Delivery / courier</div>
+        <label>DELIVERY BY<select name="delivery_mode" id="dmode"><option value="">—</option><option value="courier" {{ 'selected' if v('delivery_mode') == 'courier' }}>Courier</option><option value="self" {{ 'selected' if v('delivery_mode') == 'self' }}>Self delivery</option></select></label>
+        <label class="dmc">COURIER<input name="courier" value="{{ v('courier') }}" list="couriers" placeholder="TCS, LCS…"></label>
+        <label class="dmc">CN / TRACKING NO.<input name="tracking_no" value="{{ v('tracking_no') }}"></label>
+        </div>
       <div class="qb-buttons">
         <button class="btn grey" name="action" value="save_close">Save &amp; Close</button>
         <button class="btn" name="action" value="save_new">Save &amp; New</button>
@@ -179,7 +182,7 @@
 <script id="griddata" type="application/json">{{ grid|tojson }}</script>
 <script id="invdata" type="application/json">{{ {'paid': ((inv.total - open_amt)/100 if inv else 0), 'id': inv.id if inv else None, 'multi': companies|length > 1}|tojson }}</script>
 <script src="{{ url_for('static', filename='money.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='invoice.js') }}?v=7"></script>
+<script src="{{ url_for('static', filename='invoice.js') }}?v=8"></script>
 <script>
   (function () { const m = document.getElementById('dmode'); if (!m) return;
     const show = () => document.querySelectorAll('.dmc').forEach(l => { l.style.display = m.value === 'self' ? 'none' : ''; });

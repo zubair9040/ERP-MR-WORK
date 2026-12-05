@@ -648,3 +648,7 @@ a.cat-pill:hover { background: #d8dcff }
 
 /* movable column headings (colmove.js) */
 th.movable { cursor: grab } th.movable.dragging { opacity: .4 } th.movable.dropt { box-shadow: inset 3px 0 0 var(--accent) }
+
+.qb-courier { display: grid; grid-template-columns: minmax(150px, 220px) minmax(150px, 260px) minmax(180px, 300px); gap: 10px; align-items: end; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px }
+.qb-courier > div { grid-column: 1 / -1 }
+@media (max-width: 800px) { .qb-courier { grid-template-columns: 1fr } }

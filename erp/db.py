@@ -434,6 +434,15 @@ def init_db(path):
     _migrate_roles(con)
     _migrate_warehouse(con)
     _migrate_companies(con)
+    if not con.execute("SELECT 1 FROM settings WHERE key = 'invfields_v2'").fetchone():
+        # invoice screen: GST firms (corporate customers) keep PO / REQ / branch / contact boxes; non-GST firms keep bilti / via / CTN boxes.
+        # Only firms whose boxes were never changed (nothing hidden yet) are touched; you can still tick or untick any box in Companies.
+        gst_hide = "bilti_no,via,ctn_count,due_date"
+        non_hide = "due_date,po_no,branch_id,contact_person,contact_phone"
+        for cid, gst, hid in con.execute("SELECT id, gst_registered, COALESCE(hide_fields, '') FROM companies").fetchall():
+            if not hid:
+                con.execute("UPDATE companies SET hide_fields = ? WHERE id = ?", (gst_hide if gst else non_hide, cid))
+        con.execute("INSERT INTO settings (key, value) VALUES ('invfields_v2', '1')")
     from .perms import seed
     seed(con)
     _backfill_customers(con)
