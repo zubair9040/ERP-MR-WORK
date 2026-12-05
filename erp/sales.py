@@ -1605,12 +1605,11 @@ def payments():
     unpaid = None
     if can("amounts.view"):
         w_, a_ = rep_filter()
-        co_tot = {}
-        for r in unpaid_rows(w_, a_):
-            t = co_tot.setdefault(r["company_id"], {"name": r["company"], "n": 0, "open": 0})
-            t["n"] += 1 if r["inv_id"] else 0
-            t["open"] += r["open"]
-        unpaid = {"total": sum(t["open"] for t in co_tot.values()), "n": sum(t["n"] for t in co_tot.values()), "by_co": sorted(co_tot.items(), key=lambda kv: kv[1]["name"].lower())}
+        everything = unpaid_rows(w_, a_)
+        chosen = {int(v) for v in a.getlist("uco") if str(v).isdigit()}
+        shown = _filter_unpaid(everything, a.get("uq"), chosen)
+        unpaid = {"total": sum(r["open"] for r in shown), "n": sum(1 for r in shown if r["inv_id"]), "companies": _by_company(everything), "chosen": chosen,
+                  "by_co": {t["id"]: t for t in _by_company(shown)}, "uq": a.get("uq") or "", "top": _by_customer(shown)[:8] if (a.get("uq") or chosen) else []}
     return render_template("payments.html", rows=rows, methods=METHODS, old=old_hbl_payments(a), info=_payment_bill_info(rows), unpaid=unpaid,
                            total=sum(p["amount"] for p in rows if not p["void"]))
 
@@ -1642,36 +1641,55 @@ def unpaid_rows(where, args):
     return out
 
 
+def _filter_unpaid(rows, text, company_ids, min_days=0):
+    text = (text or "").strip().lower()
+    if text:
+        rows = [r for r in rows if text in " ".join(str(r.get(k) or "") for k in ("customer", "company", "number", "summary", "po", "req")).lower()]
+    if company_ids:
+        rows = [r for r in rows if r["company_id"] in company_ids]
+    if min_days:
+        rows = [r for r in rows if r["days"] >= min_days]
+    return rows
+
+
+def _by_company(rows):
+    by = {}
+    for r in rows:
+        t = by.setdefault(r["company_id"], {"id": r["company_id"], "name": r["company"], "n": 0, "open": 0})
+        t["n"] += 1 if r["inv_id"] else 0
+        t["open"] += r["open"]
+    return sorted(by.values(), key=lambda t: t["name"].lower())
+
+
+def _by_customer(rows):
+    by = {}
+    for r in rows:
+        t = by.setdefault(r["cid"], {"name": r["customer"], "company": r["company"], "n": 0, "open": 0})
+        t["n"] += 1 if r["inv_id"] else 0
+        t["open"] += r["open"]
+    return sorted(by.values(), key=lambda t: -t["open"])
+
+
 @bp.route("/payments/unpaid")
 def payments_unpaid():
     """All unpaid bills with the invoice number, summary number and PO number, totalled per company. Same company bar and filters as the lists."""
     where, args = rep_filter()
     a = request.args
-    rows = unpaid_rows(where, args)
-    s_ = (a.get("q") or "").strip().lower()
-    if s_:
-        rows = [r for r in rows if s_ in " ".join(str(r.get(k) or "") for k in ("customer", "company", "number", "summary", "po", "req")).lower()]
     try:
         mind = max(0, int(a.get("min") or 0))
     except ValueError:
         mind = 0
-    if mind:
-        rows = [r for r in rows if r["days"] >= mind]
-    if a.get("company", type=int):
-        rows = [r for r in rows if r["company_id"] == a.get("company", type=int)]
+    all_rows = unpaid_rows(where, args)
+    chosen = {int(v) for v in a.getlist("company") if str(v).isdigit()}
+    rows = _filter_unpaid(all_rows, a.get("q"), chosen, mind)
     rows.sort(key=lambda r: (r["company"].lower(), r["customer"].lower(), r["date"] or "", str(r["number"])))
     show_amt = can("amounts.view")
     if a.get("export") in ("xlsx", "pdf") and show_amt:
         data = [[r["company"], r["customer"], r["label"], r["summary"], r["po"], str(r.get("req") or ""), nice_date(r["date"]) if r["date"] else "", r["days"], r["total"], r["open"]] for r in rows]
         return table_response(a["export"], "Unpaid bills", ["Company", "Customer", "Invoice no", "Summary no", "PO no", "REQ no", "Date", "Days old", "Bill amount", "Open balance"],
                               data, {8, 9}, ["Total", f"{len(rows)} bills", "", "", "", "", "", "", sum(d[8] for d in data), sum(d[9] for d in data)])
-    by_co = {}
-    for r in rows:
-        t = by_co.setdefault(r["company_id"], {"id": r["company_id"], "name": r["company"], "n": 0, "open": 0})
-        t["n"] += 1
-        t["open"] += r["open"]
     cos = [{"id": r["id"], "name": f"{r['name']} ({r['code']})"} for r in q("SELECT id, name, code FROM companies WHERE active = 1 ORDER BY sort, id")]
-    return render_template("payments_unpaid.html", rows=rows[:3000], more=max(0, len(rows) - 3000), by_co=sorted(by_co.values(), key=lambda t: t["name"].lower()), cos=cos,
+    return render_template("payments_unpaid.html", rows=rows[:3000], more=max(0, len(rows) - 3000), by_co=_by_company(all_rows), by_cust=_by_customer(rows)[:25], cos=cos, chosen=chosen,
                            total=sum(r["open"] for r in rows), count=len(rows), show_amt=show_amt)
 
 

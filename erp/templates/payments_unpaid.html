@@ -7,9 +7,11 @@
   {% if show_amt and by_co %}<div style="display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px">
     {% for t in by_co %}<a href="{{ url_for('sales.payments_unpaid', company=t.id) }}" style="text-decoration:none"><div class="card" style="padding:8px 12px;margin:0;min-width:170px"><div class="muted" style="font-size:12px">{{ t.name }}</div><div style="font-size:18px;font-weight:700">{{ cur }} {{ t.open|money }}</div><div class="muted" style="font-size:12px">{{ t.n }} bills</div></div></a>{% endfor %}
   </div>{% endif %}
+  {% if show_amt and by_cust %}<details style="margin:0 0 12px"><summary style="cursor:pointer;font-weight:600">Where the total comes from — by customer (biggest first)</summary>
+    <div class="tablewrap"><table><tr><th>Customer</th><th>Company</th><th class="n">Bills</th><th class="n">Unpaid</th></tr>{% for t in by_cust %}<tr><td>{{ t.name }}</td><td>{{ t.company }}</td><td class="n">{{ t.n }}</td><td class="n"><b>{{ t.open|money }}</b></td></tr>{% endfor %}</table></div></details>{% endif %}
   <form class="filters">
     <label>Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Customer, invoice no, summary no, PO no, REQ…" style="min-width:300px"></label>
-    <label>Company<select name="company"><option value="">All</option>{% for c in cos %}<option value="{{ c.id }}" {{ 'selected' if request.args.company == c.id|string }}>{{ c.name }}</option>{% endfor %}</select></label>
+    {% for c in cos %}<label style="display:flex;gap:5px;align-items:center;font-weight:500"><input type="checkbox" name="company" value="{{ c.id }}" {{ 'checked' if c.id in chosen }}> {{ c.name }}</label>{% endfor %}
     <label>Older than (days)<input name="min" value="{{ request.args.min or '' }}" size="5" inputmode="numeric"></label>
     <button class="btn grey">Filter</button>
     {% if show_amt %}{% set qs = request.query_string.decode() %}<a class="btn light" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>

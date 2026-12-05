@@ -3,11 +3,22 @@
 {% block actions %}<a class="btn light" href="{{ url_for('sales.transactions', type='payment') }}">{{ icon('list', 16) }} All transactions</a>{% endblock %}
 {% block content %}
 {% if unpaid is not none %}<div class="card" style="margin-bottom:14px">
+  <form method="get" style="margin:0 0 12px">
+    <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:.06em;margin-bottom:6px">OUTSTANDING — search and tick the companies you want to see</div>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+      <input name="uq" value="{{ unpaid.uq }}" placeholder="Search customer, invoice, summary, PO…" style="min-width:260px">
+      {% for c in unpaid.companies %}<label style="display:flex;gap:5px;align-items:center;font-weight:500"><input type="checkbox" name="uco" value="{{ c.id }}" {{ 'checked' if c.id in unpaid.chosen }}> {{ c.name }}</label>{% endfor %}
+      <button class="btn grey">Show</button>
+      {% if unpaid.uq or unpaid.chosen %}<a class="btn light" href="{{ url_for('sales.payments') }}">Clear</a>{% endif %}
+    </div>
+  </form>
   <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between">
-    <div><div class="muted" style="font-size:12px;font-weight:600;letter-spacing:.06em">TOTAL UNPAID</div><div style="font-size:26px;font-weight:700">{{ cur }} {{ unpaid.total|money }} <span class="muted" style="font-size:13px;font-weight:400">· {{ unpaid.n }} bills</span></div></div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">{% for cid, t in unpaid.by_co %}<a href="{{ url_for('sales.payments_unpaid', company=cid) }}" style="text-decoration:none"><div class="card" style="padding:8px 12px;margin:0;min-width:170px"><div class="muted" style="font-size:12px">{{ t.name }}</div><div style="font-size:17px;font-weight:700">{{ cur }} {{ t.open|money }}</div><div class="muted" style="font-size:12px">{{ t.n }} bills</div></div></a>{% endfor %}</div>
-    <a class="btn" href="{{ url_for('sales.payments_unpaid') }}">{{ icon('list', 16) }} Unpaid bills (invoice / summary / PO no.)</a>
+    <div><div class="muted" style="font-size:12px;font-weight:600;letter-spacing:.06em">TOTAL UNPAID{% if unpaid.uq or unpaid.chosen %} (selected){% endif %}</div><div style="font-size:26px;font-weight:700">{{ cur }} {{ unpaid.total|money }} <span class="muted" style="font-size:13px;font-weight:400">· {{ unpaid.n }} bills</span></div></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">{% for c in unpaid.companies %}{% set t = unpaid.by_co.get(c.id) %}{% if t %}<a href="{{ url_for('sales.payments_unpaid', company=c.id, q=unpaid.uq) }}" style="text-decoration:none"><div class="card" style="padding:8px 12px;margin:0;min-width:170px"><div class="muted" style="font-size:12px">{{ t.name }}</div><div style="font-size:17px;font-weight:700">{{ cur }} {{ t.open|money }}</div><div class="muted" style="font-size:12px">{{ t.n }} bills</div></div></a>{% endif %}{% endfor %}</div>
+    <a class="btn" href="{{ url_for('sales.payments_unpaid', company=unpaid.chosen|list, q=unpaid.uq) }}">{{ icon('list', 16) }} Unpaid bills (invoice / summary / PO no.)</a>
   </div>
+  {% if unpaid.top %}<div class="tablewrap" style="margin-top:12px"><table><tr><th>Customer (biggest unpaid first)</th><th>Company</th><th class="n">Bills</th><th class="n">Unpaid</th></tr>
+    {% for t in unpaid.top %}<tr><td>{{ t.name }}</td><td>{{ t.company }}</td><td class="n">{{ t.n }}</td><td class="n"><b>{{ t.open|money }}</b></td></tr>{% endfor %}</table></div>{% endif %}
 </div>{% endif %}
 <div class="card">
 <form class="filters">
