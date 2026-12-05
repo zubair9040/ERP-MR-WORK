@@ -403,9 +403,9 @@ def delivery_challan(path, s, inv, lines, customer, images=None):
     br = q("SELECT name, code FROM customer_branches WHERE id = ?", (inv["branch_id"],), one=True) if inv["branch_id"] else None
     ship = [["PO no.", inv["po_no"] or ""], ["Ship to (branch)", ((br["code"] + " · ") if br and br["code"] else "") + (br["name"] if br else "")],
             ["Courier", inv["courier"] or ""], ["Tracking no.", inv["tracking_no"] or ""],
-            ["Bilti no.", inv["bilti_no"] or ""], ["Via / transport", inv["via"] or ""], ["Ref no.", inv["ref_no"] or ""],
+            ["Bilti no.", inv["bilti_no"] or ""], ["Via / transport", inv["via"] or ""], ["REQ no.", inv["ref_no"] or ""],
             ["No. of cartons", inv["ctn_count"] or ""]]
-    ship = [r for r in ship if r[1] or r[0] in ("Bilti no.", "Via / transport", "Ref no.", "No. of cartons")]
+    ship = [r for r in ship if r[1] or r[0] in ("Bilti no.", "Via / transport", "REQ no.", "No. of cartons")]
     st_ = Table([[Paragraph(f"<b>{k}</b>", N), P(v)] for k, v in ship], colWidths=[28 * mm, 50 * mm])
     st_.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, colors.black), ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.lightgrey),
                              ("FONTSIZE", (0, 0), (-1, -1), 9)]))

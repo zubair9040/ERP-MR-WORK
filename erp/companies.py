@@ -100,7 +100,7 @@ def co_images(cid):
 
 
 # boxes of the invoice entry screen that a company can switch off (everything is shown unless you untick it)
-INVOICE_FIELDS = [("bilti_no", "Bilti no."), ("via", "Via"), ("ref_no", "Ref no."), ("ctn_count", "No. of CTN"), ("due_date", "Due date"), ("po_no", "PO no."),
+INVOICE_FIELDS = [("bilti_no", "Bilti no."), ("via", "Via"), ("ref_no", "REQ no."), ("ctn_count", "No. of CTN"), ("due_date", "Due date"), ("po_no", "PO no."),
                   ("branch_id", "Ship to (branch)"), ("branch_code", "Branch code"), ("delivery_mode", "Delivery by (courier / self)"), ("courier", "Courier"), ("tracking_no", "CN / tracking no."),
                   ("contact_person", "Contact person"), ("contact_phone", "Contact no."), ("deliver_to", "Deliver to (address)"), ("customer_message", "Customer message"),
                   ("notes", "Memo")]

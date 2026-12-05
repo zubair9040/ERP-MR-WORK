@@ -89,7 +89,7 @@
       </div>
       <div class="qb-row2">
         <label>VIA<input name="via" value="{{ v('via') }}" list="vias"></label>
-        <label>REF NO.<input name="ref_no" value="{{ v('ref_no') }}"></label>
+        <label>REQ NO.<input name="ref_no" value="{{ v('ref_no') }}"></label>
         <label>NO. OF CTN<input name="ctn_count" value="{{ v('ctn_count') }}"></label>
         <label>DUE DATE<input type="date" name="due_date" value="{{ v('due_date') }}" title="Leave blank to use the customer's terms"></label>
       </div>
@@ -183,7 +183,7 @@
 <script id="griddata" type="application/json">{{ grid|tojson }}</script>
 <script id="invdata" type="application/json">{{ {'paid': ((inv.total - open_amt)/100 if inv else 0), 'id': inv.id if inv else None, 'multi': companies|length > 1}|tojson }}</script>
 <script src="{{ url_for('static', filename='money.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='invoice.js') }}?v=9"></script>
+<script src="{{ url_for('static', filename='invoice.js') }}?v=10"></script>
 <script>
   (function () { const m = document.getElementById('dmode'); if (!m) return;
     const show = () => document.querySelectorAll('.dmc').forEach(l => { l.style.display = m.value === 'self' ? 'none' : ''; });

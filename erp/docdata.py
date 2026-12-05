@@ -21,7 +21,7 @@ FIELDS = {
         ("title", "Title (Invoice / Sales Tax Invoice)"), ("number", "Invoice #"), ("date", "Date"), ("due_date", "Due date"),
         ("customer_name", "Customer name"), ("customer_address", "Customer address"), ("customer_phone", "Customer phone"),
         ("customer_block", "Customer name + address + phone"), ("customer_code", "Customer code / ID"), ("bilti_no", "Bilti no."), ("via", "Via"),
-        ("ref_no", "Ref no."), ("ctn_count", "No. of CTN"), ("po_no", "PO no."), ("branch", "Ship to (branch)"), ("branch_code", "Branch code"), ("courier", "Courier"),
+        ("ref_no", "REQ no."), ("ctn_count", "No. of CTN"), ("po_no", "PO no."), ("branch", "Ship to (branch)"), ("branch_code", "Branch code"), ("courier", "Courier"),
         ("tracking_no", "Tracking no."), ("deliver_to", "Deliver to (address)"), ("rep", "Sales rep"), ("total", "Total"), ("balance", "Balance due"),
         ("amount_words", "Total in words"), ("customer_message", "Customer message"), ("invoice_note", "Invoice note"),
         ("terms_text", "Terms text"), ("footer", "Footer line"), ("page", "Page number"),
@@ -29,7 +29,7 @@ FIELDS = {
     "dc": COMPANY_FIELDS + [
         ("title", "Title"), ("number", "DC / invoice #"), ("date", "Date"), ("customer_name", "Customer name"),
         ("customer_address", "Customer address"), ("customer_phone", "Customer phone"),
-        ("customer_block", "Customer name + address + phone"), ("bilti_no", "Bilti no."), ("via", "Via"), ("ref_no", "Ref no."),
+        ("customer_block", "Customer name + address + phone"), ("bilti_no", "Bilti no."), ("via", "Via"), ("ref_no", "REQ no."),
         ("ctn_count", "No. of CTN"), ("po_no", "PO no."), ("branch", "Branch"), ("branch_code", "Branch code"), ("courier", "Courier"), ("tracking_no", "Tracking no."),
         ("deliver_to", "Deliver to (address)"),
         ("rep", "Sales rep"), ("qty_total", "Total quantity"), ("line_count", "Number of items"),
@@ -268,7 +268,7 @@ def _on_letterhead(doc, cols, co=None):
                         ("PO no.", "{po_no}")],
             "dc": [("Challan no.", "{number}"), ("Date", "{date}"), ("Customer ID", "{customer_code}"), ("PO no.", "{po_no}")],
             "receipt": [("Receipt no.", "{number}"), ("Date", "{date}"), ("Method", "{method}"), ("Reference", "{reference}")]}[doc]
-    ship = [("Reference", "{ref_no}"), ("Bilti no.", "{bilti_no}"), ("Via", "{via}"), ("Cartons", "{ctn_count}"),
+    ship = [("REQ no.", "{ref_no}"), ("Bilti no.", "{bilti_no}"), ("Via", "{via}"), ("Cartons", "{ctn_count}"),
             ("Courier", "{courier}"), ("Tracking no.", "{tracking_no}")]
     to_label = {"dc": "DELIVER TO", "receipt": "RECEIVED FROM"}.get(doc, "BILL TO")
     T = lambda *a, **k: _t(*a, font=font, **k)
@@ -378,7 +378,7 @@ def _preset_raw(name, doc, co=None):
         els.append({"id": "terms", "type": "image", "src": "terms", "x": 127, "y": 59, "w": 68, "h": 26,
                      "style": {"border": 0.7, "radius": 1.5, "align": "center"}})
     if doc != "receipt":
-        els.append(_t("ship", 15, 88, 180, 11, "BILTI NO: {bilti_no}      VIA: {via}      REF NO. & NO. OF CTN: {ref_no} {ctn_count}      PO: {po_no}",
+        els.append(_t("ship", 15, 88, 180, 11, "BILTI NO: {bilti_no}      VIA: {via}      REQ NO. & NO. OF CTN: {ref_no} {ctn_count}      PO: {po_no}",
                       size=8.5, bold=True, align="center", border=0.7, valign="middle"))
     tb = {"header_bg": "#ffffff", "header_color": "#000000", "grid": "vertical", "line_color": "#000000", "fill_rows": True}
     els.append({"id": "items", "type": "items", "x": 15, "y": 101, "w": 180, "h": 150, "columns": cols, "table": tb,
@@ -431,7 +431,7 @@ def _modern(doc, cols):
         top = 91
     else:
         els += [{"id": "card2", "type": "box", "x": 125, "y": 44, "w": 70, "h": 28, "style": {"bg": soft, "radius": 2.5}},
-                _kv("ship", 128, 46, 64, 25, [("PO no.", "{po_no}"), ("Reference", "{ref_no}"),
+                _kv("ship", 128, 46, 64, 25, [("PO no.", "{po_no}"), ("REQ no.", "{ref_no}"),
                                               ("Bilti no.", "{bilti_no}"), ("Via", "{via}"), ("Cartons", "{ctn_count}"),
                                               ("Courier", "{courier}"), ("Tracking no.", "{tracking_no}")],
                                   font=F, size=7.5, color=ink, label_color=grey)]
@@ -483,7 +483,7 @@ def _variant(doc, cols, name):
                         ("PO no.", "{po_no}")],
             "dc": [("Challan no.", "{number}"), ("Date", "{date}"), ("Customer ID", "{customer_code}"), ("PO no.", "{po_no}")],
             "receipt": [("Receipt no.", "{number}"), ("Date", "{date}"), ("Method", "{method}"), ("Reference", "{reference}")]}[doc]
-    ship = [("Reference", "{ref_no}"), ("Bilti no.", "{bilti_no}"), ("Via", "{via}"), ("Cartons", "{ctn_count}"),
+    ship = [("REQ no.", "{ref_no}"), ("Bilti no.", "{bilti_no}"), ("Via", "{via}"), ("Cartons", "{ctn_count}"),
             ("Courier", "{courier}"), ("Tracking no.", "{tracking_no}")]
     to_label = {"dc": "DELIVER TO", "receipt": "RECEIVED FROM"}.get(doc, "BILL TO")
     T = lambda *a, **k: _t(*a, font=font, **k)
