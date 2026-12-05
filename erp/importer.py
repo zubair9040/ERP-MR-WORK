@@ -436,6 +436,24 @@ def do_import(kind, rows, opts):
         unpaid = _unpaid_set(opts.get("unpaid"))
         d_paid, d_unpaid = opts.get("bill_date") or "2026-10-31", opts.get("unpaid_date") or opts.get("bill_date") or "2026-11-03"
         paid_ids = []
+        if opts.get("resync"):              # an earlier import of these bills is thrown away and loaded again, so paid / unpaid is exactly as in this file
+            PAYREF = "Old bills (paid before the ERP)"
+            kept = 0
+            for o in q("SELECT id, number FROM invoices WHERE customer_id = ? AND company_id = ? AND notes LIKE 'Old bill from the Excel working sheet%'", (cust, co)):
+                other = q("""SELECT 1 FROM payment_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.invoice_id = ? AND COALESCE(p.reference, '') != ? LIMIT 1""", (o["id"], PAYREF))
+                if other:                   # somebody applied a real payment to it since: leave it as it is
+                    kept += 1
+                    stats["notes"].append(f"Invoice {o['number']} has a payment applied since the first import: left as it is.")
+                    continue
+                x("DELETE FROM payment_allocations WHERE invoice_id = ?", (o["id"],))
+                x("DELETE FROM invoice_lines WHERE invoice_id = ?", (o["id"],))
+                x("DELETE FROM invoices WHERE id = ?", (o["id"],))
+                stats["removed"] = stats.get("removed", 0) + 1
+            for pm in q("SELECT id FROM payments WHERE customer_id = ? AND company_id = ? AND reference = ?", (cust, co, PAYREF)):
+                if not q("SELECT 1 FROM payment_allocations WHERE payment_id = ? LIMIT 1", (pm["id"],)):
+                    x("DELETE FROM payments WHERE id = ?", (pm["id"],))
+            if stats.get("removed"):
+                stats["notes"].insert(0, f"Replaced {stats['removed']} bills of the earlier import.")
         in_file = {r["number"] for r in rows}
         gone = _unpaid_set(opts.get("remove")) - in_file          # bills you deleted from the file: if they are already in the ERP they go too
         if opts.get("remove_extra") and in_file:                  # ...or every bill of this customer inside the file's number range that the file no longer has
@@ -600,7 +618,7 @@ def index():
                 "company_id": request.form.get("company_id", type=int) or None, "price_customer": request.form.get("price_customer", type=int) or None,
                 "unpaid": request.form.get("unpaid", ""), "bill_date": request.form.get("bill_date") or "", "unpaid_date": request.form.get("unpaid_date") or "",
                 "pay_date": request.form.get("pay_date") or "",
-                "remove": request.form.get("remove", ""), "remove_extra": bool(request.form.get("remove_extra"))}
+                "remove": request.form.get("remove", ""), "remove_extra": bool(request.form.get("remove_extra")), "resync": bool(request.form.get("resync"))}
         token = secrets.token_hex(8)
         json.dump({"kind": kind, "rows": rows, "opts": opts}, open(_stash_path(token), "w"))
         total = sum(r.get("open", r.get("balance", 0)) or 0 for r in rows)

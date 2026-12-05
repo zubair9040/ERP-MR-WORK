@@ -19,6 +19,7 @@
       <div id="billopts" style="display:none;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:6px 0">
         <b>Old bills only:</b>
         <label>Invoice numbers that stay UNPAID (all the other bills are marked paid)<input name="unpaid" value="1141-1146" placeholder="e.g. 1141-1146, 1150"></label>
+        <label style="flex-direction:row;gap:6px"><input type="checkbox" name="resync" value="1" checked> <b>Replace the bills of an earlier import</b> (recommended): the old copies are deleted and loaded again from this file, so every bill is paid or unpaid exactly as you say here. A bill that got a real payment applied since is left alone.</label>
         <label>Bills you deleted from the file (if they are already in the ERP they are removed too)<input name="remove" value="1047, 1058, 1060, 1067, 1087, 1089, 1090, 1099-1102, 1114"></label>
         <label style="flex-direction:row;gap:6px"><input type="checkbox" name="remove_extra" value="1" checked> Also remove any other bill of this customer, inside the file's number range, that is not in the file</label>
         <label>Date for the bills that have no date in the file<input type="date" name="bill_date" value="2026-10-31"></label>

@@ -1062,6 +1062,25 @@ def test_old_bills_import_marks_paid_except_the_unpaid_range(app):
     assert "Removed 1 old bills" in done and "9100" in done
     with app.app_context():
         assert not q("SELECT 1 FROM invoices WHERE number = 9100")
+    # the bills were shown unpaid by mistake: loading the file again with "replace" puts every bill right (paid except the unpaid range)
+    from erp.db import x as _x, commit as _commit
+    from erp.ledger import balance
+    with app.app_context():
+        c = q("SELECT customer_id AS id FROM invoices WHERE number = 9001", one=True)
+        _x("DELETE FROM payment_allocations WHERE invoice_id IN (SELECT id FROM invoices WHERE number = 9001)")
+        _commit()
+        assert not q("SELECT 1 FROM payment_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE i.number = 9001")
+    tok = _tok(admin, "/import/")
+    r = admin.post("/import/", data={"_csrf": tok, "kind": "old_bills", "unpaid": "9141-9142", "resync": "1", "bill_date": "2026-01-15", "unpaid_date": "2026-11-03", "pay_date": "2026-01-20",
+                                     "file": (io.BytesIO(raw_xlsx), "m.xlsx")}, content_type="multipart/form-data")
+    token = _re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    done = admin.post("/import/", data={"_csrf": tok, "step": "confirm", "token": token}, follow_redirects=True).text
+    assert "Replaced 4 bills" in done and "4 added" in done
+    with app.app_context():
+        assert balance(c["id"]) == 700000 + 99900
+        assert q("SELECT SUM(a.amount) AS s FROM payment_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE i.number = 9001", one=True)["s"] == 2650000
+        assert not q("SELECT 1 FROM payment_allocations a JOIN invoices i ON i.id = a.invoice_id WHERE i.number = 9141")
+        assert q("SELECT COUNT(*) AS n FROM payments WHERE reference = 'Old bills (paid before the ERP)' AND customer_id = ?", (c["id"],), one=True)["n"] == 1
 
 
 def test_branch_code_box_is_saved_listed_printable_and_can_be_hidden(app):
