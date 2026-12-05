@@ -1062,3 +1062,23 @@ def test_old_bills_import_marks_paid_except_the_unpaid_range(app):
     assert "Removed 1 old bills" in done and "9100" in done
     with app.app_context():
         assert not q("SELECT 1 FROM invoices WHERE number = 9100")
+
+
+def test_branch_code_box_is_saved_listed_printable_and_can_be_hidden(app):
+    import re as _re
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 1 AND c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+    assert 'name="branch_code"' in admin.get("/invoices/new").text
+    admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": c["id"], "date": "2026-10-01", "branch_code": "0817",
+                                      "code": [it], "qty": ["2"], "price": ["100"], "unit": [""], "ctn_qty": [""], "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "18"})
+    with app.app_context():
+        inv = q("SELECT * FROM invoices ORDER BY id DESC", one=True)
+        assert inv["branch_code"] == "0817"
+        from erp.companies import co_images, co_settings
+        from erp.docdata import invoice_data
+        f = invoice_data(co_settings(inv["company_id"]), inv, [], q("SELECT * FROM customers WHERE id = ?", (inv["customer_id"],), one=True), None, 0, {}, "dc")["fields"]
+        assert f["branch_code"] == "0817"
+    assert "0817" in admin.get("/invoices").text
+    assert ("branch_code", "Branch code") in __import__("erp.companies", fromlist=["x"]).INVOICE_FIELDS

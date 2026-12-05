@@ -387,7 +387,7 @@ def close_db(_e=None):
 
 
 MIGRATIONS = {
-    "invoices": [("deliver_to", "TEXT DEFAULT ''"), ("branch_id", "INTEGER"), ("batch_id", "INTEGER"), ("courier", "TEXT DEFAULT ''"), ("tracking_no", "TEXT DEFAULT ''"),
+    "invoices": [("branch_code", "TEXT DEFAULT ''"), ("deliver_to", "TEXT DEFAULT ''"), ("branch_id", "INTEGER"), ("batch_id", "INTEGER"), ("courier", "TEXT DEFAULT ''"), ("tracking_no", "TEXT DEFAULT ''"),
                  ("shipped_on", "TEXT DEFAULT ''"), ("po_no", "TEXT DEFAULT ''"), ("company_id", "INTEGER"), ("delivered_on", "TEXT DEFAULT ''"), ("delivered_by", "TEXT DEFAULT ''"), ("bilti_no", "TEXT DEFAULT ''"), ("via", "TEXT DEFAULT ''"), ("ref_no", "TEXT DEFAULT ''"),
                  ("ctn_count", "TEXT DEFAULT ''"), ("customer_message", "TEXT DEFAULT ''"),
                  ("submitted_on", "TEXT DEFAULT ''"), ("submitted_by", "TEXT DEFAULT ''"), ("billed_on", "TEXT DEFAULT ''"), ("billed_by", "TEXT DEFAULT ''"), ("dispatched_on", "TEXT DEFAULT ''"), ("dispatched_by", "TEXT DEFAULT ''"), ("contact_person", "TEXT DEFAULT ''"), ("contact_phone", "TEXT DEFAULT ''"), ("delivery_mode", "TEXT DEFAULT ''")],

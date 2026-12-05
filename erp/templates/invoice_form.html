@@ -97,6 +97,7 @@
       <div class="qb-row2 qb-row3" id="dcfields">
         <label>PO NO.<input name="po_no" value="{{ v('po_no') }}" placeholder="Customer's PO"></label>
         <label class="grow2">SHIP TO (BRANCH)<select name="branch_id" id="branch" data-sel="{{ v('branch_id') }}"><option value="">— head office / no branch —</option></select></label>
+        <label>BRANCH CODE<input name="branch_code" id="branch_code" value="{{ v('branch_code') }}" placeholder="Branch / cost code"></label>
         <label>CONTACT PERSON<input name="contact_person" value="{{ v('contact_person') }}" placeholder="Name printed on the bill and DC"></label>
         <label>CONTACT NO.<input name="contact_phone" value="{{ v('contact_phone') }}" placeholder="Number printed on the bill and DC"></label>
         <input type="hidden" name="batch_id" value="{{ v('batch_id') }}">
@@ -182,7 +183,7 @@
 <script id="griddata" type="application/json">{{ grid|tojson }}</script>
 <script id="invdata" type="application/json">{{ {'paid': ((inv.total - open_amt)/100 if inv else 0), 'id': inv.id if inv else None, 'multi': companies|length > 1}|tojson }}</script>
 <script src="{{ url_for('static', filename='money.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='invoice.js') }}?v=8"></script>
+<script src="{{ url_for('static', filename='invoice.js') }}?v=9"></script>
 <script>
   (function () { const m = document.getElementById('dmode'); if (!m) return;
     const show = () => document.querySelectorAll('.dmc').forEach(l => { l.style.display = m.value === 'self' ? 'none' : ''; });

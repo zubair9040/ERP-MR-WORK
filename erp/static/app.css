@@ -652,3 +652,4 @@ th.movable { cursor: grab } th.movable.dragging { opacity: .4 } th.movable.dropt
 .qb-courier { display: grid; grid-template-columns: minmax(150px, 220px) minmax(150px, 260px) minmax(180px, 300px); gap: 10px; align-items: end; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px }
 .qb-courier > div { grid-column: 1 / -1 }
 @media (max-width: 800px) { .qb-courier { grid-template-columns: 1fr } }
+.qb-row2.qb-row3 { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-top: 0 } .qb-row3 .grow2 { grid-column: span 2 }

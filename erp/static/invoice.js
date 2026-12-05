@@ -197,7 +197,7 @@
     });
   }
   // boxes this company does not use are hidden (set in Companies)
-  const HIDEABLE = ['bilti_no', 'via', 'ref_no', 'ctn_count', 'due_date', 'po_no', 'branch_id', 'delivery_mode', 'courier', 'tracking_no', 'contact_person', 'contact_phone', 'deliver_to', 'customer_message', 'notes'];
+  const HIDEABLE = ['bilti_no', 'via', 'ref_no', 'ctn_count', 'due_date', 'po_no', 'branch_id', 'branch_code', 'delivery_mode', 'courier', 'tracking_no', 'contact_person', 'contact_phone', 'deliver_to', 'customer_message', 'notes'];
   function applyHidden(list) {
     HIDEABLE.forEach(n => {
       const el = document.querySelector('#invform [name=' + n + ']'), lab = el && el.closest('label');
@@ -260,6 +260,7 @@
         br.onchange = () => {  // picking a branch fills "Deliver to" (still editable)
           const b = (c.branches || []).find(x => String(x.id) === br.value), dl = document.getElementById('deliver_to');
           if (dl) dl.value = b ? [b.name, b.address, b.phone].filter(Boolean).join('\n') : '';
+          const bc = document.getElementById('branch_code'); if (bc && b && b.code) bc.value = b.code;
         };
         const dl = document.getElementById('deliver_to');
         if (dl && !dl.value && br.value) br.onchange();

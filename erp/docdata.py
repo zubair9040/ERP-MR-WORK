@@ -21,7 +21,7 @@ FIELDS = {
         ("title", "Title (Invoice / Sales Tax Invoice)"), ("number", "Invoice #"), ("date", "Date"), ("due_date", "Due date"),
         ("customer_name", "Customer name"), ("customer_address", "Customer address"), ("customer_phone", "Customer phone"),
         ("customer_block", "Customer name + address + phone"), ("customer_code", "Customer code / ID"), ("bilti_no", "Bilti no."), ("via", "Via"),
-        ("ref_no", "Ref no."), ("ctn_count", "No. of CTN"), ("po_no", "PO no."), ("branch", "Ship to (branch)"), ("courier", "Courier"),
+        ("ref_no", "Ref no."), ("ctn_count", "No. of CTN"), ("po_no", "PO no."), ("branch", "Ship to (branch)"), ("branch_code", "Branch code"), ("courier", "Courier"),
         ("tracking_no", "Tracking no."), ("deliver_to", "Deliver to (address)"), ("rep", "Sales rep"), ("total", "Total"), ("balance", "Balance due"),
         ("amount_words", "Total in words"), ("customer_message", "Customer message"), ("invoice_note", "Invoice note"),
         ("terms_text", "Terms text"), ("footer", "Footer line"), ("page", "Page number"),
@@ -30,7 +30,7 @@ FIELDS = {
         ("title", "Title"), ("number", "DC / invoice #"), ("date", "Date"), ("customer_name", "Customer name"),
         ("customer_address", "Customer address"), ("customer_phone", "Customer phone"),
         ("customer_block", "Customer name + address + phone"), ("bilti_no", "Bilti no."), ("via", "Via"), ("ref_no", "Ref no."),
-        ("ctn_count", "No. of CTN"), ("po_no", "PO no."), ("branch", "Branch"), ("courier", "Courier"), ("tracking_no", "Tracking no."),
+        ("ctn_count", "No. of CTN"), ("po_no", "PO no."), ("branch", "Branch"), ("branch_code", "Branch code"), ("courier", "Courier"), ("tracking_no", "Tracking no."),
         ("deliver_to", "Deliver to (address)"),
         ("rep", "Sales rep"), ("qty_total", "Total quantity"), ("line_count", "Number of items"),
         ("page", "Page number"),
@@ -138,9 +138,9 @@ def invoice_data(s, inv, lines, customer, rep, open_amt, images, doc="invoice"):
              balance=f"{cur} {fmt(open_amt if open_amt is not None else inv['total'])}",
              amount_words=f"{cur} {_words(inv['total'] // 100)} only", customer_message=inv["customer_message"] or "",
              invoice_note=s.get("invoice_note", ""), terms_text=s.get("invoice_terms", ""), footer=s.get("invoice_footer", ""),
-             courier=_get(inv, "courier"), tracking_no=_get(inv, "tracking_no"), branch="", deliver_to=_get(inv, "deliver_to").strip())
+             courier=_get(inv, "courier"), tracking_no=_get(inv, "tracking_no"), branch="", branch_code=_get(inv, "branch_code"), deliver_to=_get(inv, "deliver_to").strip())
     if doc != "dc" and s.get("company_gst") != "1":  # non-GST firm: PO, branch, courier and delivery address belong on the delivery challan only
-        f.update(po_no="", courier="", tracking_no="", deliver_to="")
+        f.update(po_no="", courier="", tracking_no="", deliver_to="", branch_code="")
         inv = {**dict(inv), "branch_id": None}
     if doc == "dc" and f["deliver_to"]:  # the challan goes with the goods: print the delivery address as the address
         f["customer_address"] = f["deliver_to"]
@@ -149,6 +149,8 @@ def invoice_data(s, inv, lines, customer, rep, open_amt, images, doc="invoice"):
     if _get(inv, "branch_id"):
         b = q("SELECT name, code FROM customer_branches WHERE id = ?", (inv["branch_id"],), one=True)
         f["branch"] = ((b["code"] + " · ") if b and b["code"] else "") + (b["name"] if b else "")
+        if not f.get("branch_code") and b and b["code"] and (doc == "dc" or s.get("company_gst") == "1"):
+            f["branch_code"] = b["code"]
     items, n, qty_total = [], 0, 0.0
     for l in lines:
         if doc == "dc" and (l["kind"] not in ("item", None) or not (l["code"] or l["description"])):
