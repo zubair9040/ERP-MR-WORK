@@ -8,7 +8,7 @@ from flask import (Blueprint, abort, flash, g, jsonify, redirect, render_templat
 from . import notify
 from .auth import can, check_customer_access, is_rep, rep_filter, roles
 from .db import commit, fmt, fmt_rate, next_number, pct_rnd, nice_date, now, parse_date, plain, q, settings, to_paisa, to_rate, rate_str, today, x
-from .ledger import apply_payments, balance, customers_with_balance, open_items, statement
+from .ledger import apply_payments, balance, customers_with_balance, open_items, statement, summary_map
 from .export import table_response
 from .companies import co_images, co_settings, companies, customer_company, default_company_id, get_company, hidden_fields, next_invoice_number
 from .lines import compute, parse_price, parse_qty, price_text, qty_text
@@ -235,10 +235,11 @@ def customer_view(cid):
     open_by_inv, opening_left, credit = open_items(cid)
     invs = q("SELECT * FROM invoices WHERE customer_id = ? ORDER BY date DESC, number DESC", (cid,))
     inv_rows = []
+    smap_ = summary_map([i["id"] for i in invs])
     for i in invs:
         o = open_by_inv.get(i["id"], 0)
         cls, label = inv_status(i, o)
-        inv_rows.append({"i": i, "open": o, "cls": cls, "label": label, "sent": notify.last_sent("invoice", i["id"])})
+        inv_rows.append({"i": i, "summary": smap_.get(i["id"], ""), "open": o, "cls": cls, "label": label, "sent": notify.last_sent("invoice", i["id"])})
     pays = q("SELECT * FROM payments WHERE customer_id = ? ORDER BY date DESC, number DESC", (cid,))
     branches = q("SELECT * FROM customer_branches WHERE customer_id = ? ORDER BY active DESC, name COLLATE NOCASE", (cid,))
     pos = q("SELECT * FROM po_batches WHERE customer_id = ? AND void = 0 ORDER BY date DESC, id DESC", (cid,))
@@ -664,15 +665,19 @@ def _invoices_workbook(out):
                    i["delivered_on"] or "", delivery_text(i), i["courier"] or "", i["tracking_no"] or "", i["bilti_no"] or "", i["contact_person"] or "", i["contact_phone"] or "",
                    i["billed_on"] or "", i["submitted_on"] or "", i["notes"] or ""])
     ws2 = wb.create_sheet("Items")
-    ws2.append(["Invoice no", "Date", "Customer", "PO no", "REQ no", "Branch code", "DC no", "Item code", "Item", "Unit", "Qty", "Price (each)", "Amount"])
+    ws2.append(["Invoice no", "Date", "Customer", "PO no", "REQ no", "Branch code", "DC no", "Delivery address", "Item code", "Item", "Unit", "Qty", "Price (each)", "Amount (excl. GST)", "GST %", "GST amount", "Amount incl. GST"])
     by_id = {r["i"]["id"]: r["i"] for r in out}
     for k in range(0, len(ids), 500):
         part = ids[k:k + 500]
         for l in q(f"""SELECT l.* FROM invoice_lines l WHERE l.invoice_id IN ({','.join('?' * len(part))}) AND l.kind = 'item' ORDER BY l.invoice_id, l.sort""", part):
             i = by_id[l["invoice_id"]]
-            ws2.append([i["number"], i["date"], i["customer"], i["po_no"] or "", str(i["req_no"] or ""), str(i["br_code"] or ""), i["hbl_dc"] or "", l["code"] or "",
-                        l["description"] or "", l["unit"] or "", l["qty"] if l["qty"] is not None else "", (l["rate"] or 0) / 100 if l["percent"] is None else f"{l['percent']:g}%", l["amount"] / 100])
-    for sheet, mcols in ((ws, money_cols), (ws2, {12, 13})):
+            sub = i["subtotal"] or 0
+            gst_amt = round(l["amount"] * (i["tax"] or 0) / sub) if sub else 0      # this line's share of the invoice's GST
+            pct = round((i["tax"] or 0) * 100 / sub, 2) if sub else 0
+            ws2.append([i["number"], i["date"], i["customer"], i["po_no"] or "", str(i["req_no"] or ""), str(i["br_code"] or ""), i["hbl_dc"] or "", (i["addr"] or "").replace("\n", ", "), l["code"] or "",
+                        l["description"] or "", l["unit"] or "", l["qty"] if l["qty"] is not None else "", (l["rate"] or 0) / 100 if l["percent"] is None else f"{l['percent']:g}%", l["amount"] / 100,
+                        pct, gst_amt / 100, (l["amount"] + gst_amt) / 100])
+    for sheet, mcols in ((ws, money_cols), (ws2, {13, 14, 16, 17})):
         for c in sheet[1]:
             c.font, c.fill, c.alignment = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79"), Alignment(horizontal="center", vertical="center", wrap_text=True)
         for row in sheet.iter_rows(min_row=2):
@@ -686,7 +691,8 @@ def _invoices_workbook(out):
     ws.column_dimensions["D"].width = 30
     ws.column_dimensions["I"].width = 40
     ws2.column_dimensions["C"].width = 30
-    ws2.column_dimensions["I"].width = 40
+    ws2.column_dimensions["H"].width = 40
+    ws2.column_dimensions["J"].width = 40
     buf = io.BytesIO()
     wb.save(buf)
     return send_file(io.BytesIO(buf.getvalue()), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True,
@@ -1592,16 +1598,16 @@ def payments():
     if parse_date(a.get("to")):
         where += " AND p.date <= :to"
         args["to"] = a["to"]
-    rows = q(f"""SELECT p.*, c.name AS customer FROM payments p JOIN customers c ON c.id = p.customer_id
+    rows = q(f"""SELECT p.*, c.name AS customer, c.code AS ccode FROM payments p JOIN customers c ON c.id = p.customer_id
                  WHERE 1 = 1 {where} ORDER BY p.date DESC, p.number DESC LIMIT 500""", args)
     if a.get("export") in ("xlsx", "pdf"):
         pinfo = _payment_bill_info(rows)
-        data = [[p["number"], nice_date(p["date"]), p["customer"], p["method"], p["reference"] or "",
+        data = [[p["number"], p["ccode"] or "", nice_date(p["date"]), p["customer"], p["method"], p["reference"] or "",
                  (pinfo.get(p["id"]) or {}).get("po", ""), (pinfo.get(p["id"]) or {}).get("req", ""), (pinfo.get(p["id"]) or {}).get("cc", ""), (pinfo.get(p["id"]) or {}).get("addr", ""),
                  "Bill-wise" if p["apply_mode"] == "manual" else "Auto", 0 if p["void"] else p["amount"],
                  "VOID" if p["void"] else ""] for p in rows]
-        return table_response(a["export"], "Payments received", ["Receipt", "Date", "Customer", "Method", "Reference", "PO no", "REQ no", "Branch code", "Address",
-                              "Applied", "Amount", ""], data, {10}, ["Total", "", "", "", "", "", "", "", "", "", sum(d[10] for d in data), ""])
+        return table_response(a["export"], "Payments received", ["Receipt", "Customer ID", "Date", "Customer", "Method", "Reference", "PO no", "REQ no", "Branch code", "Address",
+                              "Applied", "Amount", ""], data, {11}, ["Total", "", "", "", "", "", "", "", "", "", "", sum(d[11] for d in data), ""])
     unpaid = None
     if can("amounts.view"):
         w_, a_ = rep_filter()
@@ -1626,17 +1632,17 @@ def unpaid_rows(where, args):
         base = {"cid": c["id"], "customer": c["name"], "company_id": c["company_id"], "company": co_names.get(c["company_id"], "")}
         if opening_left and opening_left > 0:
             out.append({**base, "inv_id": None, "number": "", "label": "Opening balance", "summary": "", "po": "", "date": "", "due": "", "days": 0, "total": opening_left, "open": opening_left})
+        smap = summary_map(ids)
         for k in range(0, len(ids), 500):
             part = ids[k:k + 500]
             for r in q(f"""SELECT i.id, i.number, i.date, i.due_date, i.total, i.po_no, COALESCE(NULLIF(hd.req, ''), i.ref_no, '') AS req,
-                                  (SELECT GROUP_CONCAT(bs.number, ', ') FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id
-                                   WHERE bsi.invoice_id = i.id) AS summary
+                                  '' AS summary
                            FROM invoices i LEFT JOIN hbl_dcs hd ON hd.invoice_id = i.id WHERE i.id IN ({','.join('?' * len(part))})""", part):
                 try:
                     days = (today_d - date.fromisoformat(r["date"])).days
                 except (TypeError, ValueError):
                     days = 0
-                out.append({**base, "inv_id": r["id"], "number": r["number"], "label": str(r["number"]), "summary": r["summary"] or "", "po": r["po_no"] or "",
+                out.append({**base, "inv_id": r["id"], "number": r["number"], "label": str(r["number"]), "summary": smap.get(r["id"], ""), "po": r["po_no"] or "",
                             "req": r["req"], "date": r["date"], "due": r["due_date"] or "", "days": days, "total": r["total"], "open": o[r["id"]]})
     return out
 

@@ -1120,3 +1120,25 @@ def test_payments_page_shows_total_unpaid_per_company_and_an_unpaid_bills_list(a
     assert admin.get("/payments/unpaid?q=zzzznomatch").text.count("No unpaid bills") == 1
     assert admin.get("/payments/unpaid?export=xlsx").status_code == 200 and admin.get("/payments/unpaid?export=pdf").status_code == 200
     assert admin.get(f"/payments/unpaid?company={inv['company_id']}").status_code == 200
+
+
+def test_summary_no_on_statement_items_excel_has_gst_and_address_and_payment_shows_customer_id(app):
+    import io
+
+    import openpyxl
+    from erp.db import commit, q, x
+    from erp.ledger import statement, summary_map
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        inv = q("SELECT id, customer_id, date FROM invoices WHERE void = 0 LIMIT 1", one=True)
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (1, 98765, '2026-01-01')")
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sid, inv["id"]))
+        commit()
+        assert summary_map([inv["id"]]) == {inv["id"]: "98765"}
+        st = statement(inv["customer_id"], "2000-01-01", "2100-01-01")
+        assert any("Summary 98765" in l["ref"] for l in st["lines"])
+    wb = openpyxl.load_workbook(io.BytesIO(admin.get("/invoices", query_string={"export": "xlsx"}).data))
+    head = [c.value for c in wb["Items"][1]]
+    assert "Delivery address" in head and "GST amount" in head and "Amount incl. GST" in head
+    assert "Invoice no" in admin.get("/invoices").text
+    assert "Customer ID" in admin.get("/payments").text

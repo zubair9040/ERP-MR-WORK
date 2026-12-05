@@ -109,6 +109,33 @@ def open_items(customer_id, exclude_payment=None):
     return r["open"], r["opening_left"], r["credit"]
 
 
+def summary_map(invoice_ids):
+    """{invoice id: 'summary no, summary no'} for the invoices that are in a bill summary (made in the ERP or from the HBL record)."""
+    ids = list(invoice_ids)
+    out = {}
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        marks = ",".join("?" * len(part))
+        found = {}
+        for r in q(f"SELECT bsi.invoice_id AS iid, bs.number AS n FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id IN ({marks})", part):
+            found.setdefault(r["iid"], []).append(str(r["n"]))
+        for r in q(f"SELECT l.invoice_id AS iid, bl.sumno AS n FROM hbl_billing_lines l JOIN hbl_billings bl ON bl.id = l.billing_id WHERE l.invoice_id IN ({marks})", part):
+            if r["n"] not in (None, ""):
+                found.setdefault(r["iid"], []).append(str(r["n"]))
+        for iid, ns in found.items():
+            out[iid] = ", ".join(dict.fromkeys(ns))
+    return out
+
+
+def _add_summaries(lines):
+    sm = summary_map([l["id"] for l in lines if l["type"] == "Invoice" and l.get("id")])
+    for l in lines:
+        sn = sm.get(l.get("id")) if l["type"] == "Invoice" else None
+        if sn:
+            l["summary"] = sn
+            l["ref"] = f"{l['ref']} · Summary {sn}"
+
+
 def statement(customer_id, start, end):
     day_before = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
     brought_forward = balance(customer_id, day_before)
@@ -132,6 +159,7 @@ def statement(customer_id, start, end):
                   WHERE customer_id = ? AND void = 0 AND date BETWEEN ? AND ?""", (customer_id, start, end)):
         lines.append({"date": n["date"], "type": "Credit note", "ref": str(n["number"]) + (f" (inv {n['invoice_ref']})" if n["invoice_ref"] else ""),
                       "sort": 3, "debit": 0, "credit": n["total"], "id": n["id"]})
+    _add_summaries(lines)
     lines.sort(key=lambda l: (l["date"], l["sort"], l["ref"]))
     run = brought_forward
     for l in lines:
@@ -234,6 +262,7 @@ def open_statement(customer_id, as_of=None):
     if credit:
         lines.append({"date": as_of or date.today().isoformat(), "type": "Unapplied payment", "ref": "advance",
                       "debit": 0, "credit": credit})
+    _add_summaries(lines)
     run = 0
     for l in lines:
         run += l["debit"] - l["credit"]

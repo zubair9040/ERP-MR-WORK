@@ -106,11 +106,11 @@
   </div>
   {% if tab == 'invoices' %}
   <div class="tablewrap"><table>
-  <tr><th>#</th><th>PO no</th><th>Date</th><th>Due</th><th class="n">Total</th><th class="n">Open</th><th>Status</th><th>WhatsApp</th></tr>
-  {% for r in inv_rows %}<tr class="{{ 'voided' if r.i.void }}"><td><a href="{{ url_for('sales.invoice_view', iid=r.i.id) }}">{{ r.i.number }}</a></td><td>{{ r.i.po_no or '' }}</td>
+  <tr><th>Invoice no</th><th>PO no</th><th>Summary no</th><th>Date</th><th>Due</th><th class="n">Total</th><th class="n">Open</th><th>Status</th><th>WhatsApp</th></tr>
+  {% for r in inv_rows %}<tr class="{{ 'voided' if r.i.void }}"><td><a href="{{ url_for('sales.invoice_view', iid=r.i.id) }}">{{ r.i.number }}</a></td><td>{{ r.i.po_no or '' }}</td><td>{{ r.summary }}</td>
     <td>{{ r.i.date|d }}</td><td>{{ r.i.due_date|d }}</td><td class="n">{{ r.i.total|money }}</td><td class="n">{{ r.open|money(true) if not r.i.void }}</td>
     <td><span class="tag {{ r.cls }}">{{ r.label }}</span></td><td>{% if r.sent %}<span class="tag sent">sent {{ r.sent[:10]|d }}</span>{% endif %}</td></tr>
-  {% else %}<tr><td colspan="7" class="muted">No invoices.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="8" class="muted">No invoices.</td></tr>{% endfor %}
   {% if opening_left %}<tr><td colspan="4">Unpaid opening balance</td><td class="n">{{ opening_left|money }}</td><td colspan="2"></td></tr>{% endif %}
   {% if credit %}<tr><td colspan="4">Unapplied credit (paid in advance)</td><td class="n">-{{ credit|money }}</td><td colspan="2"></td></tr>{% endif %}
   </table></div>
@@ -151,10 +151,10 @@
   {% if can('invoices.create') %}<p><a class="btn small" href="{{ url_for('po.new', customer_id=c.id) }}">{{ icon('plus', 14) }} New PO</a></p>{% endif %}
   {% elif tab == 'payments' %}
   <div class="tablewrap"><table>
-  <tr><th>#</th><th>Date</th><th>Method</th><th>Reference</th><th class="n">Amount</th></tr>
+  <tr><th>Receipt no</th><th>Customer ID</th><th>Date</th><th>Method</th><th>Reference</th><th class="n">Amount</th></tr>
   {% for p in pays %}<tr class="{{ 'voided' if p.void }}"><td><a href="{{ url_for('sales.payment_view', pid=p.id) }}">{{ p.number }}</a></td>
-    <td>{{ p.date|d }}</td><td>{{ p.method }}</td><td>{{ p.reference }}</td><td class="n">{{ p.amount|money }}</td></tr>
-  {% else %}<tr><td colspan="5" class="muted">No payments.</td></tr>{% endfor %}
+    <td>{{ c.code }}</td><td>{{ p.date|d }}</td><td>{{ p.method }}</td><td>{{ p.reference }}</td><td class="n">{{ p.amount|money }}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">No payments.</td></tr>{% endfor %}
   </table></div>
   {% else %}
   <div class="tablewrap"><table>
