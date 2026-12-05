@@ -274,17 +274,30 @@ def apply_new(cid, cust, sums, items):
     return ns, made, notes, dc_max, inv_max
 
 
-# ---- DCs delivered but not billed yet (BRANCH SUMMARY status "NOT YET BILLED") ------------------------------------
+# ---- DCs delivered but not billed yet (the rows you highlighted in the BRANCH SUMMARY tab) --------------------------
+def _highlighted(cell):
+    f = getattr(cell, "fill", None)
+    if not f or f.fill_type != "solid":
+        return False
+    c = f.fgColor
+    if c.type == "rgb":
+        return str(c.rgb or "")[-6:].upper() not in ("FFFFFF", "000000")
+    return True
+
+
 def read_open(file_obj):
-    """The DCs of the HBL record that are delivered but not billed: ([bill, ...], {dc: [item lines]}, {po: [billed dcs, billed amount]})."""
-    sums, items = read_record(file_obj)
+    """The DCs that are delivered but not billed: the rows highlighted in the BRANCH SUMMARY tab (a coloured DC cell); if nothing is highlighted, the rows whose status is
+    NOT YET BILLED. Returns (bills, {dc: [item lines]}, {po: [billed dcs, billed amount]}, ignored count, how)."""
     import openpyxl
-    wb = openpyxl.load_workbook(file_obj, data_only=True, read_only=True)
+    sums, items = read_record(file_obj)
+    wb = openpyxl.load_workbook(file_obj, data_only=True)
     tabs = {w.title.strip().upper(): w for w in wb.worksheets}
-    it = tabs["BRANCH SUMMARY"].iter_rows(values_only=True)
-    ix = {str(h or "").strip().upper(): i for i, h in enumerate(next(it))}
-    if "STATUS" not in ix:
-        raise ValueError("The BRANCH SUMMARY tab has no STATUS column.")
+    ws = tabs["BRANCH SUMMARY"]
+    rows = list(ws.iter_rows())
+    ix = {str(c.value or "").strip().upper(): i for i, c in enumerate(rows[0])}
+    for k in ("DC NO.", "P.O NO.", "NET AMOUNT"):
+        if k not in ix:
+            raise ValueError("The BRANCH SUMMARY tab needs the columns DC NO., P.O NO. and NET AMOUNT.")
 
     def num(v):
         try:
@@ -292,39 +305,77 @@ def read_open(file_obj):
         except ValueError:
             return None
     ddate = {}
-    di = tabs["DATA"].iter_rows(values_only=True)
+    dws = tabs["DATA"]
+    di = dws.iter_rows(values_only=True)
     dx = {str(h or "").strip().upper(): i for i, h in enumerate(next(di))}
     for r in di:
         if hasattr(r[dx["DATE"]], "date") and num(r[dx["DC NO"]]) is not None:
             ddate[int(num(r[dx["DC NO"]]))] = r[dx["DATE"]].date().isoformat()
-    open_, billed = [], {}
-    for r in it:
-        dc = num(r[ix["DC NO."]])
+    lit, status = [], []
+    billed = {}
+    for r in rows[1:]:
+        dc = num(r[ix["DC NO."]].value)
         if dc is None:
             continue
-        po = str(r[ix["P.O NO."]] or "").strip()
-        st = str(r[ix["STATUS"]] or "").strip().upper()
-        d = r[ix["DATE"]]
-        if st == "NOT YET BILLED":
-            open_.append({"dc": int(dc), "binv": int(num(r[ix["INVOICE NO."]]) or 0) or None, "req": str(int(num(r[ix["RQ. NO."]]))) if num(r[ix["RQ. NO."]]) else str(r[ix["RQ. NO."]] or ""),
-                          "po": po, "bcode": str(r[ix["BR. / COST CODE"]] or "").strip(), "bname": str(r[ix["BRANCH NAME / DEPARTMENT"]] or "").strip(),
-                          "excl": num(r[ix["AMOUNT WITHOUT GST"]]) or 0, "net": num(r[ix["NET AMOUNT"]]) or 0, "st": None,
-                          "date": d.date().isoformat() if hasattr(d, "date") else ddate.get(int(dc), "")})
-        elif st == "BILLED":
-            b = billed.setdefault(po, [0, 0.0])
-            b[0] += 1
-            b[1] += num(r[ix["NET AMOUNT"]]) or 0
-    return open_, items, billed
+        v = lambda k: r[ix[k]].value if k in ix else None
+        po = str(v("P.O NO.") or "").strip()
+        d = v("DATE")
+        b = {"dc": int(dc), "binv": int(num(v("INVOICE NO.")) or 0) or None, "req": str(int(num(v("RQ. NO.")))) if num(v("RQ. NO.")) else str(v("RQ. NO.") or ""),
+             "po": po, "bcode": str(v("BR. / COST CODE") or "").strip(), "bname": str(v("BRANCH NAME / DEPARTMENT") or "").strip(),
+             "excl": num(v("AMOUNT WITHOUT GST")) or 0, "net": num(v("NET AMOUNT")) or 0, "st": None,
+             "date": d.date().isoformat() if hasattr(d, "date") else ddate.get(int(dc), "")}
+        if _highlighted(r[ix["DC NO."]]) or any(_highlighted(c) for c in r[:3]):
+            lit.append(b)
+        elif str(v("STATUS") or "").strip().upper() == "NOT YET BILLED":
+            status.append(b)
+        elif str(v("STATUS") or "").strip().upper() == "BILLED":
+            t = billed.setdefault(po, [0, 0.0])
+            t[0] += 1
+            t[1] += b["net"]
+    if lit:
+        return lit, items, billed, len(status), "highlighted"
+    return status, items, billed, 0, "status"
+
+
+def _unbill(inv_id):
+    """Takes a DC invoice out of its summary and billing record, so it is delivered but not billed again. Returns "" or the reason it was left alone."""
+    inv = q("SELECT * FROM invoices WHERE id = ?", (inv_id,), one=True)
+    if q("SELECT 1 FROM payment_allocations WHERE invoice_id = ? LIMIT 1", (inv_id,)):
+        return "a payment is applied to it"
+    if inv["submitted_on"]:
+        return "it was already submitted to the customer"
+    sums = [r["summary_id"] for r in q("SELECT summary_id FROM bill_summary_invoices WHERE invoice_id = ?", (inv_id,))]
+    x("DELETE FROM bill_summary_invoices WHERE invoice_id = ?", (inv_id,))
+    for sid in sums:
+        if not q("SELECT 1 FROM bill_summary_invoices WHERE summary_id = ? LIMIT 1", (sid,)):
+            sm = q("SELECT * FROM bill_summaries WHERE id = ?", (sid,), one=True)
+            if sm and sm["gst_id"]:
+                x("UPDATE gst_invoices SET void = 1 WHERE id = ? AND hbl_billing_id IS NULL", (sm["gst_id"],))
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
+    bls = {r["billing_id"] for r in q("SELECT billing_id FROM hbl_billing_lines WHERE invoice_id = ?", (inv_id,))}
+    x("DELETE FROM hbl_billing_lines WHERE invoice_id = ?", (inv_id,))
+    for bid in bls:
+        if not q("SELECT 1 FROM hbl_billing_lines WHERE billing_id = ? LIMIT 1", (bid,)):
+            x("DELETE FROM hbl_billings WHERE id = ?", (bid,))
+    x("UPDATE invoices SET billed_on = '', billed_by = '' WHERE id = ?", (inv_id,))
+    return ""
 
 
 def plan_open(cid, open_, items, billed):
-    """Per PO: what is delivered and not billed (nothing written). DCs that are already in the ERP are left out."""
+    """Per PO: DCs to add as open, and DCs already in the ERP as billed that go back to open (nothing is written here)."""
     by = {}
     for b in open_:
-        if q("SELECT 1 FROM hbl_dcs d JOIN po_batches p ON p.id = d.batch_id WHERE p.company_id = ? AND d.dc_no = ?", (cid, b["dc"])):
-            by.setdefault(b["po"], {"po": b["po"], "dcs": 0, "with_items": 0, "net": 0, "have": 0, "bills": []})["have"] += 1
+        r = by.setdefault(b["po"], {"po": b["po"], "dcs": 0, "with_items": 0, "net": 0, "have": 0, "fix": 0, "bills": [], "fixes": []})
+        ex = q("""SELECT d.invoice_id, i.billed_on FROM hbl_dcs d JOIN po_batches p ON p.id = d.batch_id JOIN invoices i ON i.id = d.invoice_id
+                  WHERE p.company_id = ? AND d.dc_no = ? AND i.void = 0""", (cid, b["dc"]), one=True)
+        if ex:
+            if ex["billed_on"]:
+                r["fix"] += 1
+                r["net"] += rnd(_dec(b["net"]) * 100)
+                r["fixes"].append((b, ex["invoice_id"]))
+            else:
+                r["have"] += 1
             continue
-        r = by.setdefault(b["po"], {"po": b["po"], "dcs": 0, "with_items": 0, "net": 0, "have": 0, "bills": []})
         r["dcs"] += 1
         r["with_items"] += 1 if items.get(b["dc"]) else 0
         r["net"] += rnd(_dec(b["net"]) * 100)
@@ -335,11 +386,18 @@ def plan_open(cid, open_, items, billed):
 
 
 def apply_open(cid, cust, plan, items, fallback=None):
-    """Creates each unbilled DC as an invoice (delivered, NOT billed, no summary, not paid) with its items. Returns (made, notes, highest dc, highest invoice no)."""
+    """New DCs are created as invoices (delivered, NOT billed, no summary, not paid); DCs that the ERP has as billed go back to open.
+    Returns (made, fixed, notes, highest dc, highest invoice no)."""
     user = g.user["id"]
     rep = q("SELECT rep_id FROM customers WHERE id = ?", (cust,), one=True)["rep_id"]
-    made, notes, dc_max, inv_max = 0, [], 0, 0
+    made, fixed, notes, dc_max, inv_max = 0, 0, [], 0, 0
     for row in plan:
+        for b, iid in row["fixes"]:
+            why = _unbill(iid)
+            if why:
+                notes.append(f"DC {b['dc']} left as it is: {why}.")
+            else:
+                fixed += 1
         for b in row["bills"]:
             lines = items.get(b["dc"])
             tot = rnd(_dec(b["net"]) * 100)
@@ -349,4 +407,4 @@ def apply_open(cid, cust, plan, items, fallback=None):
             made += 1
             dc_max, inv_max = max(dc_max, b["dc"]), max(inv_max, b["binv"] or 0)
     commit()
-    return made, notes, dc_max, inv_max
+    return made, fixed, notes, dc_max, inv_max

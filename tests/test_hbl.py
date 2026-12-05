@@ -490,39 +490,46 @@ def test_newer_summaries_from_the_record_file_are_added_and_numbers_continue(app
     assert "Nothing new" in again.text
 
 
-def _open_xlsx():
+def _open_xlsx(light=True):
     import datetime
     import io
     import openpyxl
+    from openpyxl.styles import PatternFill
     wb = openpyxl.Workbook()
     d = wb.active
     d.title = "DATA"
     d.append(["DATE", "PO NO", "DC NO", "INVOICE NO", "REQ NO", "BRANCH CODE", "BRANCH NAME", "CONTACT PERSON", "PHONE", "SE CODE", "ITEM", "UNIT", "PO QTY", "QTY", "PRICE", "AMOUNT EXCL TAX", "TAX %"])
-    d.append([None, "48466-901", 850, 1850, "R7", "102", "BAHAWALPUR", "", "", "SE00000081", "BALL PEN BLUE", "PCS", 100, 100, 10, 1000, 0.18])
-    d.append([None, "48466-901", 850, 1850, "R7", "102", "BAHAWALPUR", "", "", "SE00000082", "PENCIL", "PCS", 50, 50, 20, 1000, 0.18])
+    for dc in (850, 851):
+        d.append([None, "48466-901", dc, dc + 1000, "R7", "102", "BAHAWALPUR", "", "", "SE00000081", "BALL PEN BLUE", "PCS", 100, 100, 10, 1000, 0.18])
+        d.append([None, "48466-901", dc, dc + 1000, "R7", "102", "BAHAWALPUR", "", "", "SE00000082", "PENCIL", "PCS", 50, 50, 20, 1000, 0.18])
     b = wb.create_sheet("BRANCH SUMMARY")
     b.append(["SUMMARY NO", "DATE", "BR. / COST CODE", "DC NO.", "INVOICE NO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED AMOUNT", "AMOUNT WITHOUT GST", "GST AMOUNT", "NET AMOUNT", "SALES TAX INV", "STATUS"])
     b.append([103, datetime.datetime(2026, 11, 30), "102", 849, 1849, "R6", "48466-901", "BAHAWALPUR", 0, 500, 90, 590, None, "BILLED"])
-    b.append([None, datetime.datetime(2026, 12, 1), "102", 850, 1850, "R7", "48466-901", "BAHAWALPUR", 0, 2000, 360, 2360, None, "NOT YET BILLED"])
+    b.append([None, datetime.datetime(2026, 12, 1), "102", 850, 1850, "R7", "48466-901", "BAHAWALPUR", 0, 2000, 360, 2360, None, "BILLED"])      # highlighted: not really billed
+    b.append([None, datetime.datetime(2026, 12, 1), "102", 851, 1851, "R7", "48466-901", "BAHAWALPUR", 0, 2000, 360, 2360, None, "NOT YET BILLED"])  # not highlighted: left alone
+    if light:
+        for c in b[3]:
+            c.fill = PatternFill("solid", fgColor="FFFFFF00")
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
     return buf
 
 
-def test_open_not_billed_dcs_from_the_record_file_become_open_invoices(app):
+def test_highlighted_dcs_become_open_invoices_and_wrongly_billed_ones_go_back_to_open(app):
     import re
     cust = _setup(app)
     admin = _client(app)
     t = _csrf(admin)
     with app.app_context():
         c = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
-        x("DELETE FROM hbl_dcs WHERE dc_no = 850")
-        x("DELETE FROM invoices WHERE number = 1850 AND company_id = ?", (c,))
+        for n in (1850, 1851):
+            x("DELETE FROM hbl_dcs WHERE invoice_id IN (SELECT id FROM invoices WHERE number = ? AND company_id = ?)", (n, c))
+            x("DELETE FROM invoices WHERE number = ? AND company_id = ?", (n, c))
         commit()
     assert "Add delivered DCs not billed yet" in admin.get("/hbl/").text
     r = admin.post("/hbl/openbills", data={"_csrf": t, "step": "preview", "file": (_open_xlsx(), "r.xlsx")}, content_type="multipart/form-data")
-    assert "<b>1</b> DCs to add" in r.text and "48466-901" in r.text
+    assert "<b>1</b> DCs to add" in r.text and "48466-901" in r.text and "highlighted</b> rows" in r.text and "1 DCs marked NOT YET BILLED are not highlighted" in r.text
     token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
     r = admin.post("/hbl/openbills", data={"_csrf": t, "step": "apply", "token": token}, follow_redirects=True)
     assert "Added 1 open DC invoices" in r.text
@@ -533,6 +540,20 @@ def test_open_not_billed_dcs_from_the_record_file_become_open_invoices(app):
         assert q("SELECT COUNT(*) AS n FROM invoice_lines WHERE invoice_id = ?", (inv["id"],), one=True)["n"] == 2
         assert not q("SELECT 1 FROM bill_summary_invoices WHERE invoice_id = ?", (inv["id"],))
         assert q("SELECT COUNT(*) AS n FROM hbl_lines WHERE invoice_id = ?", (inv["id"],), one=True)["n"] == 2
-        assert not q("SELECT 1 FROM payment_allocations WHERE invoice_id = ?", (inv["id"],))
+        assert not q("SELECT 1 FROM invoices WHERE number = 1851 AND company_id = ?", (c,))
+        # the same DC was wrongly in a summary in the ERP: it is taken out and goes back to open
+        from erp.hblconvert import _create_dc
+        x("UPDATE invoices SET billed_on = '2026-12-01', billed_by = 'Imported' WHERE id = ?", (inv["id"],))
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?,?,?)", (c, 99999, "2026-12-01"))
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, inv["id"]))
+        commit()
+    r = admin.post("/hbl/openbills", data={"_csrf": t, "step": "preview", "file": (_open_xlsx(), "r.xlsx")}, content_type="multipart/form-data")
+    assert "<b>0</b> DCs to add" in r.text and "<b>1</b> DCs that are in the ERP as billed" in r.text
+    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    r = admin.post("/hbl/openbills", data={"_csrf": t, "step": "apply", "token": token}, follow_redirects=True)
+    assert "took 1 DCs that were wrongly billed out of their summaries" in r.text
+    with app.app_context():
+        inv = q("SELECT * FROM invoices WHERE number = 1850 AND company_id = ?", (c,), one=True)
+        assert not inv["billed_on"] and not q("SELECT 1 FROM bill_summaries WHERE number = 99999 AND company_id = ?", (c,))
     again = admin.post("/hbl/openbills", data={"_csrf": t, "step": "preview", "file": (_open_xlsx(), "r.xlsx")}, content_type="multipart/form-data")
     assert "Nothing to add" in again.text

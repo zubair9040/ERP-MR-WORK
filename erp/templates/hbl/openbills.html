@@ -3,7 +3,7 @@
 {% block content %}
 <div class="card" style="max-width:760px">
   <h3>Add delivered DCs that are not billed yet</h3>
-  <p class="muted">The DCs marked <b>NOT YET BILLED</b> in the BRANCH SUMMARY tab of your HBL_RECORD file. Each becomes a DC invoice with its items, marked <b>delivered</b>, with <b>no summary</b> and <b>not billed</b>, so you can make the summary yourself from the Invoices tab. Part-delivered POs: the DCs already billed stay as they are.</p>
+  <p class="muted">The DCs you <b>highlighted</b> in the BRANCH SUMMARY tab of your HBL_RECORD file (if nothing is highlighted, the ones marked NOT YET BILLED). Each becomes a DC invoice with its items, marked <b>delivered</b>, with <b>no summary</b> and <b>not billed</b>, so you can make the summary yourself from the Invoices tab. Part-delivered POs: the DCs you did not highlight stay as they are. If a highlighted DC is already in the ERP as billed (inside a summary), it is taken out of that summary and goes back to open; a summary left empty is removed.</p>
   {% if plan is none %}
   <form method="post" enctype="multipart/form-data">{{ csrf_field() }}<input type="hidden" name="step" value="preview">
     <label>HBL_RECORD .xlsx<input type="file" name="file" accept=".xlsx,.xlsm" required></label>
@@ -13,13 +13,13 @@
 </div>
 {% if plan is not none %}
 <div class="card" style="margin-top:14px">
-  {% if plan|sum(attribute='dcs') %}<p><b>{{ plan|sum(attribute='dcs') }}</b> DCs to add ({{ plan|sum(attribute='with_items') }} with items) · {{ plan|sum(attribute='net')|money }} still to bill.</p>
+  {% if plan|sum(attribute='dcs') or plan|sum(attribute='fix') %}<p>{% if how == 'highlighted' %}Read from the <b>highlighted</b> rows.{% else %}Nothing is highlighted, so read from the rows marked NOT YET BILLED.{% endif %} <b>{{ plan|sum(attribute='dcs') }}</b> DCs to add ({{ plan|sum(attribute='with_items') }} with items) and <b>{{ plan|sum(attribute='fix') }}</b> DCs that are in the ERP as billed go back to open · {{ plan|sum(attribute='net')|money }} still to bill.{% if ignored %} <span class="muted">{{ ignored }} DCs marked NOT YET BILLED are not highlighted, so they are left alone.</span>{% endif %}</p>
   <form method="post">{{ csrf_field() }}<input type="hidden" name="step" value="apply"><input type="hidden" name="token" value="{{ token }}">
     <label>Date for DCs that have no date in the file<input type="date" name="fallback" value="{{ today }}"></label>
     <button class="btn">Add them now</button> <a class="btn light" href="{{ url_for('hbl.openbills') }}">Cancel</a></form>
   {% else %}<p class="muted">Nothing to add: every not-yet-billed DC in this file is already in the ERP.</p><a class="btn light" href="{{ url_for('hbl.openbills') }}">Back</a>{% endif %}
 </div>
-<div class="tablewrap"><table><tr><th>PO</th><th class="n">DCs to add</th><th class="n">With items</th><th class="n">Still to bill</th><th class="n">Already in ERP</th><th class="n">Already billed (DCs)</th><th class="n">Billed amount</th></tr>
-{% for r in plan %}<tr><td>{{ r.po }}</td><td class="n">{{ r.dcs }}</td><td class="n">{{ r.with_items }}</td><td class="n">{{ r.net|money }}</td><td class="n">{{ r.have }}</td><td class="n">{{ r.billed_dcs }}</td><td class="n">{{ r.billed_net|money }}</td></tr>{% endfor %}</table></div>
+<div class="tablewrap"><table><tr><th>PO</th><th class="n">DCs to add</th><th class="n">Back to open (were billed)</th><th class="n">With items</th><th class="n">Still to bill</th><th class="n">Already in ERP</th><th class="n">Already billed (DCs)</th><th class="n">Billed amount</th></tr>
+{% for r in plan %}<tr><td>{{ r.po }}</td><td class="n">{{ r.dcs }}</td><td class="n">{{ r.fix }}</td><td class="n">{{ r.with_items }}</td><td class="n">{{ r.net|money }}</td><td class="n">{{ r.have }}</td><td class="n">{{ r.billed_dcs }}</td><td class="n">{{ r.billed_net|money }}</td></tr>{% endfor %}</table></div>
 {% endif %}
 {% endblock %}

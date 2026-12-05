@@ -586,7 +586,7 @@ def openbills():
         return redirect(url_for("hbl.index"))
     folder = os.path.join(current_app.config["DATA_DIR"], "imports")
     os.makedirs(folder, exist_ok=True)
-    pl, token = None, ""
+    pl, token, ignored, how = None, "", 0, ""
     if request.method == "POST":
         if request.form.get("step") == "apply":
             token = "".join(ch for ch in request.form.get("token", "") if ch.isalnum())
@@ -595,8 +595,8 @@ def openbills():
                 flash("That upload has expired. Please upload the file again.", "err")
                 return redirect(url_for("hbl.openbills"))
             try:
-                open_, items, billed = hblconvert.read_open(path)
-                made, notes, dc_max, inv_max = hblconvert.apply_open(company["id"], cust["id"], hblconvert.plan_open(company["id"], open_, items, billed), items,
+                open_, items, billed, _ign, _how = hblconvert.read_open(path)
+                made, fixed, notes, dc_max, inv_max = hblconvert.apply_open(company["id"], cust["id"], hblconvert.plan_open(company["id"], open_, items, billed), items,
                                                            fallback=request.form.get("fallback") or None)
             finally:
                 os.remove(path)
@@ -606,7 +606,7 @@ def openbills():
                 cur = q("SELECT next_invoice_number AS n FROM companies WHERE id = ?", (company["id"],), one=True)["n"] or 1
                 x("UPDATE companies SET next_invoice_number = ? WHERE id = ?", (max(cur, inv_max + 1), company["id"]))
             commit()
-            flash(f"Added {made} open DC invoices (delivered, not billed yet) with their items. Make the summary yourself from the Invoices tab." + (" " + " ".join(notes[:4]) if notes else ""), "ok")
+            flash(f"Added {made} open DC invoices (delivered, not billed yet) with their items" + (f" and took {fixed} DCs that were wrongly billed out of their summaries" if fixed else "") + ". Make the summary yourself from the Invoices tab." + (" " + " ".join(notes[:4]) if notes else ""), "ok")
             return redirect(url_for("hbl.openbills"))
         f = request.files.get("file")
         if not f or not f.filename.lower().endswith((".xlsx", ".xlsm")):
@@ -616,13 +616,13 @@ def openbills():
         path = os.path.join(folder, f"open_{token}.xlsx")
         f.save(path)
         try:
-            open_, items, billed = hblconvert.read_open(path)
+            open_, items, billed, ignored, how = hblconvert.read_open(path)
             pl = hblconvert.plan_open(company["id"], open_, items, billed)
         except ValueError as e:
             os.remove(path)
             flash(str(e), "err")
             return redirect(url_for("hbl.openbills"))
-    return render_template("hbl/openbills.html", plan=pl, token=token, today=today())
+    return render_template("hbl/openbills.html", plan=pl, token=token, today=today(), ignored=ignored if pl is not None else 0, how=how if pl is not None else "")
 
 
 @bp.route("/history")
