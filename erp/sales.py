@@ -1602,8 +1602,77 @@ def payments():
                  "VOID" if p["void"] else ""] for p in rows]
         return table_response(a["export"], "Payments received", ["Receipt", "Date", "Customer", "Method", "Reference", "PO no", "REQ no", "Branch code", "Address",
                               "Applied", "Amount", ""], data, {10}, ["Total", "", "", "", "", "", "", "", "", "", sum(d[10] for d in data), ""])
-    return render_template("payments.html", rows=rows, methods=METHODS, old=old_hbl_payments(a), info=_payment_bill_info(rows),
+    unpaid = None
+    if can("amounts.view"):
+        w_, a_ = rep_filter()
+        co_tot = {}
+        for r in unpaid_rows(w_, a_):
+            t = co_tot.setdefault(r["company_id"], {"name": r["company"], "n": 0, "open": 0})
+            t["n"] += 1 if r["inv_id"] else 0
+            t["open"] += r["open"]
+        unpaid = {"total": sum(t["open"] for t in co_tot.values()), "n": sum(t["n"] for t in co_tot.values()), "by_co": sorted(co_tot.items(), key=lambda kv: kv[1]["name"].lower())}
+    return render_template("payments.html", rows=rows, methods=METHODS, old=old_hbl_payments(a), info=_payment_bill_info(rows), unpaid=unpaid,
                            total=sum(p["amount"] for p in rows if not p["void"]))
+
+
+def unpaid_rows(where, args):
+    """Every unpaid bill (and any opening balance) of the customers in view, with its company, summary number and PO number."""
+    from .ledger import open_items
+    co_names = {r["id"]: f"{r['name']} ({r['code']})" for r in q("SELECT id, name, code FROM companies")}
+    today_d = date.today()
+    out = []
+    for c in q(f"SELECT c.id, c.name, c.company_id FROM customers c WHERE 1 = 1 {where} ORDER BY c.name COLLATE NOCASE", dict(args)):
+        o, opening_left, _credit = open_items(c["id"])
+        ids = [i for i, v in o.items() if v > 0]
+        base = {"cid": c["id"], "customer": c["name"], "company_id": c["company_id"], "company": co_names.get(c["company_id"], "")}
+        if opening_left and opening_left > 0:
+            out.append({**base, "inv_id": None, "number": "", "label": "Opening balance", "summary": "", "po": "", "date": "", "due": "", "days": 0, "total": opening_left, "open": opening_left})
+        for k in range(0, len(ids), 500):
+            part = ids[k:k + 500]
+            for r in q(f"""SELECT i.id, i.number, i.date, i.due_date, i.total, i.po_no, COALESCE(NULLIF(hd.req, ''), i.ref_no, '') AS req,
+                                  (SELECT GROUP_CONCAT(bs.number, ', ') FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id
+                                   WHERE bsi.invoice_id = i.id) AS summary
+                           FROM invoices i LEFT JOIN hbl_dcs hd ON hd.invoice_id = i.id WHERE i.id IN ({','.join('?' * len(part))})""", part):
+                try:
+                    days = (today_d - date.fromisoformat(r["date"])).days
+                except (TypeError, ValueError):
+                    days = 0
+                out.append({**base, "inv_id": r["id"], "number": r["number"], "label": str(r["number"]), "summary": r["summary"] or "", "po": r["po_no"] or "",
+                            "req": r["req"], "date": r["date"], "due": r["due_date"] or "", "days": days, "total": r["total"], "open": o[r["id"]]})
+    return out
+
+
+@bp.route("/payments/unpaid")
+def payments_unpaid():
+    """All unpaid bills with the invoice number, summary number and PO number, totalled per company. Same company bar and filters as the lists."""
+    where, args = rep_filter()
+    a = request.args
+    rows = unpaid_rows(where, args)
+    s_ = (a.get("q") or "").strip().lower()
+    if s_:
+        rows = [r for r in rows if s_ in " ".join(str(r.get(k) or "") for k in ("customer", "company", "number", "summary", "po", "req")).lower()]
+    try:
+        mind = max(0, int(a.get("min") or 0))
+    except ValueError:
+        mind = 0
+    if mind:
+        rows = [r for r in rows if r["days"] >= mind]
+    if a.get("company", type=int):
+        rows = [r for r in rows if r["company_id"] == a.get("company", type=int)]
+    rows.sort(key=lambda r: (r["company"].lower(), r["customer"].lower(), r["date"] or "", str(r["number"])))
+    show_amt = can("amounts.view")
+    if a.get("export") in ("xlsx", "pdf") and show_amt:
+        data = [[r["company"], r["customer"], r["label"], r["summary"], r["po"], str(r.get("req") or ""), nice_date(r["date"]) if r["date"] else "", r["days"], r["total"], r["open"]] for r in rows]
+        return table_response(a["export"], "Unpaid bills", ["Company", "Customer", "Invoice no", "Summary no", "PO no", "REQ no", "Date", "Days old", "Bill amount", "Open balance"],
+                              data, {8, 9}, ["Total", f"{len(rows)} bills", "", "", "", "", "", "", sum(d[8] for d in data), sum(d[9] for d in data)])
+    by_co = {}
+    for r in rows:
+        t = by_co.setdefault(r["company_id"], {"id": r["company_id"], "name": r["company"], "n": 0, "open": 0})
+        t["n"] += 1
+        t["open"] += r["open"]
+    cos = [{"id": r["id"], "name": f"{r['name']} ({r['code']})"} for r in q("SELECT id, name, code FROM companies WHERE active = 1 ORDER BY sort, id")]
+    return render_template("payments_unpaid.html", rows=rows[:3000], more=max(0, len(rows) - 3000), by_co=sorted(by_co.values(), key=lambda t: t["name"].lower()), cos=cos,
+                           total=sum(r["open"] for r in rows), count=len(rows), show_amt=show_amt)
 
 
 def _payment_bill_info(rows):

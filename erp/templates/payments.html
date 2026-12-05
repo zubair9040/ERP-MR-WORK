@@ -2,6 +2,13 @@
 {% block title %}Payments (received){% endblock %}
 {% block actions %}<a class="btn light" href="{{ url_for('sales.transactions', type='payment') }}">{{ icon('list', 16) }} All transactions</a>{% endblock %}
 {% block content %}
+{% if unpaid is not none %}<div class="card" style="margin-bottom:14px">
+  <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+    <div><div class="muted" style="font-size:12px;font-weight:600;letter-spacing:.06em">TOTAL UNPAID</div><div style="font-size:26px;font-weight:700">{{ cur }} {{ unpaid.total|money }} <span class="muted" style="font-size:13px;font-weight:400">· {{ unpaid.n }} bills</span></div></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">{% for cid, t in unpaid.by_co %}<a href="{{ url_for('sales.payments_unpaid', company=cid) }}" style="text-decoration:none"><div class="card" style="padding:8px 12px;margin:0;min-width:170px"><div class="muted" style="font-size:12px">{{ t.name }}</div><div style="font-size:17px;font-weight:700">{{ cur }} {{ t.open|money }}</div><div class="muted" style="font-size:12px">{{ t.n }} bills</div></div></a>{% endfor %}</div>
+    <a class="btn" href="{{ url_for('sales.payments_unpaid') }}">{{ icon('list', 16) }} Unpaid bills (invoice / summary / PO no.)</a>
+  </div>
+</div>{% endif %}
 <div class="card">
 <form class="filters">
   <label>Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Receipt no, customer, cheque, invoice no, PO, amount, summary…" style="min-width:300px"></label>

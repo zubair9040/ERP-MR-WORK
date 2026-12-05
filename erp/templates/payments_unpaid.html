@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Unpaid bills{% endblock %}
+{% block actions %}<a class="btn light" href="{{ url_for('sales.payments') }}">{{ icon('list', 16) }} Payments received</a>{% endblock %}
+{% block content %}
+<div class="card">
+  <h3 style="margin:0 0 8px">Unpaid bills {% if show_amt %}<span class="muted" style="font-weight:400">· {{ count }} bills · total {{ cur }} {{ total|money }}</span>{% endif %}</h3>
+  {% if show_amt and by_co %}<div style="display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px">
+    {% for t in by_co %}<a href="{{ url_for('sales.payments_unpaid', company=t.id) }}" style="text-decoration:none"><div class="card" style="padding:8px 12px;margin:0;min-width:170px"><div class="muted" style="font-size:12px">{{ t.name }}</div><div style="font-size:18px;font-weight:700">{{ cur }} {{ t.open|money }}</div><div class="muted" style="font-size:12px">{{ t.n }} bills</div></div></a>{% endfor %}
+  </div>{% endif %}
+  <form class="filters">
+    <label>Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Customer, invoice no, summary no, PO no, REQ…" style="min-width:300px"></label>
+    <label>Company<select name="company"><option value="">All</option>{% for c in cos %}<option value="{{ c.id }}" {{ 'selected' if request.args.company == c.id|string }}>{{ c.name }}</option>{% endfor %}</select></label>
+    <label>Older than (days)<input name="min" value="{{ request.args.min or '' }}" size="5" inputmode="numeric"></label>
+    <button class="btn grey">Filter</button>
+    {% if show_amt %}{% set qs = request.query_string.decode() %}<a class="btn light" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>
+    <a class="btn light" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>{% endif %}
+  </form>
+  <div class="tablewrap"><table>
+    <tr><th>Company</th><th>Customer</th><th>Invoice no</th><th>Summary no</th><th>PO no</th><th>REQ no</th><th>Date</th><th class="n">Days old</th>{% if show_amt %}<th class="n">Bill amount</th><th class="n">Unpaid</th>{% endif %}</tr>
+    {% for r in rows %}<tr><td>{{ r.company }}</td><td>{{ r.customer }}</td>
+      <td>{% if r.inv_id %}<a href="{{ url_for('sales.invoice_view', iid=r.inv_id) }}">{{ r.number }}</a>{% else %}{{ r.label }}{% endif %}</td>
+      <td>{{ r.summary }}</td><td>{{ r.po }}</td><td>{{ r.req or '' }}</td><td>{{ r.date|d if r.date else '' }}</td><td class="n">{{ r.days if r.date else '' }}</td>
+      {% if show_amt %}<td class="n">{{ r.total|money }}</td><td class="n"><b>{{ r.open|money }}</b></td>{% endif %}</tr>
+    {% else %}<tr><td colspan="10" class="muted">No unpaid bills. Everything is paid.</td></tr>{% endfor %}
+    {% if show_amt and rows %}<tr class="total"><td colspan="8">{{ count }} unpaid bills{% if more %} (showing the first 3000 — narrow the filter){% endif %}</td><td></td><td class="n">{{ cur }} {{ total|money }}</td></tr>{% endif %}
+  </table></div>
+</div>
+{% endblock %}

@@ -1101,3 +1101,22 @@ def test_branch_code_box_is_saved_listed_printable_and_can_be_hidden(app):
         assert f["branch_code"] == "0817"
     assert "0817" in admin.get("/invoices").text
     assert ("branch_code", "Branch code") in __import__("erp.companies", fromlist=["x"]).INVOICE_FIELDS
+
+
+def test_payments_page_shows_total_unpaid_per_company_and_an_unpaid_bills_list(app):
+    admin = _client(app, "admin", "admin12345")
+    page = admin.get("/payments").text
+    assert "TOTAL UNPAID" in page and "/payments/unpaid" in page
+    from erp.sales import unpaid_rows
+    from erp.ledger import balance
+    with app.app_context():
+        rows = unpaid_rows(" ", {})
+        assert rows and all(r["open"] > 0 for r in rows)
+        inv = next(r for r in rows if r["inv_id"])
+        cids = {r["cid"] for r in rows}
+        assert sum(r["open"] for r in rows) <= sum(max(balance(c), 0) for c in cids) + 1          # open bills never exceed what the customers owe
+    unpaid = admin.get("/payments/unpaid").text
+    assert "Unpaid bills" in unpaid and f">{inv['number']}<" in unpaid and "Summary no" in unpaid and "PO no" in unpaid
+    assert admin.get("/payments/unpaid?q=zzzznomatch").text.count("No unpaid bills") == 1
+    assert admin.get("/payments/unpaid?export=xlsx").status_code == 200 and admin.get("/payments/unpaid?export=pdf").status_code == 200
+    assert admin.get(f"/payments/unpaid?company={inv['company_id']}").status_code == 200
