@@ -341,9 +341,7 @@ def test_search_finds_invoices_and_payments_by_anything_and_old_hbl_payments_sho
         assert "CHQ-998877" in admin.get("/payments", query_string={"q": term}).text, term
     # the old HBL record's payments are shown in the Payments tab (searchable) and on the HBL customer's page
     admin.post("/hbl/history/upload", data={"_csrf": t, "master": (_master_xlsx(), "m.xlsx")}, content_type="multipart/form-data")
-    pay = admin.get("/payments").text
-    assert "Old HBL payments" in pay and "1127.00" in pay.replace(",", "") or "1,127.00" in pay
-    assert "Old HBL payments" in admin.get("/payments", query_string={"q": "100"}).text and "Old HBL payments" not in admin.get("/payments", query_string={"q": "zzz-none"}).text
+    assert "Old HBL payments" not in admin.get("/payments").text      # no longer shown on the Payments page
     assert "Old HBL record" in admin.get(f"/customers/{cid}").text
 
 

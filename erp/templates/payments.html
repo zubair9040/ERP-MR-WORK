@@ -4,18 +4,22 @@
 {% block content %}
 {% if unpaid is not none %}<div class="card" style="margin-bottom:14px">
   <form method="get" style="margin:0 0 12px">
-    <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:.06em;margin-bottom:6px">OUTSTANDING — search and tick the companies you want to see</div>
+    <div class="muted" style="font-size:12px;font-weight:600;letter-spacing:.06em;margin-bottom:6px">OUTSTANDING — search, then tick the customers you want to see</div>
     <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
       <input name="uq" value="{{ unpaid.uq }}" placeholder="Search customer, invoice, summary, PO…" style="min-width:260px">
-      {% for c in unpaid.companies %}<label style="display:flex;gap:5px;align-items:center;font-weight:500"><input type="checkbox" name="uco" value="{{ c.id }}" {{ 'checked' if c.id in unpaid.chosen }}> {{ c.name }}</label>{% endfor %}
       <button class="btn grey">Show</button>
       {% if unpaid.uq or unpaid.chosen %}<a class="btn light" href="{{ url_for('sales.payments') }}">Clear</a>{% endif %}
     </div>
+    <div class="tablewrap" style="max-height:240px;overflow:auto;margin-top:10px"><table>
+      <tr><th><input type="checkbox" id="ucall" title="Tick all customers"></th><th>Customer</th><th>Company</th><th class="n">Bills</th><th class="n">Unpaid</th></tr>
+      {% for t in unpaid.customers %}<tr><td><input type="checkbox" class="ucck" name="ucu" value="{{ t.id }}" {{ 'checked' if t.id in unpaid.chosen }}></td><td>{{ t.name }}</td><td>{{ t.company }}</td><td class="n">{{ t.n }}</td><td class="n">{{ t.open|money }}</td></tr>{% endfor %}
+    </table></div>
   </form>
+  <script>document.getElementById('ucall').onchange=function(){document.querySelectorAll('.ucck').forEach(c=>c.checked=this.checked)}</script>
   <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between">
     <div><div class="muted" style="font-size:12px;font-weight:600;letter-spacing:.06em">TOTAL UNPAID{% if unpaid.uq or unpaid.chosen %} (selected){% endif %}</div><div style="font-size:26px;font-weight:700">{{ cur }} {{ unpaid.total|money }} <span class="muted" style="font-size:13px;font-weight:400">· {{ unpaid.n }} bills</span></div></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">{% for c in unpaid.companies %}{% set t = unpaid.by_co.get(c.id) %}{% if t %}<a href="{{ url_for('sales.payments_unpaid', company=c.id, q=unpaid.uq) }}" style="text-decoration:none"><div class="card" style="padding:8px 12px;margin:0;min-width:170px"><div class="muted" style="font-size:12px">{{ t.name }}</div><div style="font-size:17px;font-weight:700">{{ cur }} {{ t.open|money }}</div><div class="muted" style="font-size:12px">{{ t.n }} bills</div></div></a>{% endif %}{% endfor %}</div>
-    <a class="btn" href="{{ url_for('sales.payments_unpaid', company=unpaid.chosen|list, q=unpaid.uq) }}">{{ icon('list', 16) }} Unpaid bills (invoice / summary / PO no.)</a>
+    <a class="btn" href="{{ url_for('sales.payments_unpaid', customer=unpaid.chosen|list, q=unpaid.uq) }}">{{ icon('list', 16) }} Unpaid bills (invoice / summary / PO no.)</a>
   </div>
   {% if unpaid.top %}<div class="tablewrap" style="margin-top:12px"><table><tr><th>Customer (biggest unpaid first)</th><th>Company</th><th class="n">Bills</th><th class="n">Unpaid</th></tr>
     {% for t in unpaid.top %}<tr><td>{{ t.name }}</td><td>{{ t.company }}</td><td class="n">{{ t.n }}</td><td class="n"><b>{{ t.open|money }}</b></td></tr>{% endfor %}</table></div>{% endif %}
@@ -37,15 +41,4 @@
 {% else %}<tr><td colspan="11" class="muted">No payments found.</td></tr>{% endfor %}
 <tr class="total"><td colspan="9">{{ rows|length }} payments</td><td class="n">{{ cur }} {{ total|money }}</td><td></td></tr>
 </table></div></div>
-{% if old %}
-<div class="card" style="margin-top:16px">
-  <h3>Old HBL payments <span class="muted" style="font-weight:400">· from the old HBL record, for looking up (not counted in any balance)</span></h3>
-  <div class="tablewrap"><table>
-  <tr><th>Paid on</th><th>Summary no</th><th>Bank invoice no</th><th>PO</th><th class="n">Invoice amount</th><th class="n">Paid</th><th class="n">Deduction %</th><th class="n">Short</th></tr>
-  {% for p in old %}<tr><td>{{ p.pay_date|d if p.pay_date else '—' }}</td><td><a href="{{ url_for('hbl.history_view', sno=p.sno) }}">{{ p.sno }}</a></td><td>{{ p.bank_inv }}</td><td>{{ p.po }}</td>
-    <td class="n">{{ '{:,.2f}'.format(p.inv_amt or 0) }}</td><td class="n">{{ '{:,.2f}'.format(p.paid or 0) }}</td><td class="n">{{ p.ded_pct }}</td><td class="n">{{ '{:,.2f}'.format(p.short or 0) }}</td></tr>{% endfor %}
-  </table></div>
-  <p class="muted">{{ old|length }} shown{% if old|length == 300 %} (latest 300 — search or narrow the dates){% endif %}. Click a summary no to open it.</p>
-</div>
-{% endif %}
 {% endblock %}
