@@ -154,7 +154,9 @@ def parse_items_excl(rows):
     h, cells = hdr
     c_price = next(k for k, c in enumerate(cells) if c.startswith("rate") and "exclusive" in c)
     c_code = col(cells, "mr working codes", "working code", "item code", "code")
-    c_item = col(cells, "item", "name")
+    c_item = col(cells, "item", "item name", "name", exact=True)
+    if c_item is None:
+        c_item = next((k for k, c in enumerate(cells) if (c.startswith("item") or c.startswith("name")) and not c.startswith("item code")), None)
     c_desc = col(cells, "description")
     c_brand = col(cells, "brand")
     c_cost = col(cells, "cost code", "exp code", "hbl code", "expense code")

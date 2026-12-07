@@ -1185,3 +1185,11 @@ def test_item_form_has_company_and_dc_name_and_dc_prints_dc_name(app):
         x("UPDATE items SET dc_name = 'PRINT ME' WHERE id = ?", (it,))
         commit()
         assert dc_names([{"item_id": it}]) == {it: "PRINT ME"}
+
+
+def test_items_import_uses_the_item_column_as_the_full_name_not_the_code(app):
+    from erp.importer import parse_items_excl
+    rows = [["Item code", "Item", "DC name (printed on the DC)", "Unit", "Rates GST exclusive"], ["ATT", "Attendance Register 200 pages, hard cover", "Attendance Register", "Pcs", 120.0]]
+    with app.app_context():
+        r = parse_items_excl(rows)[0]
+    assert r["code"] == "ATT" and r["name"] == "Attendance Register 200 pages, hard cover" and r["dc_name"] == "Attendance Register"
