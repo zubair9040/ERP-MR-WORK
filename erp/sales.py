@@ -6,7 +6,7 @@ from flask import (Blueprint, abort, flash, g, jsonify, redirect, render_templat
                    send_file, url_for)
 
 from . import notify
-from .auth import can, check_customer_access, is_rep, rep_filter, roles
+from .auth import can, check_customer_access, co_in, current_companies, is_rep, rep_filter, roles
 from .db import commit, fmt, fmt_rate, next_number, pct_rnd, nice_date, now, parse_date, plain, q, settings, to_paisa, to_rate, rate_str, today, x
 from .ledger import apply_payments, balance, customers_with_balance, open_items, statement, summary_map
 from .export import table_response
@@ -407,6 +407,9 @@ def items():
     if not a.get("inactive"):
         where.append("i.active = 1")
     iw = (" AND " + " AND ".join(where)) if where else ""
+    ow, oa = item_scope("i.company_id")                  # an item added to one company stays in that company
+    iw += ow
+    args.update(oa)
     show_cat = a.get("catalogue") == "1" or not (cust_txt or co_f)
     rows = []
     if show_cat:
@@ -430,6 +433,14 @@ def items():
     return render_template("items.html", rows=rows[:3000], kinds=ITEM_KINDS, co_f=co_f, comps=companies(), cust_txt=cust_txt, cust_names=names, show_cat=show_cat,
                            cats=ITEM_CATEGORIES, cats_sel=cats_sel, truncated=len(rows) > 3000,
                            filtered=bool(s or cats_sel or cust_txt or a.get("inactive") or a.get("sort") or co_f or a.get("catalogue")))
+
+
+def item_scope(col):
+    """(' AND (col IS NULL OR col IN ticked companies)', args): items with no company are shared by all; the others show only in their own company."""
+    cw, ca = co_in(col, "itco")
+    if not ca:
+        return " ", {}
+    return f" AND ({col} IS NULL {cw.replace(' AND ', ' OR ', 1)}) ", ca
 
 
 def item_groups():
@@ -474,6 +485,82 @@ ITEM_KINDS = {"item": "Item / product", "service": "Service or charge", "subtota
               "discount": "Discount (percent)"}
 
 
+def _item_company(f):
+    """The company an item belongs to (None = shared by all companies). A new item defaults to the company ticked in the company bar."""
+    v = f.get("item_company")
+    if v is None:
+        ids = current_companies()
+        return ids[0] if len(ids) == 1 else None
+    return int(v) if v.isdigit() and q("SELECT 1 FROM companies WHERE id = ?", (int(v),)) else None
+
+
+@bp.route("/items/delete", methods=["POST"])
+def items_delete():
+    """Delete the ticked items, or every item of one company (or all items). An item already used on a bill / document is switched to inactive instead."""
+    staff_only()
+    f = request.form
+    if f.get("scope"):
+        sc = f["scope"]
+        if sc == "all":
+            ids = [r["id"] for r in q("SELECT id FROM items")]
+        elif sc == "shared":
+            ids = [r["id"] for r in q("SELECT id FROM items WHERE company_id IS NULL")]
+        elif sc.isdigit():
+            ids = [r["id"] for r in q("SELECT id FROM items WHERE company_id = ?", (int(sc),))]
+        else:
+            ids = []
+        if f.get("confirm", "").strip().upper() != "DELETE":
+            flash("Type DELETE in the box to delete a whole list of items.", "err")
+            return redirect(url_for("sales.items"))
+    else:
+        ids = [int(v) for v in f.getlist("iid") if v.isdigit()]
+    if not ids:
+        flash("Tick the items first.", "err")
+        return redirect(url_for("sales.items"))
+    gone = kept = 0
+    for iid in ids:
+        used = any(q(f"SELECT 1 FROM {t} WHERE item_id = ? LIMIT 1", (iid,)) for t in ("invoice_lines", "purchase_lines", "wh_lines", "order_lines", "quote_lines"))
+        if used:
+            x("UPDATE items SET active = 0 WHERE id = ?", (iid,))
+            kept += 1
+        else:
+            x("DELETE FROM customer_prices WHERE item_id = ?", (iid,))
+            x("DELETE FROM item_company_prices WHERE item_id = ?", (iid,))
+            x("DELETE FROM items WHERE id = ?", (iid,))
+            gone += 1
+    commit()
+    flash(f"{gone} item(s) deleted." + (f" {kept} item(s) were already used on bills or documents, so they were made inactive instead (they stay in old bills)." if kept else ""), "ok")
+    return redirect(url_for("sales.items"))
+
+
+@bp.route("/items/change-price", methods=["POST"])
+def items_change_price():
+    """Put the price of the ticked items up or down by a percent or a fixed amount (the normal price and each company's own price)."""
+    staff_only()
+    ids = [int(v) for v in request.form.getlist("iid") if v.isdigit()]
+    mode, way = request.form.get("mode"), request.form.get("way")
+    try:
+        val = float(request.form.get("value") or 0)
+    except ValueError:
+        val = 0
+    if not ids or val <= 0 or mode not in ("percent", "amount") or way not in ("up", "down"):
+        flash("Tick the items, choose up or down, and type the percent or amount.", "err")
+        return redirect(url_for("sales.items"))
+    sign = 1 if way == "up" else -1
+
+    def new(p):
+        n = p * (1 + sign * val / 100) if mode == "percent" else p + sign * val * 100
+        return max(0, round(n, 2))
+    marks = ",".join("?" * len(ids))
+    for r in q(f"SELECT id, price FROM items WHERE id IN ({marks}) AND kind IN ('item', 'service')", ids):
+        x("UPDATE items SET price = ? WHERE id = ?", (new(r["price"]), r["id"]))
+    for r in q(f"SELECT item_id, company_id, price FROM item_company_prices WHERE item_id IN ({marks})", ids):
+        x("UPDATE item_company_prices SET price = ?, updated_at = ? WHERE item_id = ? AND company_id = ?", (new(r["price"]), now(), r["item_id"], r["company_id"]))
+    commit()
+    flash(f"Price of {len(ids)} item(s) put {way} by {val:g}{'%' if mode == 'percent' else ''}. Customers' own special prices were not changed.", "ok")
+    return redirect(request.form.get("back") if (request.form.get("back") or "").startswith("/") and not (request.form.get("back") or "").startswith("//") else url_for("sales.items"))
+
+
 @bp.route("/items/new", methods=["GET", "POST"])
 @bp.route("/items/<int:item_id>/edit", methods=["GET", "POST"])
 def item_form(item_id=None):
@@ -496,24 +583,26 @@ def item_form(item_id=None):
                     " ".join(f.get("grp", "").split())[:60])
         except ValueError as e:
             flash(str(e) if "valid" in str(e) else "Percent, reorder level and opening quantity must be numbers.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={})
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "")
         dup = q("SELECT id FROM items WHERE code = ? AND code != '' AND id != ?", (vals[0], item_id or -1), one=True)
         if vals[-4] and q("SELECT 1 FROM items WHERE barcode = ? AND id != ?", (vals[-4], item_id or -1)):
             flash(f"Barcode {vals[-4]} is already used by another item.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={})
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "")
         if dup:
             flash(f"Item code {vals[0]} is already used by another item.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={})
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "")
         if it:
             x("""UPDATE items SET code=?, name=?, description=?, unit=?, price=?, kind=?, percent=?, active=?, reorder_level=?,
                  opening_cost=?, barcode=?, location=?, pcs_per_ctn=?, grp=? WHERE id=?""", vals + (item_id,))
             x("UPDATE items SET hbl_code = ?, category = ?, brand = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "",
                                                                                    f.get("brand", "").strip(), item_id))
+            x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (_item_company(f), f.get("dc_name", "").strip(), item_id))
         else:
             new_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, active, reorder_level,
                  opening_cost, barcode, location, pcs_per_ctn, grp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
             x("UPDATE items SET hbl_code = ?, category = ?, brand = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "",
                                                                                    f.get("brand", "").strip(), new_id))
+            x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (_item_company(f), f.get("dc_name", "").strip(), new_id))
         iid_now = item_id or new_id
         for co_ in companies():                        # this item's price for each company (blank = the normal price above)
             raw = (f.get(f"cp_{co_['id']}") or "").strip()
@@ -529,7 +618,7 @@ def item_form(item_id=None):
         commit()
         flash("Item saved.", "ok")
         return redirect(url_for("sales.items"))
-    return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(),
+    return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cur_co=_item_company({}) if not it else "",
                            cp={r["company_id"]: r["price"] for r in q("SELECT company_id, price FROM item_company_prices WHERE item_id = ?", (item_id,))} if item_id else {})
 
 
@@ -1273,7 +1362,7 @@ def invoice_import_lines():
     return jsonify(rows=out, unknown=unknown[:20])
 
 
-ITEM_SHEET_HEAD = ["Item code", "Item", "Description (printed on invoice)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive"]
+ITEM_SHEET_HEAD = ["Item code", "Item", "Description (printed on invoice)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive", "DC name (printed on the DC)"]
 
 
 def _items_workbook(rows, cust_rows):
@@ -1291,12 +1380,12 @@ def _items_workbook(rows, cust_rows):
 
     def line(it, cust, price):
         return [it["code"], it["name"], it["description"] or "", it["brand"] or "", it["hbl_code"] or "", it["category"] or "", it["grp"] or "", it["unit"] or "", cust,
-                round((price or 0) / 100, 4)]
+                round((price or 0) / 100, 4), (it["dc_name"] if "dc_name" in it.keys() else "") or ""]
     for it in rows:
         ws.append(line(it, "", it["price"]))
     for it, cust, price in cust_rows:
         ws.append(line(it, cust, price))
-    for col, w in zip("ABCDEFGHIJ", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20)):
+    for col, w in zip("ABCDEFGHIJK", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20, 30)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions

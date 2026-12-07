@@ -161,6 +161,7 @@ def parse_items_excl(rows):
     c_unit = col(cells, "unit", "u/m")
     c_cat = col(cells, "category")
     c_grp = col(cells, "group")
+    c_dc = col(cells, "dc name", "dc print name", "name printed on the dc")
     c_cust = col(cells, "customer")
     comp_cols = {}
     for co_ in q("SELECT id, name, code FROM companies"):
@@ -193,6 +194,8 @@ def parse_items_excl(rows):
             item["category"] = cats.get(str(cell(row, c_cat) or "").strip().lower(), "")
         if c_grp is not None:
             item["grp"] = str(cell(row, c_grp) or "").strip()
+        if c_dc is not None:
+            item["dc_name"] = str(cell(row, c_dc) or "").strip()
         if c_unit is not None:
             item["unit"] = str(cell(row, c_unit) or "").strip()
         for cid_, k in comp_cols.items():
@@ -392,7 +395,7 @@ def do_import(kind, rows, opts):
                 # with a company / customer chosen, the prices go to THAT price list and the item's own (catalogue) price is left alone
                 if opts.get("update") and not (co_id or cu_id):
                     sets, vals = ["name = ?", "unit = ?", "price = ?", "kind = ?", "percent = ?"], [r["name"], r["unit"], r["price"], r["kind"], r["percent"]]
-                    for col_, key in (("description", "description"), ("brand", "brand"), ("hbl_code", "cost_code"), ("category", "category"), ("grp", "grp")):
+                    for col_, key in (("description", "description"), ("brand", "brand"), ("hbl_code", "cost_code"), ("category", "category"), ("grp", "grp"), ("dc_name", "dc_name")):
                         if r.get(key) is not None:                      # only the columns that are in the file are changed
                             sets.append(f"{col_} = ?")
                             vals.append(r[key])
@@ -404,6 +407,7 @@ def do_import(kind, rows, opts):
                 item_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category, brand, hbl_code) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                             (r["code"], r["name"], r.get("description") or "", r["unit"], 0 if (cu_id or co_id) else r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
                              r.get("brand") or "", r.get("cost_code") or ""))
+                x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (co_id or None, r.get("dc_name") or "", item_id))      # an item imported for one company stays in that company
                 stats["added"] += 1
             for cid_, pr in (r.get("company_prices") or {}).items():          # a 'Price - company' column of the file
                 if item_id and pr:

@@ -1142,3 +1142,46 @@ def test_summary_no_on_statement_items_excel_has_gst_and_address_and_payment_sho
     assert "Delivery address" in head and "GST amount" in head and "Amount incl. GST" in head
     assert "Invoice no" in admin.get("/invoices").text
     assert "Customer ID" in admin.get("/payments").text
+
+
+def test_items_belong_to_a_company_delete_change_price_and_dc_name(app):
+    from erp.db import commit, q, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cos = [r["id"] for r in q("SELECT id FROM companies ORDER BY id")]
+        a_id = x("INSERT INTO items (code, name, price, company_id, dc_name) VALUES ('ZZA', 'Only A item', 10000, ?, 'DC Name A')", (cos[0],))
+        b_id = x("INSERT INTO items (code, name, price, company_id) VALUES ('ZZB', 'Only B item', 20000, ?)", (cos[-1],)) if len(cos) > 1 else None
+        s_id = x("INSERT INTO items (code, name, price) VALUES ('ZZS', 'Shared item', 5000)")
+        commit()
+    admin.get(f"/company/select?c={cos[0]}")
+    page = admin.get("/items").text
+    assert "Only A item" in page and "Shared item" in page
+    if b_id:
+        assert "Only B item" not in page
+    import re
+    t = re.search(r'name="_csrf" value="([^"]+)"', admin.get("/items/new").text).group(1)
+    admin.post("/items/change-price", data={"_csrf": t, "iid": str(s_id), "way": "up", "mode": "percent", "value": "10"})
+    with app.app_context():
+        assert q("SELECT price FROM items WHERE id = ?", (s_id,), one=True)["price"] == 5500
+    admin.post("/items/change-price", data={"_csrf": t, "iid": str(s_id), "way": "down", "mode": "amount", "value": "5"})
+    with app.app_context():
+        assert q("SELECT price FROM items WHERE id = ?", (s_id,), one=True)["price"] == 5000
+    admin.post("/items/delete", data={"_csrf": t, "iid": [str(a_id), str(s_id)]})
+    with app.app_context():
+        assert not q("SELECT 1 FROM items WHERE id IN (?, ?)", (a_id, s_id))
+
+
+def test_item_form_has_company_and_dc_name_and_dc_prints_dc_name(app):
+    from erp.db import q
+    from erp.docdata import dc_names
+    admin = _client(app, "admin", "admin12345")
+    page = admin.get("/items/new").text
+    assert "Belongs to company" in page and "Name printed on the DC" in page
+    with app.app_context():
+        it = q("SELECT id FROM items LIMIT 1", one=True)["id"]
+    assert admin.get(f"/items/{it}/edit").status_code == 200
+    with app.app_context():
+        from erp.db import commit, x
+        x("UPDATE items SET dc_name = 'PRINT ME' WHERE id = ?", (it,))
+        commit()
+        assert dc_names([{"item_id": it}]) == {it: "PRINT ME"}

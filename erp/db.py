@@ -395,7 +395,7 @@ MIGRATIONS = {
                       ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL"), ("po_qty", "REAL")],
     "items": [("brand", "TEXT DEFAULT ''"), ("category", "TEXT DEFAULT ''"), ("hbl_code", "TEXT DEFAULT ''"), ("grp", "TEXT DEFAULT ''"), ("pcs_per_ctn", "REAL DEFAULT 0"), ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL DEFAULT 0"), ("reorder_level", "REAL DEFAULT 0"),
               ("opening_qty", "REAL DEFAULT 0"), ("opening_cost", "INTEGER DEFAULT 0"), ("track_stock", "INTEGER DEFAULT 1"),
-              ("barcode", "TEXT DEFAULT ''"), ("location", "TEXT DEFAULT ''")],
+              ("barcode", "TEXT DEFAULT ''"), ("location", "TEXT DEFAULT ''"), ("company_id", "INTEGER"), ("dc_name", "TEXT DEFAULT ''")],
     "payments": [("wht", "INTEGER DEFAULT 0"), ("company_id", "INTEGER"), ("apply_mode", "TEXT DEFAULT 'auto'"), ("updated_at", "TEXT")],
     "payroll_lines": [("loan_ded", "INTEGER DEFAULT 0")],
     "wh_lines": [("ctn", "REAL"), ("ppc", "REAL"), ("loose", "REAL")],

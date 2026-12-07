@@ -24,16 +24,27 @@
 <form method="post" action="{{ url_for('sales.items_set_category') }}" id="grpform">{{ csrf_field() }}<input type="hidden" name="back" value="{{ request.full_path }}">
 {% if can('items.edit') %}<div class="grp-bar" id="grpbar"><b id="grpn">0</b> ticked · put them in category
   <select name="category" style="width:200px"><option value="">— no category —</option>{% for c_ in cats %}<option>{{ c_ }}</option>{% endfor %}</select>
-  <button class="btn small">Set category</button></div>{% endif %}
-<div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Name</th><th>Cost code</th><th>Customer</th><th>Category</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th><th></th></tr>
-{% for it in rows %}<tr>{% if can('items.edit') %}<td><input type="checkbox" name="iid" value="{{ it.id }}" class="tick"></td>{% endif %}<td><b>{{ it.code }}</b></td><td>{{ it.name }}{% if not it.active %} <span class="tag">inactive</span>{% endif %}</td>
+  <button class="btn small">Set category</button>
+  <span style="margin-left:14px">· price</span>
+  <select name="way" style="width:90px"><option value="up">up</option><option value="down">down</option></select> by
+  <input name="value" size="5" style="width:70px" inputmode="decimal" placeholder="10">
+  <select name="mode" style="width:110px"><option value="percent">percent %</option><option value="amount">Rs amount</option></select>
+  <button class="btn small light" formaction="{{ url_for('sales.items_change_price') }}" onclick="return confirm('Change the price of the ticked items?')">Change price</button>
+  <button class="btn small" style="background:#c0392b;color:#fff" formaction="{{ url_for('sales.items_delete') }}" onclick="return confirm('Delete the ticked items? Items already used on bills are made inactive instead.')">Delete ticked</button></div>{% endif %}
+<div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Name</th><th>Company</th><th>Cost code</th><th>Customer</th><th>Category</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th><th></th></tr>
+{% for it in rows %}<tr>{% if can('items.edit') %}<td><input type="checkbox" name="iid" value="{{ it.id }}" class="tick"></td>{% endif %}<td><b>{{ it.code }}</b></td><td>{{ it.name }}{% if not it.active %} <span class="tag">inactive</span>{% endif %}</td><td>{% if it.company_id %}{{ co_tag(it.company_id) }}{% else %}<span class="muted">All</span>{% endif %}</td>
   <td class="muted">{{ it.hbl_code or '' }}</td>
   <td>{% if it.cust_id %}<a class="cat-pill" href="{{ url_for('sales.customer_prices', cid=it.cust_id) }}" title="{{ it.cust_name }}'s own price: open their price list">{{ it.cust_name }}</a>{% else %}<span class="muted">All customers (normal price)</span>{% endif %}</td>
   <td>{% if it.category %}<a class="cat-pill" href="?category={{ it.category|urlencode }}">{{ it.category }}</a>{% endif %}</td>
   <td>{{ it.description }}</td><td class="muted">{{ kinds.get(it.kind, it.kind) }}</td><td>{{ it.unit }}</td>
   <td class="n">{% if it.kind == 'discount' %}{{ '%g'|format(it.percent) }}%{% elif it.kind == 'subtotal' %}{% else %}<b>{{ it.shown_price|rate }}</b>{% endif %}</td>
   <td class="n">{% if it.cust_id %}{% if can('customers.edit') %}<a href="{{ url_for('sales.customer_prices', cid=it.cust_id) }}">Edit price</a>{% endif %}{% elif can('items.edit') %}<a href="{{ url_for('sales.item_form', item_id=it.id) }}">Edit</a>{% endif %}</td></tr>
-{% else %}<tr><td colspan="11" class="muted">No items found.</td></tr>{% endfor %}</table></div></form>
+{% else %}<tr><td colspan="12" class="muted">No items found.</td></tr>{% endfor %}</table></div></form>
+{% if can('items.edit') %}<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Delete a whole list of items</summary>
+  <form method="post" action="{{ url_for('sales.items_delete') }}" class="rowform" style="margin-top:8px" onsubmit="return confirm('Delete this whole list of items? This cannot be undone.')">{{ csrf_field() }}
+    <select name="scope" style="width:240px"><option value="all">ALL items (every company)</option><option value="shared">Only shared items (All companies)</option>{% for c_ in comps %}<option value="{{ c_.id }}">Only items of {{ c_.name }}</option>{% endfor %}</select>
+    <input name="confirm" placeholder="type DELETE" style="width:130px"><button class="btn small" style="background:#c0392b;color:#fff">Delete them</button>
+    <span class="muted" style="font-size:12.5px">Items already used on a bill are not removed (they are made inactive, so old bills stay correct).</span></form></details>{% endif %}
 {% if truncated %}<p class="muted">Only the first 3,000 rows are shown. Choose a customer or category to narrow the list.</p>{% endif %}
 <p class="muted">Each customer who has their own price for an item has their own row with their name. On an invoice, choosing a customer fills in <b>that customer's</b> price (and never another customer's); items they have no own price for use the normal price. Categories: Stationery item, Hygiene product, Note binding, Paper. Tick items and use "Set category" to set many at once.</p></div>
 <script>

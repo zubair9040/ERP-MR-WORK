@@ -17,7 +17,9 @@ STAFF = ("admin", "accounts")
 
 # ---- shared helpers -------------------------------------------------------------------------
 def item_data(price_field="price"):
-    rows = q("SELECT id, code, name, description, unit, price, opening_cost, kind FROM items WHERE active = 1 AND kind IN ('item', 'service') ORDER BY code")
+    from .sales import item_scope
+    ow, oa = item_scope("company_id")
+    rows = q(f"SELECT id, code, name, description, unit, price, opening_cost, kind FROM items WHERE active = 1 AND kind IN ('item', 'service') {ow} ORDER BY code", oa)
     lv = stockmod.levels()
     out = []
     for i in rows:

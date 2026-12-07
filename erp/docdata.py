@@ -57,6 +57,21 @@ TOTAL_ROWS = {
 }
 
 
+def _iid(l):
+    try:
+        return l["item_id"]
+    except (KeyError, IndexError):
+        return None
+
+
+def dc_names(lines):
+    """{item id: the name to print on the delivery challan} for the items that have one (blank = the invoice description is printed)."""
+    ids = sorted({l["item_id"] for l in lines if _iid(l)})
+    if not ids:
+        return {}
+    return {r["id"]: r["dc_name"] for r in q(f"SELECT id, dc_name FROM items WHERE id IN ({','.join('?' * len(ids))}) AND dc_name != ''", ids)}
+
+
 def _get(row, key):
     try:
         return row[key] or ""
@@ -152,6 +167,7 @@ def invoice_data(s, inv, lines, customer, rep, open_amt, images, doc="invoice"):
         if not f.get("branch_code") and b and b["code"] and (doc == "dc" or s.get("company_gst") == "1"):
             f["branch_code"] = b["code"]
     items, n, qty_total = [], 0, 0.0
+    dcn = dc_names(lines) if doc == "dc" else {}
     for l in lines:
         if doc == "dc" and (l["kind"] not in ("item", None) or not (l["code"] or l["description"])):
             continue
@@ -159,7 +175,7 @@ def invoice_data(s, inv, lines, customer, rep, open_amt, images, doc="invoice"):
             n += 1
             qty_total += l["qty"] or 0
         items.append({"_kind": l["kind"], "sn": str(n) if l["kind"] == "item" else "", "qty": qty_text(l), "unit": l["unit"] or "",
-                      "ctn_qty": l["ctn_qty"] or "", "code": l["code"] or "", "description": l["description"] or "",
+                      "ctn_qty": l["ctn_qty"] or "", "code": l["code"] or "", "description": dcn.get(_iid(l)) or l["description"] or "",
                       "price": price_text(l), "amount": fmt(l["amount"]) if l["kind"] != "subtotal" or l["amount"] else ""})
     f.update(qty_total=f"{qty_total:g}", line_count=str(n))
     paid = inv["total"] - open_amt if open_amt is not None else 0
