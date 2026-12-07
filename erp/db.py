@@ -387,7 +387,7 @@ def close_db(_e=None):
 
 
 MIGRATIONS = {
-    "invoices": [("branch_code", "TEXT DEFAULT ''"), ("deliver_to", "TEXT DEFAULT ''"), ("branch_id", "INTEGER"), ("batch_id", "INTEGER"), ("courier", "TEXT DEFAULT ''"), ("tracking_no", "TEXT DEFAULT ''"),
+    "invoices": [("branch_type", "TEXT DEFAULT ''"), ("branch_code", "TEXT DEFAULT ''"), ("deliver_to", "TEXT DEFAULT ''"), ("branch_id", "INTEGER"), ("batch_id", "INTEGER"), ("courier", "TEXT DEFAULT ''"), ("tracking_no", "TEXT DEFAULT ''"),
                  ("shipped_on", "TEXT DEFAULT ''"), ("po_no", "TEXT DEFAULT ''"), ("company_id", "INTEGER"), ("delivered_on", "TEXT DEFAULT ''"), ("delivered_by", "TEXT DEFAULT ''"), ("bilti_no", "TEXT DEFAULT ''"), ("via", "TEXT DEFAULT ''"), ("ref_no", "TEXT DEFAULT ''"),
                  ("ctn_count", "TEXT DEFAULT ''"), ("customer_message", "TEXT DEFAULT ''"),
                  ("submitted_on", "TEXT DEFAULT ''"), ("submitted_by", "TEXT DEFAULT ''"), ("billed_on", "TEXT DEFAULT ''"), ("billed_by", "TEXT DEFAULT ''"), ("dispatched_on", "TEXT DEFAULT ''"), ("dispatched_by", "TEXT DEFAULT ''"), ("contact_person", "TEXT DEFAULT ''"), ("contact_phone", "TEXT DEFAULT ''"), ("delivery_mode", "TEXT DEFAULT ''")],
@@ -401,7 +401,7 @@ MIGRATIONS = {
     "wh_lines": [("ctn", "REAL"), ("ppc", "REAL"), ("loose", "REAL")],
     "credit_notes": [("company_id", "INTEGER")],
     "order_lines": [("ctn_qty", "TEXT DEFAULT ''")],
-    "customer_branches": [("region", "TEXT DEFAULT ''")],
+    "customer_branches": [("region", "TEXT DEFAULT ''"), ("branch_type", "TEXT DEFAULT ''")],
     "hbl_dcs": [("dc_no", "INTEGER")],
     "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''"), ("lh_top", "REAL"), ("lh_foot", "REAL"), ("price_mode", "TEXT DEFAULT ''"), ("hide_fields", "TEXT DEFAULT ''")],
     "audit_log": [("company_id", "INTEGER")],

@@ -68,7 +68,7 @@ def collect(ids):
     marks = ",".join("?" * len(ids))
     rows = q(f"""SELECT i.*, c.name AS cname, c.address AS caddress, c.phone AS cphone, c.whatsapp AS cwa, c.contact AS ccontact,
                  d.dc_no AS hbl_dc, d.req AS hbl_req, d.cc AS hbl_cc, d.loc AS hbl_loc, d.person AS hbl_person, d.phone AS hbl_phone,
-                 b.name AS bname, b.code AS bcode, b.address AS baddress, b.phone AS bphone, b.region AS bregion
+                 b.name AS bname, b.code AS bcode, b.address AS baddress, b.phone AS bphone, b.region AS bregion, b.branch_type AS bbtype
                  FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN hbl_dcs d ON d.invoice_id = i.id
                  LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE i.id IN ({marks}) ORDER BY i.date, i.number""", list(ids))
     out = []
@@ -77,7 +77,7 @@ def collect(ids):
                      WHERE l.invoice_id = ? AND l.kind != 'subtotal' ORDER BY l.sort""", (r["id"],))
         rate = r["tax_rate"] or 0
         addr = (r["deliver_to"] or "").strip() or r["hbl_loc"] or " ".join(v for v in (r["bname"], r["baddress"]) if v) or r["caddress"] or ""
-        out.append({"inv": r, "lines": lines, "dc": r["hbl_dc"] or r["number"], "req": r["hbl_req"] or r["ref_no"] or "",
+        out.append({"inv": r, "btype": (r["branch_type"] or r["bbtype"] or ""), "lines": lines, "dc": r["hbl_dc"] or r["number"], "req": r["hbl_req"] or r["ref_no"] or "",
                     "cc": r["hbl_cc"] or r["bcode"] or "", "loc": r["hbl_loc"] or r["bname"] or "", "addr": addr, "po": r["po_no"] or "", "tax_rate": rate,
                     "taxable": r["subtotal"] if r["tax"] else 0, "nontax": 0 if r["tax"] else r["subtotal"],
                     "person": r["contact_person"] or r["hbl_person"] or r["ccontact"] or "",
@@ -465,28 +465,39 @@ def _names(items):
 
 def summary_pages(doc, items, title_no=""):
     rows = []
+    typed = any(d.get("btype") for d in items)                      # Bank Alfalah style: a TYPE column (Conventional / Islamic)
     for n, d in enumerate(items, 1):
         inv = d["inv"]
-        rows.append([n, d["cc"], d["dc"], inv["number"], d["req"], d["po"], d["loc"] or inv["cname"], money(d["nontax"]), money(inv["subtotal"]), money(inv["tax"]), money(inv["total"])])
+        row = [n, d["cc"], d["dc"], inv["number"], d["req"], d["po"], d["loc"] or inv["cname"], money(d["nontax"]), money(inv["subtotal"]), money(inv["tax"]), money(inv["total"])]
+        if typed:
+            row.insert(7, d.get("btype") or "")
+        rows.append(row)
     g = [sum(d["inv"]["subtotal"] for d in items), sum(d["inv"]["tax"] for d in items), sum(d["inv"]["total"] for d in items), sum(d["nontax"] for d in items)]
     widths = [4, 6, 6.5, 8, 7, 10, 24, 9, 9, 8.5, 9.5]
     head = ["SR.\nNO.", "BR. /\nCOST\nCODE", "DC NO.", "INVOICE\nNO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED\nAMOUNT", "AMOUNT\nWITHOUT\nGST", "GST\nAMOUNT", "NET\nAMOUNT"]
-    hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 11, fonts=(6.5, 8))
+    aligns = ["c", "c", "c", "c", "c", "c", "l", "c", "c", "c", "c"]
+    if typed:
+        widths = [4, 6, 6.5, 8, 7, 10, 19, 6.5, 9, 9, 8.5, 9.5]
+        head.insert(7, "TYPE")
+        aligns.insert(7, "c")
+    hh, rh = _row_heights(doc, widths, head, rows, ["c"] * len(widths), fonts=(6.5, 8))
     pages = _pack(rh, 280 - 72 - hh, 280 - 44 - hh, 10)
     names = _names(items)
+    kinds = sorted({d.get("btype") for d in items if d.get("btype")})
     pos = ", ".join(sorted({d["po"] for d in items if d["po"]}))
     for pn, idx in enumerate(pages, 1):
         doc.header("SUMMARY", title_no, _dmy(items[0]["inv"]["date"]))
         doc.rect(LM, 43, 112, 14, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
         doc.text(LM + 3.5, 45, "SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
         doc.text(LM + 3.5, 49.5, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
-        doc.keybox(43, [("SUMMARY NO", title_no), ("INVOICES", len(items))], width=70, height=14)
-        y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "c", "c", "c", "c", "c", "l", "c", "c", "c", "c"], fonts=(6.5, 8))
+        doc.keybox(43, [("SUMMARY NO", title_no)] + ([("TYPE", kinds[0].upper() if len(kinds) == 1 else "MIXED")] if kinds else []) + [("INVOICES", len(items))], width=70 if not kinds else 88, height=14)
+        y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], aligns, fonts=(6.5, 8))
         if pn == len(pages):
             cx = centers(widths)
             doc.rect(LM, y + 1.5, RM - LM, 6.5, fill=doc.tint, stroke=doc.accent, width=0.6)
-            doc.text(cx[6] + 14, y + 3.0, "GRAND TOTAL", "Helvetica-Bold", 8.5, "c", color=doc.accent)
-            for k, v in ((7, g[3]), (8, g[0]), (9, g[1]), (10, g[2])):
+            doc.text(cx[6] + (10 if typed else 14), y + 3.0, "GRAND TOTAL", "Helvetica-Bold", 8.5, "c", color=doc.accent)
+            o = 1 if typed else 0
+            for k, v in ((7 + o, g[3]), (8 + o, g[0]), (9 + o, g[1]), (10 + o, g[2])):
                 doc.text(cx[k], y + 3.0, money(v), "Helvetica-Bold", 8.5, "c")
         doc.footer(pn, len(pages))
         doc.c.showPage()

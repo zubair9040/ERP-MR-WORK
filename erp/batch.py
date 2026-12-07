@@ -306,14 +306,15 @@ def branch_save(cid):
     if not name:
         flash("Give the branch a name.", "err")
     else:
+        btype = f.get("branch_type") if f.get("branch_type") in ("Conventional", "Islamic") else ""
         vals = (name, f.get("code", "").strip(), f.get("address", "").strip(), f.get("contact", "").strip(),
-                f.get("phone", "").strip(), f.get("email", "").strip())
+                f.get("phone", "").strip(), f.get("email", "").strip(), btype)
         if bid:
-            x("UPDATE customer_branches SET name=?, code=?, address=?, contact=?, phone=?, email=?, active=? WHERE id=? AND customer_id=?",
+            x("UPDATE customer_branches SET name=?, code=?, address=?, contact=?, phone=?, email=?, branch_type=?, active=? WHERE id=? AND customer_id=?",
               vals + (0 if f.get("inactive") else 1, bid, cid))
         else:
-            x("""INSERT INTO customer_branches (name, code, address, contact, phone, email, customer_id, created_at)
-                 VALUES (?,?,?,?,?,?,?,?)""", vals + (cid, now()))
+            x("""INSERT INTO customer_branches (name, code, address, contact, phone, email, branch_type, customer_id, created_at)
+                 VALUES (?,?,?,?,?,?,?,?,?)""", vals + (cid, now()))
         commit()
         flash(f"Branch '{name}' saved.", "ok")
     return redirect(url_for("sales.customer_view", cid=cid, tab="branches"))
@@ -340,7 +341,7 @@ def branch_import(cid):
         flash("Could not read that file. Save it as .xlsx or .csv and try again.", "err")
         return redirect(url_for("sales.customer_view", cid=cid, tab="branches"))
     keys = {"name": ("branch", "name", "branch name"), "code": ("code", "branch code"), "address": ("address",),
-            "contact": ("contact", "contact person"), "phone": ("phone", "mobile", "whatsapp", "cell"), "email": ("email", "e-mail")}
+            "btype": ("type", "branch type"), "contact": ("contact", "contact person"), "phone": ("phone", "mobile", "whatsapp", "cell"), "email": ("email", "e-mail")}
     head = [h.strip().lower() for h in (data[0] if data else [])]
     col = {k: next((i for i, h in enumerate(head) if h in names), None) for k, names in keys.items()}
     if col["name"] is None:
@@ -354,8 +355,10 @@ def branch_import(cid):
         name = get("name")
         if not name or name.lower() in have:
             continue
-        x("""INSERT INTO customer_branches (customer_id, name, code, address, contact, phone, email, created_at)
-             VALUES (?,?,?,?,?,?,?,?)""", (cid, name, get("code"), get("address"), get("contact"), get("phone"), get("email"), now()))
+        bt = get("btype").strip().lower()
+        bt = "Islamic" if bt.startswith(("isl", "ibg")) else ("Conventional" if bt.startswith("con") else "")
+        x("""INSERT INTO customer_branches (customer_id, name, code, address, contact, phone, email, branch_type, created_at)
+             VALUES (?,?,?,?,?,?,?,?,?)""", (cid, name, get("code"), get("address"), get("contact"), get("phone"), get("email"), bt, now()))
         have.add(name.lower())
         n += 1
     commit()

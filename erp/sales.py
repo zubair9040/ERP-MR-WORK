@@ -677,6 +677,11 @@ def invoices():
         where += " AND i.delivered_on != ''"
     elif a.get("delivered") == "no":
         where += " AND i.delivered_on = '' AND i.void = 0"
+    if a.get("btype") in ("Conventional", "Islamic"):
+        where += f" AND {BTYPE_SQL} = :btype"
+        args["btype"] = a["btype"]
+    elif a.get("btype") == "none":
+        where += f" AND {BTYPE_SQL} = ''"
     if parse_date(a.get("from")):
         where += " AND i.date >= :from"
         args["from"] = a["from"]
@@ -684,7 +689,7 @@ def invoices():
         where += " AND i.date <= :to"
         args["to"] = a["to"]
     # the 500 rows to show are picked first (cheap), and only those get their summary number etc. (that is what keeps a 100,000-invoice list fast)
-    rows = q(f"""SELECT i.*, c.name AS customer, r.code AS rep_code, hd.dc_no AS hbl_dc, hd.po_no AS hbl_po,
+    rows = q(f"""SELECT i.*, c.name AS customer, r.code AS rep_code, hd.dc_no AS hbl_dc, hd.po_no AS hbl_po, {BTYPE_SQL} AS btype,
                  COALESCE(NULLIF(hd.req, ''), i.ref_no, '') AS req_no, COALESCE(NULLIF(hd.cc, ''), NULLIF(i.branch_code, ''), br.code, '') AS br_code,
                  COALESCE(NULLIF(i.deliver_to, ''), NULLIF(hd.loc, ''), TRIM(COALESCE(br.name, '') || ' ' || COALESCE(br.address, '')), '') AS addr,
                  COALESCE((SELECT bs.number FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id = i.id ORDER BY bs.id DESC LIMIT 1),
@@ -717,9 +722,13 @@ def invoices():
     from .perms import has
     hbl = hbl_co() if has("invoices.edit") else None
     pend = pending_counts()[2]
-    return render_template("invoices.html", pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
+    return render_template("invoices.html", show_type=any(r["i"]["btype"] for r in out) or bool(a.get("btype")), pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
                            total=sum(r["i"]["total"] for r in out if not r["i"]["void"]),
                            open_total=sum(r["open"] for r in out))
+
+
+# an invoice's branch type (Conventional / Islamic): its own, else its branch's
+BTYPE_SQL = "COALESCE(NULLIF(i.branch_type, ''), (SELECT NULLIF(bb.branch_type, '') FROM customer_branches bb WHERE bb.id = i.branch_id), '')"
 
 
 def _invoices_workbook(out):
@@ -1556,6 +1565,14 @@ def invoices_print():
     if what in ("summary", "items", "pack") and len(cos) > 1:
         flash("A summary is for one company. Tick the invoices of one company.", "err")
         return _back_to_list()
+    if what in ("summary", "items", "pack"):
+        kinds = {}
+        for d in items:
+            kinds[d["btype"] or "type not set"] = kinds.get(d["btype"] or "type not set", 0) + 1
+        if len(kinds) > 1 and any(k != "type not set" for k in kinds):
+            flash("These bills are of different branch types (" + ", ".join(f"{k}: {n}" for k, n in sorted(kinds.items())) + "). A summary holds one type only: "
+                  "choose the Type in the filter, tick that group, and make its summary.", "err")
+            return _back_to_list()
     cid = items[0]["inv"]["company_id"]
     s_, imgs = co_settings(cid), co_images(cid)
     summ_no = ""

@@ -344,6 +344,11 @@ def make():
         iid = make_invoice(cid, None, f"From PO {f.get('po_no_%d' % gi, '')}" + (f" ({btype} branch)" if btype else "") + (f". Amount on the PO: {po_amt}" if po_amt else ""), lines)
         x("UPDATE invoices SET po_no = ?, ref_no = ?, branch_code = ?, deliver_to = ? WHERE id = ?",
           (f.get("po_no_%d" % gi, "").strip(), f.get("req_%d" % gi, "").strip(), f.get("bc_%d" % gi, "").strip(), f.get("to_%d" % gi, "").strip(), iid))
+        if btype in ("Conventional", "Islamic"):
+            x("UPDATE invoices SET branch_type = ? WHERE id = ?", (btype, iid))
+            bc = f.get("bc_%d" % gi, "").strip().lstrip("0")
+            if bc:            # teach the branch its type, so later bills of that branch (typed by hand) are filtered the same way
+                x("UPDATE customer_branches SET branch_type = ? WHERE customer_id = ? AND LTRIM(code, '0') = ? AND COALESCE(branch_type, '') = ''", (btype, cid, bc))
         made.append(iid)
     commit()
     if not made:

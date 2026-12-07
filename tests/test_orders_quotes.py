@@ -1276,3 +1276,24 @@ def test_bank_alfalah_po_pdfs_are_read_one_invoice_per_req_with_branch_type_and_
         gi, gc = build(isl, cid, False), build(con, cid, False)
     assert len(gi) == 1 and gi[0]["req"] == "102806" and gi[0]["branch_code"] == "5798" and gi[0]["po_total"] == 4360.80 and gi[0]["bank_type"] == "Islamic"
     assert len(gc) == 9 and {g["branch_code"] for g in gc} >= {"0859", "0552", "0871", "8417", "0586", ""}      # 0859 keeps its leading zero
+
+
+def test_branch_type_filter_guard_and_summary(app):
+    """Bank Alfalah: filter the list by Type; a mixed tick must not become one summary; the summary shows a TYPE column."""
+    from erp.db import q, x, commit
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cust = q("SELECT id FROM customers LIMIT 1")[0]["id"]
+        co = q("SELECT id FROM companies LIMIT 1")[0]["id"]
+        ids = []
+        for n, t in enumerate(("Conventional", "Islamic", "Conventional")):
+            x("""INSERT INTO invoices (company_id, customer_id, number, date, due_date, subtotal, tax, total, branch_type, created_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)""", (co, cust, f"BT-{n}", "2026-01-05", "2026-02-05", 1000, 0, 1000, t, "2026-01-05"))
+            ids.append(q("SELECT MAX(id) m FROM invoices")[0]["m"])
+        commit()
+    page = admin.get("/invoices?btype=Islamic").text
+    assert "BT-1" in page and "BT-0" not in page
+    r = admin.post("/invoices/print", data={"what": "summary", "inv": ids, "_csrf": _tok(admin, "/invoices")}, follow_redirects=True)
+    assert "different branch types" in r.text
+    r = admin.post("/invoices/print", data={"what": "summary", "inv": [ids[0], ids[2]], "_csrf": _tok(admin, "/invoices")})
+    assert r.status_code == 200 and r.data[:4] == b"%PDF"
