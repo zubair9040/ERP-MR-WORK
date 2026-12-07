@@ -10,17 +10,17 @@
 </div>
 {% for g in groups %}{% set gi = loop.index0 %}
 <div class="card" style="margin-bottom:14px">
-  <div class="muted" style="font-size:12.5px;margin-bottom:4px">From: <b>{{ g.src }}</b></div>
+  <div class="muted" style="font-size:12.5px;margin-bottom:4px">From: <b>{{ g.src }}</b>{% if g.bank_type %} · <span class="tag">{{ g.bank_type }} branch</span>{% endif %}</div>
   <div class="filters" style="margin-bottom:8px">
     <label>PO no<input name="po_no_{{ gi }}" value="{{ g.po_no }}" style="width:150px"></label>
     <label>REQ no<input name="req_{{ gi }}" value="{{ g.req }}" style="width:150px"></label>
     <label>Branch code<input name="bc_{{ gi }}" value="{{ g.branch_code }}" style="width:100px"></label>
     <label>Deliver to<input name="to_{{ gi }}" value="{{ g.deliver_to }}" style="min-width:260px"></label>
   </div>
-  <input type="hidden" name="nlines_{{ gi }}" value="{{ g.lines|length }}"><input type="hidden" name="pototal_{{ gi }}" value="{{ '{:,.2f}'.format(g.po_total) }}">
+  <input type="hidden" name="nlines_{{ gi }}" value="{{ g.lines|length }}"><input type="hidden" name="btype_{{ gi }}" value="{{ g.bank_type }}"><input type="hidden" name="pototal_{{ gi }}" value="{{ '{:,.2f}'.format(g.po_total) }}">
   <div class="potot" data-tax="{{ g.tax }}" data-po="{{ g.po_total }}" style="margin:0 0 8px;display:flex;gap:22px;flex-wrap:wrap;align-items:baseline">
-    <span>Amount on the PO{% if g.incl %} (incl. tax){% endif %}: <b>{{ cur }} {{ '{:,.2f}'.format(g.po_total) }}</b></span>
-    <span>This invoice with GST: <b class="erp">{{ cur }} {{ '{:,.2f}'.format(g.erp_total) }}</b></span>
+    <span>Amount on the PO{% if g.incl %} (incl. tax){% else %} (before GST){% endif %}: <b>{{ cur }} {{ '{:,.2f}'.format(g.po_total) }}</b></span>
+    <span>This invoice{{ " with GST" if g.incl else " (before GST)" }}: <b class="erp">{{ cur }} {{ '{:,.2f}'.format(g.erp_total) }}</b></span>
     <span class="diff" style="font-weight:700"></span>
     <span class="muted" style="font-size:12.5px">Check this against the physical PO copy.</span></div>
   <div class="tablewrap"><table>

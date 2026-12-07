@@ -1256,3 +1256,23 @@ def test_po_upload_takes_prices_from_the_erp_list_not_from_the_po(app):
         assert erp_price(cid, co, it) == 175.0
         g = build({"rows": [{"desc": "PO price test item", "unit": "Each", "req": "", "branch": "", "location": "", "ship_to": "", "qty": 2, "price": 999.0}]}, cid, True)
         assert g[0]["lines"][0]["price_ex"] == 175.0 and g[0]["lines"][0]["po_price"] == 999.0
+
+
+def test_bank_alfalah_po_pdfs_are_read_one_invoice_per_req_with_branch_type_and_codes(app):
+    import os
+
+    from erp.db import q
+    from erp.poread import build, read_pdf
+    here = os.environ.get("BAFL_PO_FIXTURES", "")          # the real Bank Alfalah POs are private, so they are not kept in the repository
+    if not (here and os.path.exists(os.path.join(here, "baf_islamic_po.pdf"))):
+        import pytest
+        pytest.skip("set BAFL_PO_FIXTURES to a folder holding the two sample POs")
+    isl = read_pdf(open(os.path.join(here, "baf_islamic_po.pdf"), "rb").read())
+    con = read_pdf(open(os.path.join(here, "baf_conventional_po.pdf"), "rb").read())
+    assert isl["po_no"] == "128466" and isl["bank_type"] == "Islamic" and len(isl["rows"]) == 7 and round(sum(r["qty"] * r["price"] for r in isl["rows"]), 2) == 4360.80
+    assert con["po_no"] == "409726" and con["bank_type"] == "Conventional" and len(con["rows"]) == 9 and round(sum(r["qty"] * r["price"] for r in con["rows"]), 2) == 72500.0
+    with app.app_context():
+        cid = q("SELECT id FROM customers WHERE active = 1 LIMIT 1", one=True)["id"]
+        gi, gc = build(isl, cid, False), build(con, cid, False)
+    assert len(gi) == 1 and gi[0]["req"] == "102806" and gi[0]["branch_code"] == "5798" and gi[0]["po_total"] == 4360.80 and gi[0]["bank_type"] == "Islamic"
+    assert len(gc) == 9 and {g["branch_code"] for g in gc} >= {"0859", "0552", "0871", "8417", "0586", ""}      # 0859 keeps its leading zero

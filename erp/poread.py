@@ -29,7 +29,7 @@ def _num(s):
 
 
 # ---- readers ----------------------------------------------------------------------------------------------------
-def read_pdf(data):
+def read_pdf_islami(data):
     """BankIslami-style purchase order PDF. Returns {po_no, date, note, incl_tax, rows:[{desc, unit, req, branch, location, ship_to, qty, price}]}."""
     import pymupdf
     doc = pymupdf.open(stream=data, filetype="pdf")
@@ -110,6 +110,67 @@ def read_pdf(data):
             if txt("desc") and qty is not None:
                 out["rows"].append({"desc": txt("desc"), "unit": txt("unit"), "req": txt("req"), "branch": txt("branch"), "location": txt("loc"),
                                     "ship_to": txt("ship"), "qty": qty, "price": price or 0})
+    return out
+
+
+def read_pdf(data):
+    """Reads a purchase-order PDF: Bank Alfalah's layout is recognised by its 'Operating Unit' line, otherwise the BankIslami layout is used."""
+    import pymupdf
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    text = "".join(p.get_text() for p in doc)
+    if "Operating Unit" in text and "Ship To" in text:
+        return read_pdf_alfalah(doc, text)
+    return read_pdf_islami(data)
+
+
+def read_pdf_alfalah(doc, text):
+    """Bank Alfalah PO: one block per item (description, unit, qty, price, amount, ship-to branch, then 'Req.#' and 'Need By Date').
+    The 'Operating Unit' says Conventional or Islamic. Prices are exclusive of GST."""
+    out = {"po_no": "", "date": "", "note": "", "incl_tax": "inclusive of gst" in text.lower() and "exclusive of gst" not in text.lower(), "rows": [], "bank_type": ""}
+    m = re.search(r"Order\s*#\s*:?\s*\n?\s*(\d+)", text)
+    out["po_no"] = m.group(1) if m else ""
+    m = re.search(r"Order Date\s*:?\s*\n?\s*(\d{2}-[A-Z]{3}-\d{2})", text)
+    out["date"] = m.group(1) if m else ""
+    m = re.search(r"Operating Unit\s*:?\s*\n?\s*(.+)", text)
+    ou = m.group(1) if m else ""
+    out["bank_type"] = "Islamic" if "islamic" in ou.lower() else ("Conventional" if "conventional" in ou.lower() else "")
+    stream = []                                  # every body word with a y that keeps counting across pages
+    for pn, page in enumerate(doc):
+        words = page.get_text("words")
+        hdr = next((w for w in words if w[4] == "Sr." and w[0] < 40), None)
+        top = (hdr[3] + 3) if hdr else 60        # page 1: below the column headings; later pages: below the 'Purchase Order' title
+        stop = min([w[1] for w in words if w[4] == "Grand" and w[1] > top] or [page.rect.height])
+        for w in words:
+            if top < w[1] < stop - 2:
+                stream.append((pn * 2000 + w[1], w))
+    stream.sort(key=lambda t: (t[0], t[1][0]))
+    marks = [y for y, w in stream if w[4] == "Date:"]                # the 'Need By Date:' word ends every item block
+    start = -1
+    for end in marks:
+        blk = [(y, w) for y, w in stream if start < y <= end + 16]
+        start = end + 16
+        ser = min([y for y, w in blk if w[4] in ("Serial", "Req.#:", "Need") or w[4].startswith("BY:")] or [end])      # the Serial / Req.# / Need By line closes the item
+        main = [(y, w) for y, w in blk if y < ser - 1]
+
+        def col(lo, hi):
+            return [(y, w) for y, w in main if lo <= w[0] < hi]
+
+        def join(ws):
+            lines = {}
+            for y, w in sorted(ws, key=lambda t: (round(t[0] / 4), t[1][0])):
+                lines.setdefault(round(y / 4), []).append(w[4])
+            return " ".join(" ".join(v) for _, v in sorted(lines.items())).strip()
+        sn = join([(y, w) for y, w in main if w[0] < 40])
+        desc, unit = join(col(40, 165)), join(col(165, 225))
+        qty, price = _num(join(col(225, 285))), _num(join(col(285, 360)))
+        ship = join(col(430, 700))
+        rw = next(((y, w) for y, w in blk if w[4] == "Req.#:"), None)
+        req = ""
+        if rw:
+            req = next((w[4] for y, w in sorted(blk, key=lambda t: t[0]) if y > rw[0] and abs(w[0] - rw[1][0]) < 12 and re.fullmatch(r"\d+", w[4])), "")
+        if desc and qty is not None and sn.isdigit():
+            ship = re.sub(r",?\s*PK\s*$", "", ship).strip()
+            out["rows"].append({"desc": desc, "unit": unit, "req": req, "branch": ship, "location": "", "ship_to": ship, "qty": qty, "price": price or 0})
     return out
 
 
@@ -201,7 +262,8 @@ def build(parsed, customer_id, incl_tax):
     for r in parsed["rows"]:
         key = r["req"] or ""
         g_ = groups.setdefault(key, {"req": key, "branch": r["branch"], "location": r["location"], "ship_to": r["ship_to"], "lines": [],
-                                     "po_no": parsed.get("po_no", ""), "date": parsed.get("date", ""), "src": parsed.get("src", ""), "incl": bool(parsed.get("incl_tax"))})
+                                     "po_no": parsed.get("po_no", ""), "date": parsed.get("date", ""), "src": parsed.get("src", ""), "incl": bool(parsed.get("incl_tax")),
+                                     "bank_type": parsed.get("bank_type", "")})
         it, how = m.get(r["desc"], (None, ""))
         price_ex = erp_price(customer_id, co, it) if it else 0
         g_["lines"].append({**r, "code": it["code"] if it else "", "how": how, "item_name": it["name"] if it else "", "unit_out": (it["unit"] if it and it["unit"] else r["unit"]),
@@ -209,8 +271,8 @@ def build(parsed, customer_id, incl_tax):
     tax = float(co["default_tax_rate"] or 0) / 100 if co and co["gst_registered"] else 0.0
     for g_ in groups.values():
         g_["po_total"] = round(sum(l["qty"] * l["po_price"] for l in g_["lines"]), 2)             # as printed on the PO (prices include tax)
-        g_["erp_total"] = round(sum(l["qty"] * l["price_ex"] for l in g_["lines"]) * (1 + tax), 2)  # what the invoice will come to, with GST
-        g_["tax"] = tax
+        g_["tax"] = tax if g_["incl"] else 0.0                        # a PO that already includes tax is compared with the invoice total with GST; an exclusive PO with the amount before GST
+        g_["erp_total"] = round(sum(l["qty"] * l["price_ex"] for l in g_["lines"]) * (1 + g_["tax"]), 2)
         mb = re.match(r"\s*(\d+)", g_["branch"] or "")
         g_["branch_code"] = _branch_code(customer_id, mb.group(1) if mb else "")
         g_["deliver_to"] = (g_["ship_to"] + (f" ({g_['location']})" if g_["location"] else "")).strip()
@@ -278,7 +340,8 @@ def make():
         if not lines:
             continue
         po_amt = f.get("pototal_%d" % gi, "").strip()
-        iid = make_invoice(cid, None, f"From PO {f.get('po_no_%d' % gi, '')}" + (f". Amount on the PO: {po_amt}" if po_amt else ""), lines)
+        btype = f.get("btype_%d" % gi, "").strip()
+        iid = make_invoice(cid, None, f"From PO {f.get('po_no_%d' % gi, '')}" + (f" ({btype} branch)" if btype else "") + (f". Amount on the PO: {po_amt}" if po_amt else ""), lines)
         x("UPDATE invoices SET po_no = ?, ref_no = ?, branch_code = ?, deliver_to = ? WHERE id = ?",
           (f.get("po_no_%d" % gi, "").strip(), f.get("req_%d" % gi, "").strip(), f.get("bc_%d" % gi, "").strip(), f.get("to_%d" % gi, "").strip(), iid))
         made.append(iid)
