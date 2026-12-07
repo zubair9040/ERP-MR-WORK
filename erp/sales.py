@@ -190,6 +190,21 @@ def customer_prices_import(cid):
 def customer_prices(cid):
     """This customer's own price for each item (GST firms). Saved automatically from invoices; edit or delete here."""
     c = get_customer(cid)
+    if request.method == "POST" and request.form.get("do") in ("remove", "remove_items"):
+        ids = [int(v) for v in request.form.getlist("iid") if v.isdigit()]
+        if not ids:
+            flash("Tick the items first.", "err")
+        elif request.form["do"] == "remove":
+            for iid_ in ids:
+                x("DELETE FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, iid_))
+            commit()
+            flash(f"{len(ids)} price(s) removed from {c['name']}. The items stay in the item list.", "ok")
+        else:
+            staff_only()
+            gone, kept = _delete_items(ids)
+            commit()
+            flash(f"{gone} item(s) deleted from the item list." + (f" {kept} were already used on bills, so they were made inactive instead." if kept else ""), "ok")
+        return redirect(url_for("sales.customer_prices", cid=cid, **({"show": request.form["show"]} if request.form.get("show") else {})))
     if request.method == "POST":
         for key, val in request.form.items():
             if key.startswith("p_") and key[2:].isdigit():
@@ -219,9 +234,15 @@ def customer_prices(cid):
         commit()
         flash("Prices saved.", "ok")
         return redirect(url_for("sales.customer_prices", cid=cid))
-    rows = q("""SELECT i.id, i.code, i.name, i.price AS catalogue, p.price, p.updated_at FROM customer_prices p JOIN items i ON i.id = p.item_id
-                WHERE p.customer_id = ? ORDER BY i.code, i.name""", (cid,))
-    return render_template("customer_prices.html", c=c, rows=rows)
+    show = request.args.get("show", "")
+    if show == "all":           # every item of the list, with this customer's price (blank = none): tick the unwanted / 0-price ones and delete
+        rows = q("""SELECT i.id, i.code, i.name, i.price AS catalogue, p.price, p.updated_at FROM items i
+                    LEFT JOIN customer_prices p ON p.item_id = i.id AND p.customer_id = ?
+                    WHERE i.kind = 'item' AND i.active = 1 ORDER BY i.code, i.name""", (cid,))
+    else:
+        rows = q("""SELECT i.id, i.code, i.name, i.price AS catalogue, p.price, p.updated_at FROM customer_prices p JOIN items i ON i.id = p.item_id
+                    WHERE p.customer_id = ? ORDER BY i.code, i.name""", (cid,))
+    return render_template("customer_prices.html", c=c, rows=rows, show=show)
 
 
 @bp.route("/customers/<int:cid>")
@@ -494,6 +515,22 @@ def _item_company(f):
     return int(v) if v.isdigit() and q("SELECT 1 FROM companies WHERE id = ?", (int(v),)) else None
 
 
+def _delete_items(ids):
+    """Delete the items; one already used on a bill / document is made inactive instead. Returns (deleted, made inactive)."""
+    gone = kept = 0
+    for iid in ids:
+        used = any(q(f"SELECT 1 FROM {t} WHERE item_id = ? LIMIT 1", (iid,)) for t in ("invoice_lines", "purchase_lines", "wh_lines", "order_lines", "quote_lines"))
+        if used:
+            x("UPDATE items SET active = 0 WHERE id = ?", (iid,))
+            kept += 1
+        else:
+            x("DELETE FROM customer_prices WHERE item_id = ?", (iid,))
+            x("DELETE FROM item_company_prices WHERE item_id = ?", (iid,))
+            x("DELETE FROM items WHERE id = ?", (iid,))
+            gone += 1
+    return gone, kept
+
+
 @bp.route("/items/delete", methods=["POST"])
 def items_delete():
     """Delete the ticked items, or every item of one company (or all items). An item already used on a bill / document is switched to inactive instead."""
@@ -517,17 +554,7 @@ def items_delete():
     if not ids:
         flash("Tick the items first.", "err")
         return redirect(url_for("sales.items"))
-    gone = kept = 0
-    for iid in ids:
-        used = any(q(f"SELECT 1 FROM {t} WHERE item_id = ? LIMIT 1", (iid,)) for t in ("invoice_lines", "purchase_lines", "wh_lines", "order_lines", "quote_lines"))
-        if used:
-            x("UPDATE items SET active = 0 WHERE id = ?", (iid,))
-            kept += 1
-        else:
-            x("DELETE FROM customer_prices WHERE item_id = ?", (iid,))
-            x("DELETE FROM item_company_prices WHERE item_id = ?", (iid,))
-            x("DELETE FROM items WHERE id = ?", (iid,))
-            gone += 1
+    gone, kept = _delete_items(ids)
     commit()
     flash(f"{gone} item(s) deleted." + (f" {kept} item(s) were already used on bills or documents, so they were made inactive instead (they stay in old bills)." if kept else ""), "ok")
     return redirect(url_for("sales.items"))

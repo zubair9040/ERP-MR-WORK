@@ -1297,3 +1297,23 @@ def test_branch_type_filter_guard_and_summary(app):
     assert "different branch types" in r.text
     r = admin.post("/invoices/print", data={"what": "summary", "inv": [ids[0], ids[2]], "_csrf": _tok(admin, "/invoices")})
     assert r.status_code == 200 and r.data[:4] == b"%PDF"
+
+
+def test_customer_prices_tick_and_remove(app):
+    from erp.db import q, x, commit
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = q("SELECT id FROM customers LIMIT 1")[0]["id"]
+        x("INSERT INTO items (code, name, unit, price, kind) VALUES ('ZZ-T1','Zero one','pcs',0,'item')")
+        iid = q("SELECT id FROM items WHERE code='ZZ-T1'")[0]["id"]
+        x("INSERT INTO customer_prices (customer_id, item_id, price) VALUES (?,?,500)", (cid, iid))
+        commit()
+    url = f"/customers/{cid}/prices"
+    assert "ZZ-T1" in admin.get(url + "?show=all").text
+    admin.post(url, data={"do": "remove", "iid": iid, "_csrf": _tok(admin, url)})
+    with app.app_context():
+        assert not q("SELECT 1 FROM customer_prices WHERE customer_id=? AND item_id=?", (cid, iid))
+        assert q("SELECT 1 FROM items WHERE id=?", (iid,))
+    admin.post(url, data={"do": "remove_items", "iid": iid, "_csrf": _tok(admin, url)})
+    with app.app_context():
+        assert not q("SELECT 1 FROM items WHERE id=?", (iid,))
