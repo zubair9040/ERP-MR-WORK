@@ -6,8 +6,7 @@
 <div class="card" style="margin-bottom:12px">
   <h3 style="margin:0 0 6px">{{ cname }} · PO {{ p.po_no or '(type the PO number below)' }} {% if p.date %}<span class="muted" style="font-weight:400">· dated {{ p.date }}</span>{% endif %}</h3>
   <p class="muted" style="margin:0">{{ groups|length }} invoice{{ 's' if groups|length != 1 }} will be made{% if groups|length > 1 %} — one for each REQ number in the PO{% endif %}.
-    {% if incl and gst %}The PO prices <b>include GST</b>, so the invoice price is the PO price ÷ 1.18 and the GST is added again on the invoice: the invoice total matches the PO.{% endif %}
-    Lines with no item code were not found in your item list: they are printed with the PO's own words. Untick a line to leave it out.</p>
+    <b>Prices come from your ERP price list</b> (the customer's own price, else the company / item price), not from the PO. Lines with no item code were not found in your item list: type the item code, or the price yourself. Untick a line to leave it out.</p>
 </div>
 {% for g in groups %}{% set gi = loop.index0 %}
 <div class="card" style="margin-bottom:14px">
@@ -19,7 +18,7 @@
   </div>
   <input type="hidden" name="nlines_{{ gi }}" value="{{ g.lines|length }}">
   <div class="tablewrap"><table>
-    <tr><th></th><th>#</th><th>Item in the PO</th><th>Item code</th><th>Unit</th><th class="n">Qty</th><th class="n">Price each (excl. GST)</th><th class="n">Amount</th><th></th></tr>
+    <tr><th></th><th>#</th><th>Item in the PO</th><th>Item code</th><th>Unit</th><th class="n">Qty</th><th class="n">Price each (ERP list)</th><th class="n">Amount</th><th></th></tr>
     {% for l in g.lines %}{% set li = loop.index0 %}<tr>
       <td><input type="checkbox" name="on_{{ gi }}_{{ li }}" checked></td><td>{{ loop.index }}</td>
       <td>{{ l.desc }}<input type="hidden" name="desc_{{ gi }}_{{ li }}" value="{{ l.desc }}"></td>
@@ -28,7 +27,7 @@
       <td class="n"><input name="qty_{{ gi }}_{{ li }}" value="{{ '%g'|format(l.qty) }}" style="width:70px;text-align:right"></td>
       <td class="n"><input name="price_{{ gi }}_{{ li }}" value="{{ '%.4f'|format(l.price_ex)|replace('.0000','') }}" style="width:100px;text-align:right"></td>
       <td class="n">{{ '{:,.2f}'.format(l.qty * l.price_ex) }}</td>
-      <td>{% if l.how == 'close' %}<span class="tag">check match</span>{% elif not l.code %}<span class="tag">not in item list</span>{% endif %}{% if l.cat_price is not none and (l.cat_price - l.price_ex)|abs > 0.5 %} <span class="muted" style="font-size:12px">your list price {{ '{:,.2f}'.format(l.cat_price) }}</span>{% endif %}</td>
+      <td>{% if l.how == 'close' %}<span class="tag">check match</span>{% elif not l.code %}<span class="tag">not in item list</span>{% endif %}{% if l.po_price %} <span class="muted" style="font-size:12px">PO price {{ '{:,.2f}'.format(l.po_price) }} (not used)</span>{% endif %}</td>
     </tr>{% endfor %}
   </table></div>
 </div>

@@ -168,19 +168,32 @@ def match_items(descs, company_id):
     return out
 
 
+def erp_price(customer_id, co, item):
+    """The price saved in the ERP: this customer's own price (where the company prices per customer), else the company's price, else the item's price. In rupees."""
+    from .companies import price_mode
+    if price_mode(co) == "customer":
+        r = q("SELECT price FROM customer_prices WHERE customer_id = ? AND item_id = ?", (customer_id, item["id"]), one=True)
+        if r and r["price"]:
+            return r["price"] / 100
+    if co:
+        r = q("SELECT price FROM item_company_prices WHERE company_id = ? AND item_id = ?", (co["id"], item["id"]), one=True)
+        if r and r["price"]:
+            return r["price"] / 100
+    return (item["price"] or 0) / 100
+
+
 def build(parsed, customer_id, incl_tax):
+    """The prices always come from the ERP's saved lists, never from the PO."""
     co = get_company(customer_company(customer_id))
-    rate = float(co["default_tax_rate"] or 0) / 100 if co and co["gst_registered"] else 0.0
-    ded = rate if (incl_tax and rate) else 0.0
     m = match_items({r["desc"] for r in parsed["rows"]}, co["id"] if co else None)
     groups = {}
     for r in parsed["rows"]:
         key = r["req"] or ""
         g_ = groups.setdefault(key, {"req": key, "branch": r["branch"], "location": r["location"], "ship_to": r["ship_to"], "lines": []})
         it, how = m.get(r["desc"], (None, ""))
-        price_ex = r["price"] / (1 + ded) if r["price"] else 0
+        price_ex = erp_price(customer_id, co, it) if it else 0
         g_["lines"].append({**r, "code": it["code"] if it else "", "how": how, "item_name": it["name"] if it else "", "unit_out": (it["unit"] if it and it["unit"] else r["unit"]),
-                            "price_ex": round(price_ex, 4), "cat_price": (it["price"] / 100) if it else None})
+                            "price_ex": round(price_ex, 4), "po_price": r["price"]})
     for g_ in groups.values():
         mb = re.match(r"\s*(\d+)", g_["branch"] or "")
         g_["branch_code"] = mb.group(1) if mb else ""

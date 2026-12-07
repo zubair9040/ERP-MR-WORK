@@ -1241,3 +1241,18 @@ def test_po_pdf_with_two_request_numbers_makes_two_invoices_and_excel_po_is_read
     with app.app_context():
         rows = q("SELECT ref_no, po_no, branch_code, subtotal FROM invoices WHERE po_no = 'PO-BI-09999' ORDER BY id")
         assert [r["ref_no"] for r in rows] == ["PR-BI-00001", "PR-BI-00002"] and rows[0]["subtotal"] == 20000 and rows[1]["branch_code"] == "300"
+
+
+def test_po_upload_takes_prices_from_the_erp_list_not_from_the_po(app):
+    from erp.companies import customer_company, get_company
+    from erp.db import commit, q, x
+    from erp.poread import build, erp_price
+    with app.app_context():
+        cid = q("SELECT id FROM customers WHERE active = 1 LIMIT 1", one=True)["id"]
+        co = get_company(customer_company(cid))
+        iid = x("INSERT INTO items (code, name, price) VALUES ('POPX', 'PO price test item', 17500)")
+        commit()
+        it = q("SELECT * FROM items WHERE id = ?", (iid,), one=True)
+        assert erp_price(cid, co, it) == 175.0
+        g = build({"rows": [{"desc": "PO price test item", "unit": "Each", "req": "", "branch": "", "location": "", "ship_to": "", "qty": 2, "price": 999.0}]}, cid, True)
+        assert g[0]["lines"][0]["price_ex"] == 175.0 and g[0]["lines"][0]["po_price"] == 999.0
