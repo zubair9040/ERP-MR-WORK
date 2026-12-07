@@ -1229,18 +1229,18 @@ def test_po_pdf_with_two_request_numbers_makes_two_invoices_and_excel_po_is_read
     assert len(groups) == 2 and groups[0]["branch_code"] == "275" and groups[1]["req"] == "PR-BI-00002"
     admin = _client(app, "admin", "admin12345")
     t0 = re_.search(r'name="_csrf" value="([^"]+)"', admin.get("/po-read/").text).group(1)
-    page = admin.post("/po-read/", data={"_csrf": t0, "customer_id": str(cid), "file": (io.BytesIO(_po_pdf([("Stapler No10", "PR-BI-00001", "275 - Sales East", "1077", 5, "118.00"), ("Binder Clip", "PR-BI-00002", "300 - Sales West", "2020", 12, "236.00")])), "po.pdf")},
+    page = admin.post("/po-read/", data={"_csrf": t0, "customer_id": str(cid), "files": [(io.BytesIO(_po_pdf([("Stapler No10", "PR-BI-00001", "0275 - Sales East", "1077", 5, "118.00"), ("Binder Clip", "PR-BI-00002", "300 - Sales West", "2020", 12, "236.00")])), "po.pdf"), (io.BytesIO(_po_pdf([("Pen", "PR-BI-00003", "0410 - North", "3030", 1, "50.00")])), "po2.pdf")]},
                       content_type="multipart/form-data").text
-    assert "2 invoices will be made" in page
+    assert "3 invoices will be made" in page and "0275" in page and "0410" in page
     tok = re_.search(r'name="_csrf" value="([^"]+)"', page).group(1)
-    data = {"_csrf": tok, "customer_id": str(cid), "ngroups": "2"}
-    for gi, (req, bc) in enumerate([("PR-BI-00001", "275"), ("PR-BI-00002", "300")]):
+    data = {"_csrf": tok, "customer_id": str(cid), "ngroups": "3"}
+    for gi, (req, bc) in enumerate([("PR-BI-00001", "0275"), ("PR-BI-00002", "300"), ("PR-BI-00003", "0410")]):
         data.update({f"po_no_{gi}": "PO-BI-09999", f"req_{gi}": req, f"bc_{gi}": bc, f"to_{gi}": "SHIP", f"nlines_{gi}": "1", f"on_{gi}_0": "on", f"desc_{gi}_0": "Some goods",
                      f"code_{gi}_0": "", f"unit_{gi}_0": "Each", f"qty_{gi}_0": "2", f"price_{gi}_0": "100"})
     admin.post("/po-read/make", data=data)
     with app.app_context():
         rows = q("SELECT ref_no, po_no, branch_code, subtotal FROM invoices WHERE po_no = 'PO-BI-09999' ORDER BY id")
-        assert [r["ref_no"] for r in rows] == ["PR-BI-00001", "PR-BI-00002"] and rows[0]["subtotal"] == 20000 and rows[1]["branch_code"] == "300"
+        assert [r["ref_no"] for r in rows] == ["PR-BI-00001", "PR-BI-00002", "PR-BI-00003"] and rows[0]["subtotal"] == 20000 and rows[0]["branch_code"] == "0275" and rows[2]["branch_code"] == "0410"
 
 
 def test_po_upload_takes_prices_from_the_erp_list_not_from_the_po(app):

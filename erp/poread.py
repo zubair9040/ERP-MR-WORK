@@ -182,6 +182,17 @@ def erp_price(customer_id, co, item):
     return (item["price"] or 0) / 100
 
 
+def _branch_code(customer_id, code):
+    """The branch code exactly as written (0275 stays 0275). If the customer already has this branch saved, its stored spelling is used."""
+    if not code:
+        return ""
+    for b in q("SELECT code FROM customer_branches WHERE customer_id = ? AND code != ''", (customer_id,)):
+        sc = b["code"].strip()
+        if sc.lstrip("0") == code.lstrip("0") and len(sc) > len(code):      # the PO shows 275 but the branch is saved as 0275
+            return sc
+    return code
+
+
 def build(parsed, customer_id, incl_tax):
     """The prices always come from the ERP's saved lists, never from the PO."""
     co = get_company(customer_company(customer_id))
@@ -189,7 +200,8 @@ def build(parsed, customer_id, incl_tax):
     groups = {}
     for r in parsed["rows"]:
         key = r["req"] or ""
-        g_ = groups.setdefault(key, {"req": key, "branch": r["branch"], "location": r["location"], "ship_to": r["ship_to"], "lines": []})
+        g_ = groups.setdefault(key, {"req": key, "branch": r["branch"], "location": r["location"], "ship_to": r["ship_to"], "lines": [],
+                                     "po_no": parsed.get("po_no", ""), "date": parsed.get("date", ""), "src": parsed.get("src", ""), "incl": bool(parsed.get("incl_tax"))})
         it, how = m.get(r["desc"], (None, ""))
         price_ex = erp_price(customer_id, co, it) if it else 0
         g_["lines"].append({**r, "code": it["code"] if it else "", "how": how, "item_name": it["name"] if it else "", "unit_out": (it["unit"] if it and it["unit"] else r["unit"]),
@@ -200,7 +212,7 @@ def build(parsed, customer_id, incl_tax):
         g_["erp_total"] = round(sum(l["qty"] * l["price_ex"] for l in g_["lines"]) * (1 + tax), 2)  # what the invoice will come to, with GST
         g_["tax"] = tax
         mb = re.match(r"\s*(\d+)", g_["branch"] or "")
-        g_["branch_code"] = mb.group(1) if mb else ""
+        g_["branch_code"] = _branch_code(customer_id, mb.group(1) if mb else "")
         g_["deliver_to"] = (g_["ship_to"] + (f" ({g_['location']})" if g_["location"] else "")).strip()
     return list(groups.values())
 
@@ -211,26 +223,33 @@ def index():
     w, a = rep_filter()
     custs = q(f"SELECT c.id, c.name FROM customers c WHERE c.active = 1 {w} ORDER BY c.name COLLATE NOCASE", a)
     if request.method == "POST":
-        f = request.files.get("file")
+        files = [f for f in request.files.getlist("files") if f and f.filename]
         cid = request.form.get("customer_id", type=int)
-        if not f or not f.filename or not cid:
-            flash("Choose the customer and the PO file.", "err")
+        if not files or not cid:
+            flash("Choose the customer and the PO file(s).", "err")
             return render_template("poread/index.html", custs=custs, cid=cid)
         check_customer_access(cid)
-        data = f.read()
-        try:
-            parsed = read_pdf(data) if f.filename.lower().endswith(".pdf") else read_xlsx(data)
-        except Exception as e:  # noqa: BLE001 - show the problem instead of a server error
-            flash(f"Could not read that file: {e}", "err")
+        groups, problems = [], []
+        for f in files:
+            try:
+                parsed = read_pdf(f.read()) if f.filename.lower().endswith(".pdf") else read_xlsx(f.read())
+            except Exception as e:  # noqa: BLE001 - tell which file is bad, keep the others
+                problems.append(f"{f.filename}: could not be read ({e})")
+                continue
+            parsed["src"] = f.filename
+            if not parsed["rows"]:
+                problems.append(f"{f.filename}: no items with a quantity were found")
+                continue
+            if not parsed["po_no"]:
+                parsed["po_no"] = re.sub(r"\.[A-Za-z]+$", "", f.filename)         # an Excel order sheet has no PO number inside: its file name is offered, change it if needed
+            groups += build(parsed, cid, bool(parsed["incl_tax"]))
+        for pr in problems:
+            flash(pr, "err")
+        if not groups:
             return render_template("poread/index.html", custs=custs, cid=cid)
-        if not parsed["rows"]:
-            flash("No items with a quantity were found in that file.", "err")
-            return render_template("poread/index.html", custs=custs, cid=cid)
-        incl = bool(parsed["incl_tax"])
-        groups = build(parsed, cid, incl)
         co = get_company(customer_company(cid))
-        return render_template("poread/preview.html", p=parsed, groups=groups, cid=cid, cname=next((c["name"] for c in custs if c["id"] == cid), ""),
-                               incl=incl, gst=bool(co and co["gst_registered"]), is_pdf=f.filename.lower().endswith(".pdf"), cur=settings().get("currency", "Rs"))
+        return render_template("poread/preview.html", groups=groups, nfiles=len(files), cid=cid, cname=next((c["name"] for c in custs if c["id"] == cid), ""),
+                               gst=bool(co and co["gst_registered"]), cur=settings().get("currency", "Rs"))
     return render_template("poread/index.html", custs=custs, cid=request.args.get("customer_id", type=int))
 
 
