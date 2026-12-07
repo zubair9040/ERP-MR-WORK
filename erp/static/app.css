@@ -1,6 +1,6 @@
 /* ============ Design tokens ============ */
 :root, [data-theme="nova"] {
-  --font: "Inter", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  --font: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
   --bg: #f4f5fa; --card: #ffffff; --ink: #0f172a; --ink2: #334155; --muted: #64748b; --line: #e7e9f2; --line2: #d7dbe7;
   --accent: #6366f1; --accent-2: #8b5cf6; --accent-ink: #ffffff; --accent-soft: #eef0ff; --accent-line: #c7cbff;
   --ok: #10b981; --ok-soft: #e7f8f1; --ok-ink: #047857;
