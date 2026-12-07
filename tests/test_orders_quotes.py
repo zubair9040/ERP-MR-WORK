@@ -930,7 +930,7 @@ def test_items_export_edit_and_import_back_and_brand_is_not_printed(app):
     wb = openpyxl.load_workbook(io.BytesIO(r.data))
     ws = wb["price"]
     head = [c.value for c in ws[1]]
-    for col in ("Item code", "Item", "Description (printed on invoice)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Rates GST exclusive"):
+    for col in ("Item code", "Item", "DC name (printed on the DC)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Rates GST exclusive"):
         assert col in head
     row = next(rw for rw in ws.iter_rows(min_row=2) if rw[0].value == "RT1")
     row[head.index("Rates GST exclusive")].value = 123.4567

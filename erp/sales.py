@@ -1362,7 +1362,7 @@ def invoice_import_lines():
     return jsonify(rows=out, unknown=unknown[:20])
 
 
-ITEM_SHEET_HEAD = ["Item code", "Item", "Description (printed on invoice)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive", "DC name (printed on the DC)"]
+ITEM_SHEET_HEAD = ["Item code", "Item", "DC name (printed on the DC)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive"]
 
 
 def _items_workbook(rows, cust_rows):
@@ -1379,13 +1379,13 @@ def _items_workbook(rows, cust_rows):
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
 
     def line(it, cust, price):
-        return [it["code"], it["name"], it["description"] or "", it["brand"] or "", it["hbl_code"] or "", it["category"] or "", it["grp"] or "", it["unit"] or "", cust,
-                round((price or 0) / 100, 4), (it["dc_name"] if "dc_name" in it.keys() else "") or ""]
+        return [it["code"], it["name"], (it["dc_name"] if "dc_name" in it.keys() else "") or "", it["brand"] or "", it["hbl_code"] or "", it["category"] or "", it["grp"] or "", it["unit"] or "", cust,
+                round((price or 0) / 100, 4)]
     for it in rows:
         ws.append(line(it, "", it["price"]))
     for it, cust, price in cust_rows:
         ws.append(line(it, cust, price))
-    for col, w in zip("ABCDEFGHIJK", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20, 30)):
+    for col, w in zip("ABCDEFGHIJ", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = ws.dimensions
@@ -1394,7 +1394,7 @@ def _items_workbook(rows, cust_rows):
               "The same item can appear many times, once for every customer who has a different price. When you choose a customer on an invoice only that customer's price is used.",
               "Change anything, then load the file with Items > Import from Excel and tick 'Update records that already exist'. The customer name must match a customer in the system.",
               "'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals.",
-              "Description is printed on invoices and DCs (empty = the item name is printed). Brand is only for your record and is never printed.",
+              "The invoice prints the Item name. The DC prints the DC name next to it (empty = the item name is printed). Brand is only for your record and is never printed.",
               "Cost code = the code printed as EXP CODE on HBL memos (leave empty if there is none). Category: Stationery item, Hygiene product, Note binding or Paper.",
               "Never change the Item code of a row you want to update. Columns you delete from the file are simply not changed."):
         note.append([t])

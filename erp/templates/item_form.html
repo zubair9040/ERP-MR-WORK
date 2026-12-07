@@ -15,7 +15,6 @@
     <datalist id="grplist">{% for g_ in groups %}<option value="{{ g_ }}">{% endfor %}</datalist>
     <label>Belongs to company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (it.company_id if it else (cur_co or ''))) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>
     <label title="Printed on the delivery challan instead of the description. Leave empty to print the invoice description.">Name printed on the DC (item name only)<input name="dc_name" value="{{ v('dc_name') }}" placeholder="e.g. Binder Clip 19mm"></label>
-    <label class="wide">Description (printed on invoice; leave empty to print the name)<input name="description" value="{{ v('description') }}"></label>
     <label class="wide">Brand (for your record only: never printed on invoices or DCs)<input name="brand" value="{{ v('brand') }}"></label>
     <label class="for-item">U/M (Box, Doz, Pcs…)<input name="unit" value="{{ v('unit') }}"></label>
     <label class="for-item">Sale price per piece<input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}"></label>

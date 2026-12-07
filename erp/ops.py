@@ -25,7 +25,7 @@ def item_data(price_field="price"):
     for i in rows:
         st = lv.get(i["id"])
         cost = st["avg_cost"] if st else i["opening_cost"]
-        out.append({"id": i["id"], "code": (i["code"] or i["name"]).upper(), "name": i["name"], "desc": i["description"] or i["name"],
+        out.append({"id": i["id"], "code": (i["code"] or i["name"]).upper(), "name": i["name"], "desc": i["name"],
                     "unit": i["unit"] or "", "price": plain(i["price"]), "cost": plain(cost or 0),
                     "stock": (f"{st['on_hand']:g}" if st else "")})
     return out
