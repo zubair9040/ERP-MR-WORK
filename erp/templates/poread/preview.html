@@ -16,7 +16,12 @@
     <label>Branch code<input name="bc_{{ gi }}" value="{{ g.branch_code }}" style="width:100px"></label>
     <label>Deliver to<input name="to_{{ gi }}" value="{{ g.deliver_to }}" style="min-width:260px"></label>
   </div>
-  <input type="hidden" name="nlines_{{ gi }}" value="{{ g.lines|length }}">
+  <input type="hidden" name="nlines_{{ gi }}" value="{{ g.lines|length }}"><input type="hidden" name="pototal_{{ gi }}" value="{{ '{:,.2f}'.format(g.po_total) }}">
+  <div class="potot" data-tax="{{ g.tax }}" data-po="{{ g.po_total }}" style="margin:0 0 8px;display:flex;gap:22px;flex-wrap:wrap;align-items:baseline">
+    <span>Amount on the PO{% if incl %} (incl. tax){% endif %}: <b>{{ cur }} {{ '{:,.2f}'.format(g.po_total) }}</b></span>
+    <span>This invoice with GST: <b class="erp">{{ cur }} {{ '{:,.2f}'.format(g.erp_total) }}</b></span>
+    <span class="diff" style="font-weight:700"></span>
+    <span class="muted" style="font-size:12.5px">Check this against the physical PO copy.</span></div>
   <div class="tablewrap"><table>
     <tr><th></th><th>#</th><th>Item in the PO</th><th>Item code</th><th>Unit</th><th class="n">Qty</th><th class="n">Price each (ERP list)</th><th class="n">Amount</th><th></th></tr>
     {% for l in g.lines %}{% set li = loop.index0 %}<tr>
@@ -32,6 +37,27 @@
   </table></div>
 </div>
 {% endfor %}
+<script>
+(function () {
+  const f = n => n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  document.querySelectorAll('.potot').forEach(box => {
+    const card = box.closest('.card'), tax = parseFloat(box.dataset.tax) || 0, po = parseFloat(box.dataset.po) || 0;
+    const calc = () => {
+      let s = 0;
+      card.querySelectorAll('tbody tr, table tr').forEach(tr => {
+        const on = tr.querySelector('input[type=checkbox]'), q = tr.querySelector('[name^=qty_]'), p = tr.querySelector('[name^=price_]');
+        if (on && q && p && on.checked) s += (parseFloat(q.value) || 0) * (parseFloat(p.value) || 0);
+      });
+      const t = s * (1 + tax), d = t - po;
+      box.querySelector('.erp').textContent = '{{ cur }} ' + f(t);
+      const e = box.querySelector('.diff');
+      e.textContent = Math.abs(d) < 0.5 ? '✓ matches the PO' : 'Difference ' + (d > 0 ? '+' : '') + f(d) + ' (ERP list price vs PO price)';
+      e.style.color = Math.abs(d) < 0.5 ? '#15803d' : '#b45309';
+    };
+    card.addEventListener('input', calc); card.addEventListener('change', calc); calc();
+  });
+})();
+</script>
 <button class="btn">Make {{ groups|length }} invoice{{ 's' if groups|length != 1 }}</button> <a class="btn light" href="{{ url_for('poread.index', customer_id=cid) }}">Back</a>
 </form>
 {% endblock %}

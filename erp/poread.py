@@ -194,7 +194,11 @@ def build(parsed, customer_id, incl_tax):
         price_ex = erp_price(customer_id, co, it) if it else 0
         g_["lines"].append({**r, "code": it["code"] if it else "", "how": how, "item_name": it["name"] if it else "", "unit_out": (it["unit"] if it and it["unit"] else r["unit"]),
                             "price_ex": round(price_ex, 4), "po_price": r["price"]})
+    tax = float(co["default_tax_rate"] or 0) / 100 if co and co["gst_registered"] else 0.0
     for g_ in groups.values():
+        g_["po_total"] = round(sum(l["qty"] * l["po_price"] for l in g_["lines"]), 2)             # as printed on the PO (prices include tax)
+        g_["erp_total"] = round(sum(l["qty"] * l["price_ex"] for l in g_["lines"]) * (1 + tax), 2)  # what the invoice will come to, with GST
+        g_["tax"] = tax
         mb = re.match(r"\s*(\d+)", g_["branch"] or "")
         g_["branch_code"] = mb.group(1) if mb else ""
         g_["deliver_to"] = (g_["ship_to"] + (f" ({g_['location']})" if g_["location"] else "")).strip()
@@ -254,7 +258,8 @@ def make():
                           "unit": f.get(f"unit_{gi}_{li}", "").strip(), "qty": qty, "rate": rate, "amount": round(qty * rate), "ctn_qty": ""})
         if not lines:
             continue
-        iid = make_invoice(cid, None, f"From PO {f.get('po_no_%d' % gi, '')}", lines)
+        po_amt = f.get("pototal_%d" % gi, "").strip()
+        iid = make_invoice(cid, None, f"From PO {f.get('po_no_%d' % gi, '')}" + (f". Amount on the PO: {po_amt}" if po_amt else ""), lines)
         x("UPDATE invoices SET po_no = ?, ref_no = ?, branch_code = ?, deliver_to = ? WHERE id = ?",
           (f.get("po_no_%d" % gi, "").strip(), f.get("req_%d" % gi, "").strip(), f.get("bc_%d" % gi, "").strip(), f.get("to_%d" % gi, "").strip(), iid))
         made.append(iid)
