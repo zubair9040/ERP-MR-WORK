@@ -1193,3 +1193,51 @@ def test_items_import_uses_the_item_column_as_the_full_name_not_the_code(app):
     with app.app_context():
         r = parse_items_excl(rows)[0]
     assert r["code"] == "ATT" and r["name"] == "Attendance Register 200 pages, hard cover" and r["dc_name"] == "Attendance Register"
+
+
+def _po_pdf(rows):
+    """A purchase-order PDF laid out like BankIslami's: header, a table with REQ numbers per row, then Total."""
+    import pymupdf
+    d = pymupdf.open()
+    pg = d.new_page(width=595, height=842)
+    for t, x_, y_ in [("Order", 330, 120), ("No:", 352, 120), ("PO-BI-09999", 400, 120), ("Dated:", 330, 135), ("06-12-2026", 400, 135),
+                      ("S.", 21, 372), ("No", 20, 381), ("Description", 65, 376), ("Unit", 146, 376), ("Prepared", 180, 376), ("Number", 235, 381), ("Branch/Dept", 281, 372),
+                      ("Location", 343, 372), ("Ship", 396, 372), ("Qty", 448, 376), ("Price", 477, 362), ("(Inclusive", 474, 381), ("Total", 527, 367), ("(Inclusive", 527, 376),
+                      ("of", 480, 391), ("Tax)", 489, 391)]:
+        pg.insert_text((x_, y_ + 8), t, fontsize=8)
+    y = 414
+    for n, (desc, req, branch, loc, qty, price) in enumerate(rows, 1):
+        for t, x_, dy in [(str(n), 23, 0), (desc, 43, 0), ("Each", 144, 0), (req[:6], 238, 0), (req[6:], 239, 9), (branch, 280, 0), (loc, 351, 0), ("SHIP", 388, 0), (str(qty), 450, 0), (price, 488, 0), ("999", 557, 0)]:
+            pg.insert_text((x_, y + dy + 8), t, fontsize=8)
+        y += 50
+    pg.insert_text((490, y + 8), "Total:", fontsize=8)
+    return d.tobytes()
+
+
+def test_po_pdf_with_two_request_numbers_makes_two_invoices_and_excel_po_is_read(app):
+    import io
+    import re as re_
+
+    from erp.db import q
+    from erp.poread import build, read_pdf, read_xlsx
+    parsed = read_pdf(_po_pdf([("Stapler No10", "PR-BI-00001", "275 - Sales East", "1077", 5, "118.00"), ("Binder Clip", "PR-BI-00002", "300 - Sales West", "2020", 12, "236.00")]))
+    assert parsed["po_no"] == "PO-BI-09999" and len(parsed["rows"]) == 2
+    assert [r["req"] for r in parsed["rows"]] == ["PR-BI-00001", "PR-BI-00002"] and parsed["rows"][1]["qty"] == 12 and parsed["rows"][1]["price"] == 236.0
+    with app.app_context():
+        cid = q("SELECT id FROM customers WHERE active = 1 LIMIT 1", one=True)["id"]
+        groups = build(parsed, cid, False)
+    assert len(groups) == 2 and groups[0]["branch_code"] == "275" and groups[1]["req"] == "PR-BI-00002"
+    admin = _client(app, "admin", "admin12345")
+    t0 = re_.search(r'name="_csrf" value="([^"]+)"', admin.get("/po-read/").text).group(1)
+    page = admin.post("/po-read/", data={"_csrf": t0, "customer_id": str(cid), "file": (io.BytesIO(_po_pdf([("Stapler No10", "PR-BI-00001", "275 - Sales East", "1077", 5, "118.00"), ("Binder Clip", "PR-BI-00002", "300 - Sales West", "2020", 12, "236.00")])), "po.pdf")},
+                      content_type="multipart/form-data").text
+    assert "2 invoices will be made" in page
+    tok = re_.search(r'name="_csrf" value="([^"]+)"', page).group(1)
+    data = {"_csrf": tok, "customer_id": str(cid), "ngroups": "2"}
+    for gi, (req, bc) in enumerate([("PR-BI-00001", "275"), ("PR-BI-00002", "300")]):
+        data.update({f"po_no_{gi}": "PO-BI-09999", f"req_{gi}": req, f"bc_{gi}": bc, f"to_{gi}": "SHIP", f"nlines_{gi}": "1", f"on_{gi}_0": "on", f"desc_{gi}_0": "Some goods",
+                     f"code_{gi}_0": "", f"unit_{gi}_0": "Each", f"qty_{gi}_0": "2", f"price_{gi}_0": "100"})
+    admin.post("/po-read/make", data=data)
+    with app.app_context():
+        rows = q("SELECT ref_no, po_no, branch_code, subtotal FROM invoices WHERE po_no = 'PO-BI-09999' ORDER BY id")
+        assert [r["ref_no"] for r in rows] == ["PR-BI-00001", "PR-BI-00002"] and rows[0]["subtotal"] == 20000 and rows[1]["branch_code"] == "300"

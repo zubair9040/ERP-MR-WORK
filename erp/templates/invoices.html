@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Invoices{% endblock %}
-{% block actions %}{% if hbl %}<a class="btn" target="_blank" href="{{ url_for('hbl.app_page') }}">{{ icon('upload', 16) }} Import HBL PO (PDF)</a>{% endif %}<a class="btn grey" href="{{ url_for('reports.open_invoices') }}">{{ icon('list', 16) }} All unpaid bills</a>{% endblock %}
+{% block actions %}{% if can('invoices.create') %}<a class="btn" href="{{ url_for('poread.index') }}">{{ icon('upload', 16) }} Upload PO</a>{% endif %}{% if hbl %}<a class="btn" target="_blank" href="{{ url_for('hbl.app_page') }}">{{ icon('upload', 16) }} Import HBL PO (PDF)</a>{% endif %}<a class="btn grey" href="{{ url_for('reports.open_invoices') }}">{{ icon('list', 16) }} All unpaid bills</a>{% endblock %}
 {% block content %}
 <div class="card">
 <form class="filters">

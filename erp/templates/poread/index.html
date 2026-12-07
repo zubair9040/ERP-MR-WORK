@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Make invoices from a PO{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px">
+  <h3 style="margin-top:0">Upload a customer's PO</h3>
+  <p class="muted">Upload the PO as <b>PDF</b> or <b>Excel</b>. The ERP reads the items, quantities and prices and shows them to you first. Nothing is saved until you press <b>Make invoice</b>.
+    If a PDF has <b>more than one request (REQ) number</b>, you get <b>one invoice for each REQ number</b>, all with the same PO number.</p>
+  <form method="post" enctype="multipart/form-data">{{ csrf_field() }}
+    <label>Customer<select name="customer_id" required><option value="">— choose —</option>{% for c in custs %}<option value="{{ c.id }}" {{ 'selected' if cid == c.id }}>{{ c.name }}</option>{% endfor %}</select></label>
+    <label style="margin-top:10px">PO file (PDF or Excel)<input type="file" name="file" accept=".pdf,.xlsx,.xlsm" required></label>
+    <p><button class="btn">{{ icon('upload', 16) }} Read the PO</button></p>
+  </form>
+</div>
+{% endblock %}

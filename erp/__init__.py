@@ -218,6 +218,8 @@ def create_app(test_config=None):
     app.register_blueprint(xl_bp)
     from .approvals import bp as ap_bp
     app.register_blueprint(ap_bp)
+    from .poread import bp as poread_bp
+    app.register_blueprint(poread_bp)
     from .batch import bp as po_bp
     app.register_blueprint(po_bp)
     from .designer import bp as pd_bp
