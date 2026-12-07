@@ -208,6 +208,7 @@
     const cb = document.getElementById('courierbox');
     if (cb) cb.style.display = ['delivery_mode', 'courier', 'tracking_no'].every(n => list.includes(n)) ? 'none' : '';
   }
+  if (inv.hide && inv.hide.length) applyHidden(inv.hide);        // the company in the top bar is already known: its unused boxes are hidden before a customer is chosen
   const setText = (id, t) => { document.getElementById(id).textContent = t; };
   function loadCustomer() {
     if (!cust.value) return;

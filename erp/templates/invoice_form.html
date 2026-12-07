@@ -181,9 +181,9 @@
   history.replaceState(null, '', location.pathname); })();</script>{% endif %}
 <script id="itemdata" type="application/json">{{ item_data|tojson }}</script>
 <script id="griddata" type="application/json">{{ grid|tojson }}</script>
-<script id="invdata" type="application/json">{{ {'paid': ((inv.total - open_amt)/100 if inv else 0), 'id': inv.id if inv else None, 'multi': companies|length > 1}|tojson }}</script>
+<script id="invdata" type="application/json">{{ {'paid': ((inv.total - open_amt)/100 if inv else 0), 'id': inv.id if inv else None, 'multi': companies|length > 1, 'hide': form_hide}|tojson }}</script>
 <script src="{{ url_for('static', filename='money.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='invoice.js') }}?v=10"></script>
+<script src="{{ url_for('static', filename='invoice.js') }}?v=11"></script>
 <script>
   (function () { const m = document.getElementById('dmode'); if (!m) return;
     const show = () => document.querySelectorAll('.dmc').forEach(l => { l.style.display = m.value === 'self' ? 'none' : ''; });

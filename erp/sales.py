@@ -917,7 +917,8 @@ def _render_invoice_form(inv, grid, f):
                            reps=q("SELECT * FROM reps WHERE active = 1 ORDER BY name"), item_data=item_data,
                            vias=vias, cust_msgs=msgs, open_amt=open_amt, cls=cls, label=label, prev_id=prev_id,
                            next_id=next_id, next_number=next_invoice_number(inv["company_id"] if inv else default_company_id()), sent=sent,
-                           companies=companies(), inv_company=get_company(inv["company_id"]) if inv else None)
+                           companies=companies(), inv_company=get_company(inv["company_id"]) if inv else None,
+                           form_hide=hidden_fields(get_company(inv["company_id"]) if inv else (get_company(current_companies()[0]) if len(current_companies()) == 1 else None)))
 
 
 @bp.route("/invoices/<int:iid>/edit", methods=["GET", "POST"])
