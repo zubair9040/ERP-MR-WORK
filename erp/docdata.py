@@ -43,9 +43,9 @@ FIELDS = {
     ],
 }
 COLUMNS = {
-    "invoice": [("sn", "#"), ("qty", "QTY."), ("unit", "U/M"), ("code", "Item Code"),
+    "invoice": [("sn", "#"), ("qty", "QTY."), ("po_qty", "PO QTY."), ("unit", "U/M"), ("code", "Item Code"),
                 ("description", "Description"), ("price", "Price Each"), ("amount", "Amount")],
-    "dc": [("sn", "#"), ("description", "Description"), ("qty", "Qty"), ("unit", "U/M")],
+    "dc": [("sn", "#"), ("description", "Description"), ("po_qty", "PO Qty"), ("qty", "Qty"), ("unit", "U/M")],
     "receipt": [("bill", "Bill paid"), ("date", "Bill date"), ("bill_amount", "Bill amount"), ("paid", "Paid now"),
                 ("left", "Still due")],
 }
@@ -62,6 +62,14 @@ def _iid(l):
         return l["item_id"]
     except (KeyError, IndexError):
         return None
+
+
+def _poq(l):
+    try:
+        v = l["po_qty"]
+    except (KeyError, IndexError):
+        return ""
+    return f"{v:g}" if v not in (None, "") and l["kind"] == "item" else ""
 
 
 def dc_names(lines):
@@ -175,7 +183,7 @@ def invoice_data(s, inv, lines, customer, rep, open_amt, images, doc="invoice"):
             n += 1
             qty_total += l["qty"] or 0
         items.append({"_kind": l["kind"], "sn": str(n) if l["kind"] == "item" else "", "qty": qty_text(l), "unit": l["unit"] or "",
-                      "ctn_qty": l["ctn_qty"] or "", "code": l["code"] or "", "description": dcn.get(_iid(l)) or l["description"] or "",
+                      "ctn_qty": l["ctn_qty"] or "", "po_qty": _poq(l), "code": l["code"] or "", "description": dcn.get(_iid(l)) or l["description"] or "",
                       "price": price_text(l), "amount": fmt(l["amount"]) if l["kind"] != "subtotal" or l["amount"] else ""})
     f.update(qty_total=f"{qty_total:g}", line_count=str(n))
     paid = inv["total"] - open_amt if open_amt is not None else 0
@@ -261,7 +269,7 @@ def _cols(doc, widths, **over):
     for key, label in COLUMNS[doc]:
         if key not in widths:
             continue
-        a = "right" if key in ("price", "amount", "bill_amount", "paid", "left") else ("center" if key in ("sn", "qty", "unit", "ctn_qty") else "left")
+        a = "right" if key in ("price", "amount", "bill_amount", "paid", "left") else ("center" if key in ("sn", "qty", "po_qty", "unit", "ctn_qty") else "left")
         out.append({"key": key, "label": over.get(key, label), "w": widths[key], "align": a, "show": True})
     return out
 

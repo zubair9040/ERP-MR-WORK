@@ -353,6 +353,10 @@ class Renderer:
     # ---- items table ------------------------------------------------------------------------------
     def items_rows(self, e):
         cols = [c for c in (e.get("columns") or []) if c.get("show", True) and c.get("key") != "ctn_qty"]      # the carton column is gone from every print
+        if any(r.get("po_qty") for r in self.data.get("items") or []) and not any(c.get("key") == "po_qty" for c in (e.get("columns") or [])):
+            k = next((i for i, c in enumerate(cols) if c.get("key") == "qty"), None)          # a bill with PO quantities always shows them, even on an older saved layout
+            if k is not None:
+                cols.insert(k + 1, {"key": "po_qty", "label": "PO QTY." if any(c.get("key") == "price" for c in cols) else "PO Qty", "w": 7, "align": "center", "show": True})
         st = e.get("style") or {}
         tb = e.get("table") or {}
         hs = {**st, "bold": True, "color": tb.get("header_color") or "#ffffff", "align": "center"}

@@ -338,7 +338,7 @@
     const addCol = document.getElementById('addCol');
     if (addCol) addCol.addEventListener('change', () => {
       const f = cfg.columns.find(([k]) => k === addCol.value); if (!f) return;
-      snapshot(); e.columns.push({ key: f[0], label: f[1], w: 10, align: ['price', 'amount', 'paid', 'left', 'bill_amount'].includes(f[0]) ? 'right' : 'left', show: true });
+      snapshot(); e.columns.push({ key: f[0], label: f[1], w: 10, align: ['price', 'amount', 'paid', 'left', 'bill_amount'].includes(f[0]) ? 'right' : (['po_qty', 'qty'].includes(f[0]) ? 'center' : 'left'), show: true });
       draw(); showProps();
     });
     props.querySelectorAll('.pd-col[data-ri]').forEach(row => {
