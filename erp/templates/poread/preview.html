@@ -33,7 +33,7 @@
       <td class="n"><input name="qty_{{ gi }}_{{ li }}" value="{{ '%g'|format(l.qty) }}" style="width:70px;text-align:right"></td>
       <td class="n"><input name="price_{{ gi }}_{{ li }}" value="{{ '%.4f'|format(l.price_ex)|replace('.0000','') }}" style="width:100px;text-align:right"></td>
       <td class="n">{{ '{:,.2f}'.format(l.qty * l.price_ex) }}</td>
-      <td>{% if l.how == 'close' %}<span class="tag">check match</span>{% elif not l.code %}<span class="tag">not in item list</span>{% endif %}{% if l.po_price %} <span class="muted" style="font-size:12px">PO price {{ '{:,.2f}'.format(l.po_price) }} (not used)</span>{% endif %}</td>
+      <td>{% if l.how == 'close' %}<span class="tag">check match</span>{% elif not l.code %}<span class="tag">not in item list</span>{% endif %}{% if l.flag %} <span class="tag" title="Found, but check it">{{ l.flag }}</span>{% endif %}{% if l.po_price %} <span class="muted" style="font-size:12px">PO price {{ '{:,.2f}'.format(l.po_price) }} (not used)</span>{% endif %}</td>
     </tr>{% endfor %}
   </table></div>
 </div>

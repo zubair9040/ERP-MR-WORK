@@ -209,23 +209,39 @@ def read_xlsx(data):
 
 
 # ---- matching -------------------------------------------------------------------------------------------------
+def _clean(s):
+    """A PO text without the noise the banks add: '(Minimum Qty: 3)', 'Min Order QTY 10', '(1 Pkt = 12 Pcs)', quotes."""
+    s = (s or "").lower().replace("\xa0", " ")
+    s = re.sub(r"\(\s*(min(imum)?\.?\s*(order\s*)?(qty|quantity)[^)]*|\d+\s*(pkt|pcs|pc|packet)[^)]*)\)", " ", s)
+    s = re.sub(r"min(imum)?\.?\s*order\s*(qty|quantity)\s*:?\s*\d+", " ", s)
+    s = re.sub(r"min(imum)?\.?\s*(qty|quantity)\s*:?\s*\d+", " ", s)
+    return _norm(s)
+
+
 def match_items(descs, company_id):
-    """{desc: (item row, 'exact' | 'close')} using the item name, DC name or code. Items of another company are left out."""
-    items = q("SELECT id, code, name, dc_name, unit, price FROM items WHERE active = 1 AND kind IN ('item','service') AND (company_id IS NULL OR company_id = ?)", (company_id,))
+    """{desc: (item dict, 'exact' | 'close')} using the item name, description, DC name or code. Active items of this company come first; an inactive item
+    or one of another company is still found (marked with item['flag']) so a price is never lost just because of that."""
+    items = q("SELECT id, code, name, description, dc_name, unit, price, active, company_id FROM items WHERE kind IN ('item','service')")
+    ranked = sorted(items, key=lambda it: (0 if it["active"] else 1, 0 if (it["company_id"] is None or it["company_id"] == company_id) else 1))
     by = {}
-    for it in items:
-        for key in (it["name"], it["dc_name"], it["code"]):
+    for it in ranked:
+        d = dict(it)
+        d["flag"] = ("inactive item" if not it["active"] else "") or ("item of another company" if it["company_id"] not in (None, company_id) else "")
+        for key in (it["name"], it["dc_name"], it["code"], it["description"]):
             if key:
-                by.setdefault(_norm(key), it)
+                by.setdefault(_norm(key), d)
+                by.setdefault(_clean(key), d)
     out = {}
-    for d in descs:
-        n = _norm(d)
-        if n in by:
-            out[d] = (by[n], "exact")
-            continue
-        best = difflib.get_close_matches(n, list(by), n=1, cutoff=0.86)
-        if best:
-            out[d] = (by[best[0]], "close")
+    for desc in descs:
+        for n in (_norm(desc), _clean(desc)):
+            if n and n in by:
+                out[desc] = (by[n], "exact")
+                break
+        else:
+            n = _clean(desc)
+            best = difflib.get_close_matches(n, list(by), n=1, cutoff=0.86) if n else []
+            if best:
+                out[desc] = (by[best[0]], "close")
     return out
 
 
@@ -266,7 +282,7 @@ def build(parsed, customer_id, incl_tax):
                                      "bank_type": parsed.get("bank_type", "")})
         it, how = m.get(r["desc"], (None, ""))
         price_ex = erp_price(customer_id, co, it) if it else 0
-        g_["lines"].append({**r, "code": it["code"] if it else "", "how": how, "item_name": it["name"] if it else "", "unit_out": (it["unit"] if it and it["unit"] else r["unit"]),
+        g_["lines"].append({**r, "code": it["code"] if it else "", "how": how, "item_name": it["name"] if it else "", "unit_out": (it["unit"] if it and it["unit"] else r["unit"]), "flag": (it["flag"] if it else ""),
                             "price_ex": round(price_ex, 4), "po_price": r["price"]})
     tax = float(co["default_tax_rate"] or 0) / 100 if co and co["gst_registered"] else 0.0
     for g_ in groups.values():

@@ -1353,3 +1353,15 @@ def test_items_activate_all_and_ticked(app):
     admin.post("/items/activate", data={"scope": "all", "_csrf": _tok(admin, "/items")})
     with app.app_context():
         assert not q("SELECT 1 FROM items WHERE active = 0")
+
+
+def test_po_match_finds_inactive_and_noisy_names(app):
+    from erp.db import q, x, commit
+    from erp.poread import match_items
+    with app.app_context():
+        x("INSERT INTO items (code, name, unit, price, kind, active) VALUES ('ZZ-M1','Ball Point Pen (RED)','Each',0,'item',0)")
+        commit()
+        m = match_items({"Ball Point Pen (RED) Min Order QTY 10", "Nothing like this at all"}, None)
+        it, how = m["Ball Point Pen (RED) Min Order QTY 10"]
+        assert it["code"] == "ZZ-M1" and how == "exact" and it["flag"] == "inactive item"
+        assert "Nothing like this at all" not in m
