@@ -366,10 +366,13 @@ def _existing(cid, po, req):
     po = (po or "").strip()
     if not po:
         return []
-    sql, args = "SELECT id, number, date, ref_no FROM invoices WHERE customer_id = ? AND po_no = ? AND void = 0", [cid, po]
+    # same PO number (any capitals / spaces) under this customer or another customer record with the same name
+    sql = """SELECT id, number, date, ref_no FROM invoices WHERE void = 0 AND UPPER(REPLACE(TRIM(po_no), ' ', '')) = ?
+             AND customer_id IN (SELECT id FROM customers WHERE id = ? OR LOWER(TRIM(name)) = (SELECT LOWER(TRIM(name)) FROM customers WHERE id = ?))"""
+    args = [po.upper().replace(" ", ""), cid, cid]
     if req is not None:
-        sql += " AND ref_no = ?"
-        args.append((req or "").strip())
+        sql += " AND UPPER(REPLACE(TRIM(ref_no), ' ', '')) = ?"
+        args.append((req or "").strip().upper().replace(" ", ""))
     return [dict(r) for r in q(sql + " ORDER BY id", args)][:8]
 
 
@@ -418,6 +421,8 @@ def build(parsed, customer_id, incl_tax):
         g_["deliver_to"] = (g_["ship_to"] + (f" ({g_['location']})" if g_["location"] else "")).strip()
         g_["dups"] = _existing(customer_id, g_["po_no"], g_["req"])
         g_["same_po"] = [] if g_["dups"] else _existing(customer_id, g_["po_no"], None)
+        g_["batches"] = [dict(b) for b in q("SELECT id, po_no, date FROM po_batches WHERE void = 0 AND customer_id = ? AND UPPER(REPLACE(TRIM(po_no), ' ', '')) = ?",
+                                            (customer_id, (g_["po_no"] or "").strip().upper().replace(" ", "")))] if (g_["po_no"] or "").strip() else []
     return list(groups.values())
 
 

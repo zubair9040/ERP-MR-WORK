@@ -1651,3 +1651,21 @@ def test_items_import_page_opens_for_item_editors(app):
     admin = _client(app, "admin", "admin12345")
     r = admin.get("/import/?kind=items")
     assert r.status_code == 200 and "Items (" in r.text
+
+
+def test_duplicate_po_found_ignoring_case_and_spaces(app):
+    from erp import poread
+    from erp.db import x, commit
+    with app.app_context():
+        cust = q("SELECT id FROM customers ORDER BY id LIMIT 1", one=True)["id"]
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        iid = x("""INSERT INTO invoices (number, date, customer_id, subtotal, total, po_no, ref_no, created_at, company_id, void)
+                   VALUES ('DUP-1', '2026-12-01', ?, 1, 1, 'po-dup 55', 'req 9', '2026-12-01', ?, 0)""", (cust, co))
+        commit()
+        try:
+            assert [d["id"] for d in poread._existing(cust, "PO-DUP55", "REQ9")] == [iid]
+            assert [d["id"] for d in poread._existing(cust, "PO-DUP55", None)] == [iid]
+            assert poread._existing(cust, "PO-DUP55", "OTHER") == []
+        finally:
+            x("DELETE FROM invoices WHERE id = ?", (iid,))
+            commit()

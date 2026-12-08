@@ -17,6 +17,8 @@
     <b style="color:#c0392b">DUPLICATE:</b> PO {{ g.po_no }} / REQ {{ g.req }} is already invoiced:
     {% for d in g.dups %}<a href="{{ url_for('sales.invoice_view', iid=d.id) }}" target="_blank">#{{ d.number }}</a> ({{ d.date|d }}){{ ', ' if not loop.last }}{% endfor %}.
     It will <b>not</b> be made again unless you tick <label class="check" style="display:inline"><input type="checkbox" name="dupok_{{ gi }}"> Make it again</label></div>
+  {% elif g.batches %}<div class="muted" style="margin:0 0 8px;color:#b45309">PO {{ g.po_no }} is already in PO batch billing:
+    {% for b in g.batches %}<a href="{{ url_for('po.view', bid=b.id) }}" target="_blank">batch #{{ b.id }}</a> ({{ b.date|d }}){{ ', ' if not loop.last }}{% endfor %}. Making invoices here may bill it twice.</div>
   {% elif g.same_po %}<div class="muted" style="margin:0 0 8px;color:#b45309">PO {{ g.po_no }} already has {{ g.same_po|length }} invoice(s) from other requests:
     {% for d in g.same_po %}<a href="{{ url_for('sales.invoice_view', iid=d.id) }}" target="_blank">#{{ d.number }}</a>{{ ', ' if not loop.last }}{% endfor %}. This REQ is new.</div>{% endif %}
   <div class="filters" style="margin-bottom:8px">
