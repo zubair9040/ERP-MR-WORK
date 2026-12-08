@@ -40,6 +40,7 @@ def read_pdf_islami(data):
     import pymupdf
     doc = pymupdf.open(stream=data, filetype="pdf")
     out = {"po_no": "", "date": "", "note": "", "incl_tax": False, "rows": []}
+    saved = None                                    # table columns of the last page that had a header (later pages continue the table without one)
     for page in doc:
         words = page.get_text("words")
         text = page.get_text()
@@ -60,10 +61,16 @@ def read_pdf_islami(data):
                 head["unit"] = w
             elif w[4] == "Qty" and "qty" not in head:
                 head["qty"] = w
-        if len(head) < 3:
-            continue
-        hy = head["desc"][1]
-        cols = {}                                   # column name -> centre x of its header words
+        cont = len(head) < 3
+        if cont:
+            if not saved:
+                continue
+            order, cols, edges, sn_edge, hy = saved
+            top = max([w[3] for w in words if w[4] == "OPEN" and w[1] < 400] or [hy - 20])
+            hy = top - 18                           # body starts just under the page's address block
+        else:
+            hy = head["desc"][1]
+        cols = {} if not cont else cols                                   # column name -> centre x of its header words
         for key, label in (("sn", ("S.", "No")), ("desc", ("Description",)), ("unit", ("Unit",)), ("prep", ("Prepared",)), ("req", ("Number",)),
                            ("branch", ("Branch/Dept",)), ("loc", ("Location",)), ("ship", ("Ship",)), ("qty", ("Qty",)), ("price", ("Price",)), ("total", ("Total",))):
             ws = [w for w in words if w[4] in label and abs(w[1] - hy) < 40 and w[0] < 600]
@@ -75,28 +82,37 @@ def read_pdf_islami(data):
                 ws = ws[:1]
             if ws:
                 cols[key] = (min(w[0] for w in ws) + max(w[2] for w in ws)) / 2
-        order = [k for k in ("sn", "desc", "unit", "prep", "req", "branch", "loc", "ship", "qty", "price", "total") if k in cols]
-        if not {"desc", "qty", "price", "req"} <= set(order):
-            continue
-        no_w = next((w for w in words if w[4] == "No" and abs(w[1] - hy) < 40 and w[0] < 60), None)
-        sn_edge = (no_w[2] + 6) if no_w else cols["desc"] - 40
-        edges = [(cols[a] + cols[b]) / 2 for a, b in zip(order, order[1:])]
+        if not cont:
+            order = [k for k in ("sn", "desc", "unit", "prep", "req", "branch", "loc", "ship", "qty", "price", "total") if k in cols]
+            if not {"desc", "qty", "price", "req"} <= set(order):
+                continue
+            no_w = next((w for w in words if w[4] == "No" and abs(w[1] - hy) < 40 and w[0] < 60), None)
+            sn_edge = (no_w[2] + 6) if no_w else cols["desc"] - 40
+            edges = [(cols[a] + cols[b]) / 2 for a, b in zip(order, order[1:])]
+            saved = (order, cols, edges, sn_edge, hy)
 
         def col_of(w):
             if "sn" in order and w[0] < sn_edge:
                 return "sn"
             xc = (w[0] + w[2]) / 2
             k = 1 if "sn" in order else 0
-            while k < len(order) - 1 and xc > edges[k]:
+            while k < len(order) - 1 and (w[0] if order[k] == "desc" else xc) > edges[k]:       # description text is left-aligned: judge it by where a word starts
                 k += 1
             return order[k]
-        bottom = min([w[1] for w in words if w[4] == "Total:" and w[1] > hy] or [page.rect.height])
-        body = [w for w in words if hy + 20 < w[1] < bottom - 3]
+        foot = [w[1] for w in words if w[4] == "Note" and w[0] < 60 and w[1] > page.rect.height * 0.8]      # the "Note: system generated document / Page x of y" footer
+        bottom = min([w[1] for w in words if w[4] == "Total:" and w[1] > hy] + foot + [page.rect.height])
+        body = [w for w in words if hy + (0 if cont else 20) < w[1] < bottom - 3]
         anchors = sorted([w for w in body if col_of(w) == "sn" and w[4].isdigit()], key=lambda w: w[1])
         if not anchors:
             continue
         ys = [(a[1] + a[3]) / 2 for a in anchors]
-        cuts = [hy + 20] + [(ys[i] + ys[i + 1]) / 2 for i in range(len(ys) - 1)] + [bottom]
+        if cont and out["rows"]:                    # lines at the top that belong to the item cut by the page break, e.g. "(Bata)"
+            tail = [w for w in body if (w[1] + w[3]) / 2 < ys[0] - 8]
+            if tail:
+                tl = " ".join(w[4] for w in sorted(tail, key=lambda w: (round(w[1] / 4), w[0])) if col_of(w) == "desc")
+                out["rows"][-1]["desc"] = (out["rows"][-1]["desc"] + " " + tl).strip()
+            body = [w for w in body if (w[1] + w[3]) / 2 >= ys[0] - 8]
+        cuts = [hy + (0 if cont else 20)] + [(ys[i] + ys[i + 1]) / 2 for i in range(len(ys) - 1)] + [bottom]
         for i in range(len(anchors)):
             cell = {k: [] for k in order}
             for w in body:
@@ -114,7 +130,7 @@ def read_pdf_islami(data):
                 return joined.strip()
             qty, price = _num(txt("qty")), _num(txt("price"))
             if txt("desc") and qty is not None:
-                out["rows"].append({"desc": txt("desc"), "unit": txt("unit"), "req": txt("req"), "branch": txt("branch"), "location": txt("loc"),
+                out["rows"].append({"desc": txt("desc"), "unit": txt("unit").lstrip("- "), "req": txt("req"), "branch": txt("branch"), "location": txt("loc"),
                                     "ship_to": txt("ship"), "qty": qty, "price": price or 0})
     return out
 

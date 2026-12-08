@@ -1537,3 +1537,14 @@ def test_mr2_summary_start_and_slip_code(app):
                 assert n >= 25000
         assert batchpdf._first_line("Branch X\nRoad 1") == "Branch X"
         assert batchpdf._first_line("Only address") == ""
+
+
+def test_islami_po_table_continues_on_next_page():
+    import os
+    from erp import poread
+    data = open(os.path.join(os.path.dirname(__file__), "data", "islami_two_page_po.pdf"), "rb").read()
+    r = poread.read_pdf(data)
+    assert len(r["rows"]) == 12
+    assert {x["req"] for x in r["rows"]} == {"PR-BI-03213"}
+    assert sum(x["qty"] * x["price"] for x in r["rows"]) == 4564
+    assert r["rows"][8]["desc"].endswith("(Bata)") and r["rows"][10]["desc"].endswith("No 10 (Dollar)")
