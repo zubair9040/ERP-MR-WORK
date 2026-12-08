@@ -1365,3 +1365,15 @@ def test_po_match_finds_inactive_and_noisy_names(app):
         it, how = m["Ball Point Pen (RED) Min Order QTY 10"]
         assert it["code"] == "ZZ-M1" and how == "exact" and it["flag"] == "inactive item"
         assert "Nothing like this at all" not in m
+
+
+def test_po_preview_suggests_closest_items(app):
+    from erp.db import q, x, commit
+    from erp.poread import suggest
+    with app.app_context():
+        x("INSERT INTO items (code, name, unit, price, kind, active) VALUES ('ZZ-S1','BALL POINT PEN RED 0.7','Each',1000,'item',1)")
+        commit()
+        items = q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')")
+        got = suggest("Ball Point Pen (RED) Min Order QTY 10", items)
+        assert got and got[0]["code"] == "ZZ-S1"
+        assert suggest("zzzz qqqq", items) == []

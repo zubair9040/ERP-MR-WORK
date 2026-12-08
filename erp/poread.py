@@ -245,6 +245,32 @@ def match_items(descs, company_id):
     return out
 
 
+def _words(s):
+    s = (s or "").lower()
+    s = re.sub(r"\(\s*(min(imum)?\.?\s*(order\s*)?(qty|quantity)[^)]*|\d+\s*(pkt|pcs|pc|packet)[^)]*)\)", " ", s)
+    s = re.sub(r"min(imum)?\.?\s*(order\s*)?(qty|quantity)\s*:?\s*\d+", " ", s)
+    return {w for w in re.findall(r"[a-z0-9]+", s) if len(w) > 1}
+
+
+def suggest(desc, items, n=3):
+    """The items of the list that look most like this PO text (shared words first), best first."""
+    dw = _words(desc)
+    if not dw:
+        return []
+    scored = []
+    for it in items:
+        words = set()
+        for key in (it["name"], it["description"], it["dc_name"]):
+            words |= _words(key)
+        if not words:
+            continue
+        sc = len(dw & words) / len(dw | words)
+        if sc >= 0.25:
+            scored.append((sc + (0.05 if it["active"] else 0), it))
+    scored.sort(key=lambda t: -t[0])
+    return [it for _, it in scored[:n]]
+
+
 def erp_price(customer_id, co, item):
     """The price saved in the ERP: this customer's own price (where the company prices per customer), else the company's price, else the item's price. In rupees."""
     from .companies import price_mode
@@ -274,6 +300,7 @@ def build(parsed, customer_id, incl_tax):
     """The prices always come from the ERP's saved lists, never from the PO."""
     co = get_company(customer_company(customer_id))
     m = match_items({r["desc"] for r in parsed["rows"]}, co["id"] if co else None)
+    all_items = q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')")
     groups = {}
     for r in parsed["rows"]:
         key = r["req"] or ""
@@ -282,8 +309,12 @@ def build(parsed, customer_id, incl_tax):
                                      "bank_type": parsed.get("bank_type", "")})
         it, how = m.get(r["desc"], (None, ""))
         price_ex = erp_price(customer_id, co, it) if it else 0
+        sugg = []
+        if not it or not price_ex:                                     # nothing found, or found without a price: offer the closest items of the list
+            for s_ in suggest(r["desc"], all_items):
+                sugg.append({"code": s_["code"], "name": s_["name"], "unit": s_["unit"] or "", "price": round(erp_price(customer_id, co, s_), 4)})
         g_["lines"].append({**r, "code": it["code"] if it else "", "how": how, "item_name": it["name"] if it else "", "unit_out": (it["unit"] if it and it["unit"] else r["unit"]), "flag": (it["flag"] if it else ""),
-                            "price_ex": round(price_ex, 4), "po_price": r["price"]})
+                            "price_ex": round(price_ex, 4), "po_price": r["price"], "sugg": sugg})
     tax = float(co["default_tax_rate"] or 0) / 100 if co and co["gst_registered"] else 0.0
     for g_ in groups.values():
         g_["po_total"] = round(sum(l["qty"] * l["po_price"] for l in g_["lines"]), 2)             # as printed on the PO (prices include tax)
