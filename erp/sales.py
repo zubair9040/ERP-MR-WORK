@@ -719,6 +719,9 @@ def invoices():
     if a.get("q"):
         where += (" AND (c.name LIKE :s OR CAST(i.number AS TEXT) LIKE :s OR i.total = :amt OR i.subtotal = :amt OR i.id IN " + INV_IDS.format(p=":s") + ")")
         args.update(s=f"%{a['q'].strip()}%", amt=_amount_arg(a["q"]))
+    if a.get("customer"):
+        where += " AND c.name LIKE :cust"
+        args["cust"] = f"%{a['customer'].strip()}%"
     if a.get("rep", type=int) and not is_rep():
         where += " AND i.rep_id = :rep"
         args["rep"] = a.get("rep", type=int)
@@ -788,7 +791,7 @@ def invoices():
     from .perms import has
     hbl = hbl_co() if has("invoices.edit") else None
     pend = pending_counts()[2]
-    return render_template("invoices.html", show_type=any(r["i"]["btype"] for r in out) or bool(a.get("btype")), pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
+    return render_template("invoices.html", custs=scoped_customer_list(False), show_type=any(r["i"]["btype"] for r in out) or bool(a.get("btype")), pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
                            total=sum(r["i"]["total"] for r in out if not r["i"]["void"]),
                            open_total=sum(r["open"] for r in out))
 

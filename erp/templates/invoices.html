@@ -5,6 +5,8 @@
 <div class="card">
 <form class="filters">
   <label>Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Invoice no, customer, PO, REQ, DC, summary, address, amount…" style="min-width:300px"></label>
+  <label>Customer<input name="customer" list="custlist" value="{{ request.args.customer or '' }}" placeholder="Customer name" autocomplete="off" style="min-width:200px"></label>
+  <datalist id="custlist">{% for c in custs %}<option value="{{ c.name }}">{% endfor %}</datalist>
   <label>Status<select name="status">{% for v, t in [('', 'All'), ('open', 'Unpaid'), ('over', 'Overdue'), ('paid', 'Paid'), ('void', 'Void')] %}
     <option value="{{ v }}" {{ 'selected' if request.args.status == v }}>{{ t }}</option>{% endfor %}</select></label>
   {% if not is_rep() %}<label>Rep<select name="rep"><option value="">All</option>{% for r in reps %}<option value="{{ r.id }}" {{ 'selected' if request.args.rep == r.id|string }}>{{ r.code }}</option>{% endfor %}</select></label>{% endif %}

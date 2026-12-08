@@ -1669,3 +1669,12 @@ def test_duplicate_po_found_ignoring_case_and_spaces(app):
         finally:
             x("DELETE FROM invoices WHERE id = ?", (iid,))
             commit()
+
+
+def test_invoices_customer_filter_box(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        name = q("SELECT c.name FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 LIMIT 1", one=True)["name"]
+    r = admin.get("/invoices?customer=" + name[:5])
+    assert r.status_code == 200 and 'name="customer"' in r.text and 'id="custlist"' in r.text
+    assert admin.get("/invoices?customer=zzzz-no-such").status_code == 200
