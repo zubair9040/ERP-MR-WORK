@@ -434,7 +434,8 @@ def items():
     show_cat = a.get("only_own") != "1"            # normal prices are always listed (so the 0-price ones are easy to find and delete); tick "Only customers' own prices" to hide them
     rows = []
     if show_cat:
-        for r in q(f"SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price FROM items i WHERE 1 = 1 {iw} ORDER BY i.code LIMIT 3000", args):
+        zero = " AND (i.price > 0 OR i.kind != 'item')" if a.get("hide0") == "1" else ""
+        for r in q(f"SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price FROM items i WHERE 1 = 1 {iw}{zero} ORDER BY i.code LIMIT 3000", args):
             rows.append(dict(r))
     cw, ca = rep_filter()
     cond, cargs = "", {**args, **ca}
@@ -453,7 +454,8 @@ def items():
     names = [r["name"] for r in q(f"SELECT DISTINCT c.name FROM customers c WHERE c.active = 1 {cw.replace(' c.', ' c.')} ORDER BY c.name COLLATE NOCASE LIMIT 1500", ca)]
     return render_template("items.html", rows=rows[:3000], kinds=ITEM_KINDS, co_f=co_f, comps=companies(), cust_txt=cust_txt, cust_names=names, show_cat=show_cat,
                            cats=ITEM_CATEGORIES, cats_sel=cats_sel, truncated=len(rows) > 3000,
-                           filtered=bool(s or cats_sel or cust_txt or a.get("inactive") or a.get("sort") or co_f or a.get("only_own")))
+                           filtered=bool(s or cats_sel or cust_txt or a.get("inactive") or a.get("sort") or co_f or a.get("only_own") or a.get("hide0")),
+                           n_inactive=q("SELECT COUNT(*) AS n FROM items WHERE active = 0", one=True)["n"])
 
 
 def item_scope(col):
@@ -566,6 +568,32 @@ def items_delete():
     commit()
     flash(f"{gone} item(s) deleted." + (f" {kept} item(s) were already used on bills or documents, so they were made inactive instead (they stay in old bills)." if kept else ""), "ok")
     return redirect(url_for("sales.items"))
+
+
+@bp.route("/items/activate", methods=["POST"])
+def items_activate():
+    """Switch items back to active: the ticked ones, or (scope=all) every inactive item at once."""
+    staff_only()
+    f = request.form
+    if f.get("scope") == "all":
+        n = q("SELECT COUNT(*) AS n FROM items WHERE active = 0", one=True)["n"]
+        x("UPDATE items SET active = 1 WHERE active = 0")
+    else:
+        ids = {int(v) for v in f.getlist("iid") if v.isdigit()}
+        ids |= {int(v.split("-")[1]) for v in f.getlist("cp") if v.count("-") == 1 and all(p.isdigit() for p in v.split("-"))}
+        if not ids:
+            flash("Tick the items first.", "err")
+            return _back_items()
+        n = q(f"SELECT COUNT(*) AS n FROM items WHERE active = 0 AND id IN ({','.join('?' * len(ids))})", list(ids), one=True)["n"]
+        x(f"UPDATE items SET active = 1 WHERE id IN ({','.join('?' * len(ids))})", list(ids))
+    commit()
+    flash(f"{n} item(s) are active again.", "ok")
+    return _back_items()
+
+
+def _back_items():
+    back = request.form.get("back", "")
+    return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.items"))
 
 
 @bp.route("/items/change-price", methods=["POST"])

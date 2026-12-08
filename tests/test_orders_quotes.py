@@ -1334,3 +1334,22 @@ def test_items_page_normal_prices_always_and_customer_row_delete(app):
     with app.app_context():
         assert not q("SELECT 1 FROM customer_prices WHERE customer_id=? AND item_id=?", (cid["id"], iid))
         assert q("SELECT 1 FROM items WHERE id=?", (iid,))                       # only that customer's price went, not the item
+
+
+def test_items_activate_all_and_ticked(app):
+    from erp.db import q, x, commit
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("INSERT INTO items (code, name, unit, price, kind, active) VALUES ('ZZ-A1','Off one','pcs',0,'item',0)")
+        x("INSERT INTO items (code, name, unit, price, kind, active) VALUES ('ZZ-A2','Off two','pcs',0,'item',0)")
+        commit()
+        a1 = q("SELECT id FROM items WHERE code='ZZ-A1'")[0]["id"]
+    page = admin.get("/items?inactive=1").text
+    assert "Make ALL inactive items active" in page
+    admin.post("/items/activate", data={"iid": a1, "_csrf": _tok(admin, "/items")})
+    with app.app_context():
+        assert q("SELECT active FROM items WHERE code='ZZ-A1'")[0]["active"] == 1
+        assert q("SELECT active FROM items WHERE code='ZZ-A2'")[0]["active"] == 0
+    admin.post("/items/activate", data={"scope": "all", "_csrf": _tok(admin, "/items")})
+    with app.app_context():
+        assert not q("SELECT 1 FROM items WHERE active = 0")

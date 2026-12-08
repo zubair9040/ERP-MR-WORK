@@ -18,6 +18,7 @@
     <label class="check"><input type="checkbox" name="category" value="(none)" {{ 'checked' if '(none)' in cats_sel }}> <i>No category yet</i></label></div></details>
   <label>Sort<select name="sort"><option value="">Item code</option><option value="category" {{ 'selected' if request.args.sort == 'category' }}>Category</option></select></label>
   <label class="check" title="Normal prices are always listed. Tick this to show only the customers' own prices."><input type="checkbox" name="only_own" value="1" {{ 'checked' if request.args.only_own }}> Only customers' own prices</label>
+  <label class="check" title="Hide the normal-price rows whose price is 0 (the customers' own prices stay)"><input type="checkbox" name="hide0" value="1" {{ 'checked' if request.args.hide0 }}> Hide 0-price normal rows</label>
   <label class="check"><input type="checkbox" name="inactive" value="1" {{ 'checked' if request.args.inactive }}> Include inactive</label>
   <button class="btn grey">Filter</button>
   {% if filtered %}<a class="btn light clearf" href="{{ url_for('sales.items') }}">✕ Clear filter</a>{% endif %}</form>
@@ -30,7 +31,11 @@
   <input name="value" size="5" style="width:70px" inputmode="decimal" placeholder="10">
   <select name="mode" style="width:110px"><option value="percent">percent %</option><option value="amount">Rs amount</option></select>
   <button class="btn small light" formaction="{{ url_for('sales.items_change_price') }}" onclick="return confirm('Change the price of the ticked items?')">Change price</button>
+  <button class="btn small light" formaction="{{ url_for('sales.items_activate') }}">Make ticked active</button>
   <button class="btn small" style="background:#c0392b;color:#fff" formaction="{{ url_for('sales.items_delete') }}" onclick="return confirm('Delete the ticked items? Items already used on bills are made inactive instead.')">Delete ticked</button></div>{% endif %}
+{% if can('items.edit') and n_inactive %}<div class="card" style="padding:10px 14px;margin-bottom:10px;border-left:4px solid #e0a800">
+  <b>{{ n_inactive }} item(s) are inactive</b> (hidden from invoices).
+  <button class="btn small" formaction="{{ url_for('sales.items_activate') }}" name="scope" value="all" onclick="return confirm('Make ALL {{ n_inactive }} inactive items active again?')">Make ALL inactive items active</button></div>{% endif %}
 <div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Name</th><th>Company</th><th>Cost code</th><th>Customer</th><th>Category</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th><th></th></tr>
 {% for it in rows %}<tr>{% if can('items.edit') %}<td><input type="checkbox" name="{{ 'cp' if it.cust_id else 'iid' }}" value="{{ (it.cust_id ~ '-' ~ it.id) if it.cust_id else it.id }}" class="tick" title="{{ 'Removes only ' ~ it.cust_name ~ '\'s own price' if it.cust_id else 'The item itself' }}"></td>{% endif %}<td><b>{{ it.code }}</b></td><td>{{ it.name }}{% if not it.active %} <span class="tag">inactive</span>{% endif %}</td><td>{% if it.company_id %}{{ co_tag(it.company_id) }}{% else %}<span class="muted">All</span>{% endif %}</td>
   <td class="muted">{{ it.hbl_code or '' }}</td>
