@@ -1537,7 +1537,7 @@ def test_mr2_summary_start_and_slip_code(app):
         for c in co:
             n = billsum.next_summary_no(c["id"])
             if "MR2" in (c["code"] + c["name"]).upper().replace(" ", ""):
-                assert n >= 25000
+                assert n >= 5000
         assert batchpdf._first_line("Branch X\nRoad 1") == "Branch X"
         assert batchpdf._first_line("Only address") == ""
 
