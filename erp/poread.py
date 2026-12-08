@@ -516,6 +516,24 @@ def hbl_make():
     return redirect(url_for("sales.invoices", po=last))
 
 
+def _add_item(cid, text, unit, rate):
+    """Adds a new item (named as the PO says) to this customer's company, with the price typed on the preview as this customer's own price."""
+    from .companies import price_mode
+    co = get_company(customer_company(cid))
+    name = re.sub(r"\s+", " ", re.sub(r"\(\s*(min(imum)?\.?\s*(order\s*)?(qty|quantity)[^)]*)\)|min(imum)?\.?\s*order\s*(qty|quantity)\s*:?\s*\d+", " ", text, flags=re.I)).strip() or text
+    base = name.upper()[:60]
+    code, n = base, 1
+    while q("SELECT 1 FROM items WHERE code = ? COLLATE NOCASE", (code,)):
+        n += 1
+        code = f"{base[:55]}-{n}"
+    custom = price_mode(co) == "customer"
+    iid = x("INSERT INTO items (code, name, description, unit, price, kind, active, company_id, dc_name) VALUES (?,?,?,?,?,'item',1,?,?)",
+            (code, name, text, unit or "Each", 0 if custom else rate, co["id"] if co else None, name))
+    if custom and rate:
+        x("INSERT OR REPLACE INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,datetime('now'))", (cid, iid, rate))
+    return q("SELECT * FROM items WHERE id = ?", (iid,), one=True)
+
+
 @bp.route("/make", methods=["POST"])
 def make():
     from .orders import make_invoice
@@ -536,6 +554,9 @@ def make():
                 rate = to_rate(f.get(f"price_{gi}_{li}"))
             except ValueError:
                 continue
+            if not it and f.get(f"new_{gi}_{li}") and f.get(f"desc_{gi}_{li}", "").strip():
+                it = _add_item(cid, f.get(f"desc_{gi}_{li}", "").strip(), f.get(f"unit_{gi}_{li}", "").strip(), rate)       # ticked "add to my item list"
+                code = it["code"]
             dsc = f.get(f"desc_{gi}_{li}", "").strip()
             if it and dsc and _clean(dsc):                            # remember: this customer's PO text = this item
                 x("INSERT INTO po_aliases (customer_id, text_key, item_id, updated_at) VALUES (?,?,?,datetime('now')) "

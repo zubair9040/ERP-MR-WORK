@@ -1297,6 +1297,10 @@ def test_branch_type_filter_guard_and_summary(app):
     assert "different branch types" in r.text
     r = admin.post("/invoices/print", data={"what": "summary", "inv": [ids[0], ids[2]], "_csrf": _tok(admin, "/invoices")})
     assert r.status_code == 200 and r.data[:4] == b"%PDF"
+    with app.app_context():                                   # these test bills have text numbers: remove them so later tests can number invoices
+        x("DELETE FROM bill_summary_invoices WHERE invoice_id IN (SELECT id FROM invoices WHERE number LIKE 'BT-%')")
+        x("DELETE FROM invoices WHERE number LIKE 'BT-%'")
+        commit()
 
 
 def test_customer_prices_tick_and_remove(app):
@@ -1404,3 +1408,24 @@ def test_po_match_never_mixes_sizes_prefers_customer_items_and_learns(app):
         commit()
         m = match_items({"STAPLE MACHINE 5871 K.W (Minimum Qty: 3)"}, None, cid)
         assert m["STAPLE MACHINE 5871 K.W (Minimum Qty: 3)"][0]["code"] == "ZZ-BP"
+
+
+def test_po_preview_add_new_item_for_a_line_not_found(app):
+    import io
+    import re as _re
+    from erp.db import q, x, commit
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = q("SELECT id FROM customers LIMIT 1")[0]["id"]
+        x("DELETE FROM items WHERE code LIKE 'ZNEWTHING%'")
+        commit()
+    tok = _tok(admin, "/po-read/")
+    r = admin.post("/po-read/make", data={"_csrf": tok, "customer_id": cid, "ngroups": 1, "po_no_0": "ZP-1", "req_0": "1", "nlines_0": 1,
+                                          "on_0_0": "1", "code_0_0": "", "new_0_0": "1", "desc_0_0": "ZNEWTHING Machine 5871 (Minimum Qty: 3)", "unit_0_0": "Each",
+                                          "qty_0_0": "5", "price_0_0": "220"})
+    assert r.status_code == 302
+    with app.app_context():
+        it = q("SELECT * FROM items WHERE name LIKE 'ZNEWTHING%'", one=True)
+        assert it and "Minimum" not in it["name"] and it["active"] == 1
+        assert q("SELECT 1 FROM invoice_lines WHERE item_id = ?", (it["id"],))
+        assert q("SELECT 1 FROM po_aliases WHERE customer_id = ? AND item_id = ?", (cid, it["id"]))
