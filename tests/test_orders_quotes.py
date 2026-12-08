@@ -1329,7 +1329,7 @@ def test_items_page_normal_prices_always_and_customer_row_delete(app):
         x("INSERT INTO customer_prices (customer_id, item_id, price) VALUES (?,?,700)", (cid["id"], iid))
         commit()
     page = admin.get("/items", query_string={"customer": cid["name"][:6]}).text
-    assert "All customers (normal price)" in page and "ZZ-N1" in page          # normal rows show even with a customer chosen
+    assert "ZZ-N1" in page and "All customers (normal price)" not in page.split("ZZ-N1")[1].split("</tr>")[0]      # a customer-only item has no "normal price" row
     admin.post("/items/delete", data={"cp": f"{cid['id']}-{iid}", "_csrf": _tok(admin, "/items")})
     with app.app_context():
         assert not q("SELECT 1 FROM customer_prices WHERE customer_id=? AND item_id=?", (cid["id"], iid))

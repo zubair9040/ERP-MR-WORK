@@ -434,7 +434,10 @@ def items():
     show_cat = a.get("only_own") != "1"            # normal prices are always listed (so the 0-price ones are easy to find and delete); tick "Only customers' own prices" to hide them
     rows = []
     if show_cat:
-        zero = " AND (i.price > 0 OR i.kind != 'item')" if a.get("hide0") == "1" else ""
+        # an item that only exists for a customer's own price (normal price 0, someone has a price for it) is not listed as a "normal price for all customers"
+        zero = " AND NOT (i.kind = 'item' AND i.price = 0 AND EXISTS (SELECT 1 FROM customer_prices z WHERE z.item_id = i.id))"
+        if a.get("hide0") == "1":
+            zero += " AND (i.price > 0 OR i.kind != 'item')"
         for r in q(f"SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price FROM items i WHERE 1 = 1 {iw}{zero} ORDER BY i.code LIMIT 3000", args):
             rows.append(dict(r))
     cw, ca = rep_filter()
