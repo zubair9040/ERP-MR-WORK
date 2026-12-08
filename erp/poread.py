@@ -369,7 +369,8 @@ def _hbl_preview(files, cid):
             continue
         b = poread_hbl.build(parsed, rates)
         have = q("SELECT COUNT(*) AS n FROM hbl_dcs d JOIN po_batches p ON p.id = d.batch_id WHERE p.customer_id = ? AND p.po_no = ? AND p.void = 0", (cid, parsed["po"]), one=True)["n"]
-        pos.append({"po": parsed["po"], "date": parsed["date"], "src": name, "have": have, "note": hbl.history_note(parsed["po"], comp["id"]), "po_hdr": b["po"], **{k: v for k, v in b.items() if k != "po"}})
+        pos.append({"po": parsed["po"], "date": parsed["date"], "src": name, "have": have,
+                    "have_url": url_for("sales.invoices", po=parsed["po"]), "note": hbl.history_note(parsed["po"], comp["id"]), "po_hdr": b["po"], **{k: v for k, v in b.items() if k != "po"}})
     if not pos:
         return redirect(url_for("poread.index", customer_id=cid))
     for p in pos:
@@ -394,11 +395,34 @@ def hbl_make():
     except ValueError:
         data = []
     made, skipped, last = 0, 0, ""
-    for p in data:
-        if not request.form.get("on_" + str(p.get("po"))):
+    f = request.form
+    for pi, p in enumerate(data):
+        if not f.get("on_" + str(p.get("po"))):
             continue
-        date = request.form.get("date_" + str(p.get("po"))) or p.get("date")
-        created, sk, b, note = hbl.import_dcs(hcust, str(p["po"]), date, p.get("header"), p.get("dcs") or [])
+        date = f.get("date_" + str(p.get("po"))) or p.get("date")
+        dcs = []
+        for di, d in enumerate(p.get("dcs") or []):
+            if not f.get(f"d_{pi}_{di}"):                       # a request that was unticked is not made
+                continue
+            lines = []
+            for li, l in enumerate(d["lines"]):
+                if not f.get(f"x_{pi}_{di}_{li}"):
+                    continue
+                try:
+                    qty = float(f.get(f"q_{pi}_{di}_{li}") or 0)
+                    price = float(f.get(f"p_{pi}_{di}_{li}") or 0)
+                except ValueError:
+                    continue
+                if f.get("usepo_" + str(p.get("po"))) and l.get("po_price") and l["po_price"] > price and float(l["price"]) == price:
+                    price = l["po_price"]                      # bill the item at the PO price (only where it was not edited by hand)
+                if qty <= 0:
+                    continue
+                lines.append({**l, "qty": qty, "price": price, "origQty": l.get("origQty", qty)})
+            if lines:
+                dcs.append({**d, "lines": lines})
+        if not dcs:
+            continue
+        created, sk, b, note = hbl.import_dcs(hcust, str(p["po"]), date, p.get("header"), dcs)
         made += len(created)
         skipped += sk
         last = str(p["po"])

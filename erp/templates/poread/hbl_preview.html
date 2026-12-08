@@ -15,25 +15,49 @@
     <label>Date on the papers<input type="date" name="date_{{ p.po }}" value="{{ p.date }}"></label>
     <span class="muted">{{ p.dcs|length }} branch requests · {{ p.dcs|map(attribute='lines')|map('length')|sum }} lines · from {{ p.src }}</span>
   </div>
-  {% if p.have %}<p class="tag open" style="display:inline-block">{{ p.have }} request(s) of this PO are already in the ERP. Only new requests will be made; the others are kept as they are.</p>{% endif %}
+  {% if p.have %}<div class="card" style="background:#fdecea;border:2px solid #c0392b;padding:10px 14px;margin:6px 0">
+    <b style="color:#c0392b">DUPLICATE PO:</b> PO {{ p.po }} is already in the ERP ({{ p.have }} request(s) were made before).
+    <a href="{{ p.have_url }}" target="_blank">Open its invoices</a>. It is unticked, so nothing will be made twice. Tick it only to add requests that are missing; the existing ones are always kept.</div>{% endif %}
   {% if p.note %}<p class="err" style="margin:6px 0">{{ p.note }}</p>{% endif %}
   {% for w in p.warnings %}<p class="err" style="margin:4px 0">{{ w }}</p>{% endfor %}
+  {% set gap = (p.po_hdr.excl or 0) - p.ours.ex %}
   <div style="display:flex;gap:26px;flex-wrap:wrap;margin:6px 0 10px">
     <span>PO total before GST: <b>{{ cur }} {{ '{:,.2f}'.format(p.po_hdr.excl or 0) }}</b></span>
     <span>Our bills before GST: <b>{{ cur }} {{ '{:,.2f}'.format(p.ours.ex) }}</b></span>
     <span>PO total with GST: <b>{{ cur }} {{ '{:,.2f}'.format(p.po_hdr.incl or 0) }}</b></span>
     <span>Our bills with GST: <b>{{ cur }} {{ '{:,.2f}'.format(p.ours.net) }}</b></span>
-    <span class="muted">Our total is never above the PO. Check it against the physical PO copy.</span></div>
-  <details style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">Item prices: PO price against our HBL rate</summary>
-    <div class="tablewrap"><table><tr><th>Code</th><th>Item</th><th class="n">Qty</th><th class="n">PO price</th><th class="n">Our price</th></tr>
-    {% for r in p.rate_rows %}<tr><td>{{ r.code }}</td><td>{{ r.name }}</td><td class="n">{{ r.qty }}</td><td class="n">{{ '%.2f'|format(r.po_price) }}</td>
-      <td class="n"><b>{{ '%.2f'|format(r.our_price) }}</b>{% if r.our_price < r.mr %} <span class="muted">(our rate {{ '%.2f'|format(r.mr) }}, cut to the PO)</span>{% endif %}</td></tr>{% endfor %}
+    <span style="font-weight:700;color:{{ '#b45309' if gap > 0.005 else '#1a7f37' }}">{% if gap > 0.005 %}PO is {{ cur }} {{ '{:,.2f}'.format(gap) }} higher than our bills{% else %}Totals match{% endif %}</span></div>
+  {% set off = p.rate_rows|selectattr('diff', 'gt', 0.004)|list %}
+  {% if gap > 0.005 %}<div class="card" style="background:#fff8e6;border:1px solid #e0a800;padding:10px 14px;margin:0 0 10px">
+    <b>Why the PO is higher:</b> on these items the PO price is above our HBL rate. To make the bill match the PO, change the rate of these items in <a href="{{ url_for('hbl.items') }}" target="_blank">HBL item rates</a>,
+    or tick the box under the table to bill them at the PO price.
+    <div class="tablewrap"><table><tr><th>Code</th><th>Item</th><th class="n">Qty</th><th class="n">PO price</th><th class="n">Our rate</th><th class="n">PO pays more by</th></tr>
+    {% for r in off|sort(attribute='diff', reverse=true) %}<tr><td>{{ r.code }}</td><td>{{ r.name }}</td><td class="n">{{ r.qty }}</td><td class="n">{{ '%.4f'|format(r.po_price) }}</td>
+      <td class="n">{{ '%.4f'|format(r.our_price) }}</td><td class="n"><b>{{ '{:,.2f}'.format(r.diff) }}</b></td></tr>{% endfor %}
+    <tr><td colspan="5"><b>Total of these items</b></td><td class="n"><b>{{ '{:,.2f}'.format(off|sum(attribute='diff')) }}</b></td></tr></table></div>
+    <label class="check" style="margin-top:6px"><input type="checkbox" name="usepo_{{ p.po }}"> Bill the items above at the PO price (total then matches the PO)</label></div>{% endif %}
+  <details style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">All items: PO price against our HBL rate</summary>
+    <div class="tablewrap"><table><tr><th>Code</th><th>Item</th><th class="n">Qty</th><th class="n">PO price</th><th class="n">Our price</th><th class="n">Difference</th></tr>
+    {% for r in p.rate_rows %}<tr><td>{{ r.code }}</td><td>{{ r.name }}</td><td class="n">{{ r.qty }}</td><td class="n">{{ '%.4f'|format(r.po_price) }}</td>
+      <td class="n"><b>{{ '%.4f'|format(r.our_price) }}</b>{% if not r.mr %} <span class="tag">no HBL rate</span>{% endif %}</td><td class="n">{{ '{:,.2f}'.format(r.diff) if r.diff|abs > 0.004 else '' }}</td></tr>{% endfor %}
     </table></div></details>
-  <div class="tablewrap"><table>
-    <tr><th>#</th><th>Request (REQ)</th><th>Branch</th><th>Contact</th><th class="n">Lines</th><th class="n">Amount before GST</th></tr>
-    {% for d in p.dcs %}<tr><td>{{ loop.index }}</td><td>{{ d.req }}</td><td>{{ d.loc }}</td><td>{{ d.person }} {{ d.phone }}</td><td class="n">{{ d.lines|length }}</td>
-      <td class="n">{{ '{:,.2f}'.format(d.ex) }}</td></tr>{% endfor %}
-  </table></div>
+  {% set pi = loop.index0 %}
+  {% for d in p.dcs %}{% set di = loop.index0 %}
+  <details style="border:1px solid var(--line, #ddd);border-radius:8px;margin-bottom:6px;padding:6px 10px">
+    <summary style="cursor:pointer;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+      <input type="checkbox" name="d_{{ pi }}_{{ di }}" checked onclick="event.stopPropagation()">
+      <b>REQ {{ d.req }}</b><span>{{ d.loc }}</span><span class="muted">{{ d.person }} {{ d.phone }}</span>
+      <span class="muted">{{ d.lines|length }} items</span><b style="margin-left:auto">{{ cur }} {{ '{:,.2f}'.format(d.ex) }}</b></summary>
+    <div class="tablewrap"><table>
+      <tr><th></th><th>Item</th><th>Code</th><th>Unit</th><th class="n">Qty</th><th class="n">PO price</th><th class="n">Our price</th><th class="n">Amount</th></tr>
+      {% for l in d.lines %}{% set li = loop.index0 %}<tr>
+        <td><input type="checkbox" name="x_{{ pi }}_{{ di }}_{{ li }}" checked title="Untick to leave this item out"></td>
+        <td>{{ l.name }}</td><td class="muted">{{ l.code }}</td><td>{{ l.unit }}</td>
+        <td class="n"><input name="q_{{ pi }}_{{ di }}_{{ li }}" value="{{ l.qty }}" inputmode="decimal" style="width:70px;text-align:right"></td>
+        <td class="n">{{ '%.4f'|format(l.po_price) }}</td>
+        <td class="n"><input name="p_{{ pi }}_{{ di }}_{{ li }}" value="{{ '%.4f'|format(l.price) }}" inputmode="decimal" style="width:90px;text-align:right"></td>
+        <td class="n">{{ '{:,.2f}'.format(l.qty * l.price) }}</td></tr>{% endfor %}
+    </table></div></details>{% endfor %}
 </div>
 {% endfor %}
 <p><button class="btn">{{ icon('upload', 16) }} Make invoices &amp; DCs</button> <a class="btn light" href="{{ url_for('poread.index', customer_id=cid) }}">Cancel</a></p>

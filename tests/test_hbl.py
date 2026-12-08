@@ -621,12 +621,26 @@ def test_upload_po_reads_hbl_and_makes_dcs(app):
     assert r.status_code == 200 and "48466-999" in r.text and "446872" in r.text and "452166" in r.text
     payload = re.search(r'<textarea name="payload" hidden>(.*?)</textarea>', r.text, re.S).group(1)
     import html
-    r = admin.post("/po-read/hbl-make", data={"customer_id": cid, "_csrf": tok, "payload": html.unescape(payload), "on_48466-999": "1", "date_48466-999": "2026-12-02"})
+    import json
+    pl = json.loads(html.unescape(payload))
+    assert "x_0_0_0" in r.text and "q_0_1_0" in r.text and 'name="d_0_1"' in r.text          # every item is on the page, editable
+    form = {"customer_id": cid, "_csrf": tok, "payload": html.unescape(payload), "on_48466-999": "1", "date_48466-999": "2026-12-02"}
+    for di, d in enumerate(pl[0]["dcs"]):
+        form[f"d_0_{di}"] = "1"
+        for li, l in enumerate(d["lines"]):
+            form[f"x_0_{di}_{li}"] = "1"
+            form[f"q_0_{di}_{li}"] = str(l["qty"])
+            form[f"p_0_{di}_{li}"] = str(l["price"])
+    form["q_0_0_0"] = "40"                                                     # edited on the preview: 40 instead of 50
+    r = admin.post("/po-read/hbl-make", data=form)
     assert r.status_code == 302
     with app.app_context():
         n = q("SELECT COUNT(*) AS n FROM hbl_dcs WHERE po_no = '48466-999'", one=True)["n"]
         assert n == 2
     # a second upload only keeps the existing requests
-    r = admin.post("/po-read/hbl-make", data={"customer_id": cid, "_csrf": tok, "payload": html.unescape(payload), "on_48466-999": "1"})
+    r = admin.post("/po-read/hbl-make", data=form)
     with app.app_context():
         assert q("SELECT COUNT(*) AS n FROM hbl_dcs WHERE po_no = '48466-999'", one=True)["n"] == 2
+        assert q("SELECT qty FROM hbl_lines l JOIN hbl_dcs d ON d.invoice_id = l.invoice_id WHERE d.po_no = '48466-999' AND d.req = '446872' AND l.code = 'SE00000081'", one=True)["qty"] == 40
+    r = admin.post("/po-read/", data={"customer_id": cid, "_csrf": tok, "files": (io.BytesIO(data), "po.pdf")}, content_type="multipart/form-data")
+    assert "DUPLICATE PO" in r.text

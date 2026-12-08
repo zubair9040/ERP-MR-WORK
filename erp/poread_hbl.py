@@ -131,9 +131,6 @@ def build(parsed, rates, cap=True):
             mr = price
             if cap and bp > 0 and mr > bp:
                 price = bp
-            k = (code, bp)
-            e = rate_rows.setdefault(k, {"code": code, "name": name, "po_price": bp, "our_price": price, "mr": mr, "qty": 0})
-            e["qty"] += qty
         else:
             missing.add(code)
             name, unit, price = r["desc"], r["uom"], bp
@@ -167,6 +164,18 @@ def build(parsed, rates, cap=True):
             best[1]["price"] = max(0, best[1]["price"] - r_ / best[1]["qty"])
             cuts.append(r_)
     ours = _totals(dcs)
+    agg = {}
+    for d in dcs:                                           # PO price against what we bill, per item (after any trimming)
+        for l in d["lines"]:
+            e = agg.setdefault((l["code"], l["po_price"]), {"code": l["code"], "name": l["name"], "po_price": l["po_price"], "qty": 0, "amt": 0.0,
+                                                           "mr": (rates.get(l["code"]) or (0, 0, 0))[2] or None})
+            e["qty"] += l["qty"]
+            e["amt"] += l["qty"] * l["price"]
+    rate_rows = {}
+    for k, e in agg.items():
+        e["our_price"] = e["amt"] / e["qty"] if e["qty"] else 0
+        e["diff"] = round(e["po_price"] * e["qty"] - e["amt"], 2)       # how much the PO pays more than we bill on this item
+        rate_rows[k] = e
     for d in dcs:
         d["ex"] = _r2(sum(l["qty"] * l["price"] for l in d["lines"]))
     if missing:
