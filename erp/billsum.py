@@ -8,9 +8,15 @@ def _digits(v):
     return int(d) if d else 0
 
 
+MR2_START = 25000
+
+
 def next_summary_no(company_id):
     """One more than the highest summary number used by this company (HBL billings, summaries made from the Invoices tab, or the seed number)."""
     last = int(settings().get(f"hbl_next_sumno_c{company_id}") or 1) - 1
+    co = q("SELECT code, name FROM companies WHERE id = ?", (company_id,), one=True)
+    if co and "MR2" in f"{co['code']} {co['name']}".upper().replace(" ", ""):
+        last = max(last, MR2_START - 1)          # M.R Enterprises (MR2) summaries start at 25000
     for r in q("SELECT bl.sumno FROM hbl_billings bl JOIN po_batches b ON b.id = bl.batch_id WHERE b.company_id = ?", (company_id,)):
         last = max(last, _digits(r["sumno"]))
     last = max(last, q("SELECT COALESCE(MAX(number), 0) AS m FROM bill_summaries WHERE company_id = ?", (company_id,), one=True)["m"])

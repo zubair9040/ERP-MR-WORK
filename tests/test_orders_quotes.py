@@ -1525,3 +1525,15 @@ def test_upload_po_preview_shows_duplicate_box_for_a_pdf_already_invoiced(app):
                                        "on_0_0": "1", "code_0_0": "", "new_0_0": "1", "desc_0_0": "Stapler No10", "unit_0_0": "Each", "qty_0_0": "5", "price_0_0": "100"})
     again = upload()
     assert "DUPLICATE:" in again and "is already invoiced" in again
+
+
+def test_mr2_summary_start_and_slip_code(app):
+    from erp import billsum, batchpdf
+    with app.app_context():
+        co = q("SELECT id, code, name FROM companies ORDER BY id")
+        for c in co:
+            n = billsum.next_summary_no(c["id"])
+            if "MR2" in (c["code"] + c["name"]).upper().replace(" ", ""):
+                assert n >= 25000
+        assert batchpdf._first_line("Branch X\nRoad 1") == "Branch X"
+        assert batchpdf._first_line("Only address") == ""

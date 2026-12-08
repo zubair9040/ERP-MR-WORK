@@ -62,6 +62,12 @@ def _dmy(iso):
         return str(iso or "")
 
 
+def _first_line(t):
+    """First line of a multi-line Deliver-to (the branch name when it was filled from the branch)."""
+    ls = [l.strip() for l in (t or "").splitlines() if l.strip()]
+    return ls[0] if len(ls) > 1 else ""
+
+
 # ---- collecting the data ------------------------------------------------------------------------------
 def collect(ids):
     """One dict per invoice (in invoice date / number order) with everything the pages need."""
@@ -78,7 +84,7 @@ def collect(ids):
         rate = r["tax_rate"] or 0
         addr = (r["deliver_to"] or "").strip() or r["hbl_loc"] or " ".join(v for v in (r["bname"], r["baddress"]) if v) or r["caddress"] or ""
         out.append({"inv": r, "btype": (r["branch_type"] or r["bbtype"] or ""), "lines": lines, "dc": r["hbl_dc"] or r["number"], "req": r["hbl_req"] or r["ref_no"] or "",
-                    "cc": r["hbl_cc"] or r["bcode"] or "", "loc": r["hbl_loc"] or r["bname"] or "", "addr": addr, "po": r["po_no"] or "", "tax_rate": rate,
+                    "cc": r["hbl_cc"] or r["branch_code"] or r["bcode"] or "", "loc": r["hbl_loc"] or r["bname"] or _first_line(r["deliver_to"]), "addr": addr, "po": r["po_no"] or "", "tax_rate": rate,
                     "taxable": r["subtotal"] if r["tax"] else 0, "nontax": 0 if r["tax"] else r["subtotal"],
                     "person": r["contact_person"] or r["hbl_person"] or r["ccontact"] or "",
                     "phone": r["contact_phone"] or r["hbl_phone"] or r["bphone"] or r["cphone"] or r["cwa"] or ""})
