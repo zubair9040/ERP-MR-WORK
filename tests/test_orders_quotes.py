@@ -422,6 +422,9 @@ def test_ticked_invoices_print_as_bills_dcs_slips_and_summaries_and_bulk_marks(a
         return pymupdf.open(stream=r.data, filetype="pdf")
     assert len(pdf("slips")) == 5 and len(pdf("dcs")) >= 5 and len(pdf("invoices")) >= 5
     assert len(pdf("summary")) == 1 and len(pdf("items")) == 1
+    bp_ = pdf("billpack")
+    assert len(bp_) >= 2 + 2 * 5 and "DELIVERY MEMO" in "".join(pg.get_text() for pg in bp_)       # summary + item summary + invoice and DC of each of the 5 bills
+    assert "BILL PACK" in page
     assert len(pdf("pack")) >= 9              # 2 summaries + 2 sales tax invoices (GST companies) + item summary + a bill for every invoice
     text = pdf("invoices")[0].get_text()
     assert "NET AMOUNT (TOTAL INCL. TAX)" in text and "SUB TOTAL (TAX ITEMS)" in text           # the totals box at the end, like the HBL pack

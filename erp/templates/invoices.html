@@ -24,7 +24,7 @@
 <div class="selbar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;margin:8px 0;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:10px">
   <b id="selcount">0 invoices ticked</b>
   <span class="muted">Print ticked:</span>
-  {% for w, t in [('invoices', 'Invoices'), ('dcs', 'DCs'), ('slips', 'Address slips'), ('summary', 'Branch summary'), ('items', 'Item summary')] %}
+  {% for w, t in [('invoices', 'Invoices'), ('dcs', 'DCs'), ('slips', 'Address slips'), ('summary', 'Branch summary'), ('items', 'Item summary'), ('billpack', 'BILL PACK (summary + items + invoice & DC)')] %}
   <button class="btn light small" formaction="{{ url_for('sales.invoices_print') }}" formtarget="_blank" name="what" value="{{ w }}" disabled data-sel>{{ icon('print', 14) }} {{ t }}</button>{% endfor %}
   <span class="sepv"></span>
   <button class="btn light small" name="state" value="yes" disabled data-sel>{{ icon('check', 14) }} Mark delivered</button>

@@ -1667,7 +1667,7 @@ def invoices_print():
     from . import batchpdf, billsum, gstinv
     from .companies import co_images, co_settings
     what = request.form.get("what")
-    if what not in ("invoices", "dcs", "slips", "summary", "items", "pack"):
+    if what not in ("invoices", "dcs", "slips", "summary", "items", "pack", "billpack"):
         abort(400)
     ids = _ticked_ids()
     if not ids:
@@ -1678,10 +1678,10 @@ def invoices_print():
         return _back_to_list()
     items = batchpdf.collect(ids)
     cos = {d["inv"]["company_id"] for d in items}
-    if what in ("summary", "items", "pack") and len(cos) > 1:
+    if what in ("summary", "items", "pack", "billpack") and len(cos) > 1:
         flash("A summary is for one company. Tick the invoices of one company.", "err")
         return _back_to_list()
-    if what in ("summary", "items", "pack"):
+    if what in ("summary", "items", "pack", "billpack"):
         kinds = {}
         for d in items:
             kinds[d["btype"] or "type not set"] = kinds.get(d["btype"] or "type not set", 0) + 1
@@ -1692,7 +1692,7 @@ def invoices_print():
     cid = items[0]["inv"]["company_id"]
     s_, imgs = co_settings(cid), co_images(cid)
     summ_no = ""
-    if what in ("summary", "items", "pack"):
+    if what in ("summary", "items", "pack", "billpack"):
         sm, _created = billsum.summary_for(cid, ids, g.user["id"], today())
         summ_no = sm["number"]
     if what == "pack":
@@ -1709,14 +1709,16 @@ def invoices_print():
                     stis.append(fh.read())
         hbl_c = company["hbl_customer_id"]
         pdf = batchpdf.build_pack(items, s_, imgs, summ_no, stis, undertaking=bool(hbl_c) and {d["inv"]["customer_id"] for d in items} == {hbl_c}, gst_label=label_no)
+    elif what == "billpack":      # branch summary, item summary, then for every bill: its invoice followed by its DC
+        pdf = batchpdf.build_billpack(items, s_, imgs, summ_no)
     else:
         pdf = batchpdf.build(items, what, s_, imgs, summary_no=summ_no)
-    if what in ("invoices", "pack"):          # printing the bills = the bills are made: show "Bill done" where nothing was marked yet
+    if what in ("invoices", "pack", "billpack"):          # printing the bills = the bills are made: show "Bill done" where nothing was marked yet
         for d in items:
             if not d["inv"]["void"] and stage_of(d["inv"]) == 0:
                 set_stage(d["inv"]["id"], 1, g.user["name"])
         commit()
-    label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "pack": "Bill_pack"}[what]
+    label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "pack": "Bill_pack", "billpack": "Bill_pack"}[what]
     nums = sorted(d["inv"]["number"] for d in items)
     names = {d["inv"]["cname"] for d in items}
     span = str(nums[0]) if nums[0] == nums[-1] else f"{nums[0]}-{nums[-1]}"

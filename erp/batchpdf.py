@@ -680,6 +680,15 @@ def merge(parts):
     return out.getvalue()
 
 
+def build_billpack(items, s, imgs, summary_no):
+    """Branch summary + item summary + one invoice and one DC per bill (the invoice, then its DC)."""
+    parts = [build(items, "summary", s, imgs, summary_no, label="CUSTOMER COPY"), build(items, "items", s, imgs, summary_no)]
+    for d in items:
+        parts.append(build([d], "invoices", s, imgs))
+        parts.append(build([d], "dcs", s, imgs))
+    return merge(parts)
+
+
 def build_pack(items, s, imgs, summary_no, sales_tax_pdfs=(), undertaking=False, gst_label=""):
     """The whole bill pack: summary (customer + office copy), sales tax invoice (both copies), the HBL undertaking, item summary, then every bill."""
     parts = []
