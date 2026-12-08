@@ -1702,3 +1702,23 @@ def test_branch_code_on_invoice_fills_that_customers_branch_only(app):
         with app.app_context():
             x("DELETE FROM customer_branches WHERE id IN (?, ?)", (a, b))
             commit()
+
+
+def test_branch_sample_file_downloads_and_imports_back(app):
+    import io
+
+    import openpyxl
+    from erp.db import x, commit
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = q("SELECT id FROM customers WHERE active = 1 ORDER BY id LIMIT 1", one=True)["id"]
+    r = admin.get(f"/po/branches/{cid}/sample")
+    assert r.status_code == 200 and r.data[:2] == b"PK"
+    ws = openpyxl.load_workbook(io.BytesIO(r.data))["branches"]
+    assert [c.value for c in ws[2]][:5] == ["Branch name", "Code", "Address", "City", "Region"]
+    admin.post(f"/po/branches/{cid}/import", data={"_csrf": _tok(admin, f"/customers/{cid}?tab=branches"), "file": (io.BytesIO(r.data), "s.xlsx")}, content_type="multipart/form-data")
+    with app.app_context():
+        b = q("SELECT * FROM customer_branches WHERE customer_id = ? AND name = 'Example Branch One'", (cid,), one=True)
+        assert b and b["code"] == "1001" and b["city"] == "Karachi" and b["region"] == "South" and b["branch_type"] == "Conventional"
+        x("DELETE FROM customer_branches WHERE customer_id = ? AND name LIKE 'Example Branch%'", (cid,))
+        commit()

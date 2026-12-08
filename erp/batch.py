@@ -320,6 +320,40 @@ def branch_save(cid):
     return redirect(url_for("sales.customer_view", cid=cid, tab="branches"))
 
 
+@bp.route("/branches/<int:cid>/sample")
+def branch_sample(cid):
+    """A ready Excel sheet with the branch columns (and two example rows) to fill in and load with Import."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from .sales import get_customer
+    c = get_customer(cid)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "branches"
+    from . import cocheck
+    cocheck.stamp(wb)
+    ws.append([f"Company: {cocheck.label()}" if cocheck.label() else ""])
+    ws["A1"].font = Font(bold=True, size=12)
+    ws.append(["Branch name", "Code", "Address", "City", "Region", "Contact", "Phone", "Email", "Type"])
+    for cell in ws[2]:
+        cell.font, cell.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
+    ws.append(["Example Branch One", "1001", "Shop 1, Main Road", "Karachi", "South", "Mr Ahmed", "0300-1111111", "", "Conventional"])
+    ws.append(["Example Branch Two", "1002", "Plot 5, Mall Road", "Lahore", "North", "", "", "", "Islamic"])
+    for col, w in zip("ABCDEFGHI", (28, 10, 40, 14, 14, 18, 16, 22, 14)):
+        ws.column_dimensions[col].width = w
+    note = wb.create_sheet("How to use")
+    for t in (f"Fill one row per branch of {c['name']} (delete the two example rows). Only 'Branch name' is required.",
+              "Code is what you type on the invoice: the ERP then fills this branch's address, city and Type by itself.",
+              "Type is Conventional or Islamic. A branch already in the ERP only gets its EMPTY address / city / region filled; nothing typed is overwritten.",
+              "Save as .xlsx and use Customers > this customer > Branches > Import."):
+        note.append([t])
+    note.column_dimensions["A"].width = 130
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="branches_import_sample.xlsx")
+
+
 @bp.route("/branches/<int:cid>/import", methods=["POST"])
 def branch_import(cid):
     """Excel / CSV with columns: Branch name, Code, Address, Contact, Phone, Email."""
@@ -347,12 +381,13 @@ def branch_import(cid):
         return redirect(url_for("sales.customer_view", cid=cid, tab="branches"))
     keys = {"name": ("branch", "name", "branch name"), "code": ("code", "branch code"), "address": ("address",),
             "btype": ("type", "branch type"), "city": ("city", "branch city"), "region": ("region", "area", "zone"), "contact": ("contact", "contact person"), "phone": ("phone", "mobile", "whatsapp", "cell"), "email": ("email", "e-mail")}
-    head = [h.strip().lower() for h in (data[0] if data else [])]
+    hrow = next((n for n, r in enumerate(data[:6]) if any(str(h).strip().lower() in keys["name"] for h in r)), None)      # the headings may sit under a "Company: ..." line
+    head = [str(h).strip().lower() for h in (data[hrow] if hrow is not None else [])]
     col = {k: next((i for i, h in enumerate(head) if h in names), None) for k, names in keys.items()}
     if col["name"] is None:
         col, start = {"name": 0, "code": 1, "address": 2, "contact": 3, "phone": 4, "email": 5}, 0
     else:
-        start = 1
+        start = hrow + 1
     have = {r["name"].lower() for r in q("SELECT name FROM customer_branches WHERE customer_id = ?", (cid,))}
     n = upd = 0
     for r in data[start:]:

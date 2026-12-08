@@ -142,7 +142,8 @@
     <button class="btn small">{{ icon('plus', 14) }} Add branch</button></form>
   <form method="post" action="{{ url_for('po.branch_import', cid=c.id) }}" enctype="multipart/form-data" class="rowform" style="margin-top:10px">{{ csrf_field() }}
     <span class="muted" style="font-size:13px">Many branches? Import from Excel / CSV with columns <b>Branch name, Code, Address, City, Region, Contact, Phone, Email, Type</b> (Type = Conventional or Islamic, optional). Branches already there only get their empty address / city / region filled:</span>
-    <input type="file" name="file" accept=".xlsx,.csv" required><button class="btn light small">{{ icon('upload', 14) }} Import</button></form>
+    <input type="file" name="file" accept=".xlsx,.csv" required><button class="btn light small">{{ icon('upload', 14) }} Import</button>
+    <a class="btn light small" href="{{ url_for('po.branch_sample', cid=c.id) }}">{{ icon('excel', 14) }} Download sample file</a></form>
   {% endif %}
   {% elif tab == 'pos' %}
   <div class="tablewrap"><table>
