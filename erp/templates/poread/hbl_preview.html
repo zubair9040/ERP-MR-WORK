@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Check the HBL PO{% endblock %}
+{% block content %}
+<form method="post" action="{{ url_for('poread.hbl_make') }}">{{ csrf_field() }}
+<input type="hidden" name="customer_id" value="{{ cid }}"><textarea name="payload" hidden>{{ payload }}</textarea>
+<div class="card" style="margin-bottom:12px">
+  <h3 style="margin:0 0 6px">{{ cname }} · HBL purchase order{{ 's' if pos|length != 1 }}</h3>
+  <p class="muted" style="margin:0">One invoice and DC is made <b>for each branch request (REQ)</b>, with the next real invoice / DC numbers. Prices come from your <b>HBL item rates</b>
+    and are never above the PO rate. Nothing is saved until you press <b>Make invoices &amp; DCs</b>. The bill pack is made later from the Invoices screen.</p>
+</div>
+{% for p in pos %}
+<div class="card" style="margin-bottom:14px">
+  <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+    <label class="check"><input type="checkbox" name="on_{{ p.po }}" {{ '' if p.have else 'checked' }}> <b style="font-size:16px">PO {{ p.po }}</b></label>
+    <label>Date on the papers<input type="date" name="date_{{ p.po }}" value="{{ p.date }}"></label>
+    <span class="muted">{{ p.dcs|length }} branch requests · {{ p.dcs|map(attribute='lines')|map('length')|sum }} lines · from {{ p.src }}</span>
+  </div>
+  {% if p.have %}<p class="tag open" style="display:inline-block">{{ p.have }} request(s) of this PO are already in the ERP. Only new requests will be made; the others are kept as they are.</p>{% endif %}
+  {% if p.note %}<p class="err" style="margin:6px 0">{{ p.note }}</p>{% endif %}
+  {% for w in p.warnings %}<p class="err" style="margin:4px 0">{{ w }}</p>{% endfor %}
+  <div style="display:flex;gap:26px;flex-wrap:wrap;margin:6px 0 10px">
+    <span>PO total before GST: <b>{{ cur }} {{ '{:,.2f}'.format(p.po_hdr.excl or 0) }}</b></span>
+    <span>Our bills before GST: <b>{{ cur }} {{ '{:,.2f}'.format(p.ours.ex) }}</b></span>
+    <span>PO total with GST: <b>{{ cur }} {{ '{:,.2f}'.format(p.po_hdr.incl or 0) }}</b></span>
+    <span>Our bills with GST: <b>{{ cur }} {{ '{:,.2f}'.format(p.ours.net) }}</b></span>
+    <span class="muted">Our total is never above the PO. Check it against the physical PO copy.</span></div>
+  <details style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">Item prices: PO price against our HBL rate</summary>
+    <div class="tablewrap"><table><tr><th>Code</th><th>Item</th><th class="n">Qty</th><th class="n">PO price</th><th class="n">Our price</th></tr>
+    {% for r in p.rate_rows %}<tr><td>{{ r.code }}</td><td>{{ r.name }}</td><td class="n">{{ r.qty }}</td><td class="n">{{ '%.2f'|format(r.po_price) }}</td>
+      <td class="n"><b>{{ '%.2f'|format(r.our_price) }}</b>{% if r.our_price < r.mr %} <span class="muted">(our rate {{ '%.2f'|format(r.mr) }}, cut to the PO)</span>{% endif %}</td></tr>{% endfor %}
+    </table></div></details>
+  <div class="tablewrap"><table>
+    <tr><th>#</th><th>Request (REQ)</th><th>Branch</th><th>Contact</th><th class="n">Lines</th><th class="n">Amount before GST</th></tr>
+    {% for d in p.dcs %}<tr><td>{{ loop.index }}</td><td>{{ d.req }}</td><td>{{ d.loc }}</td><td>{{ d.person }} {{ d.phone }}</td><td class="n">{{ d.lines|length }}</td>
+      <td class="n">{{ '{:,.2f}'.format(d.ex) }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+{% endfor %}
+<p><button class="btn">{{ icon('upload', 16) }} Make invoices &amp; DCs</button> <a class="btn light" href="{{ url_for('poread.index', customer_id=cid) }}">Cancel</a></p>
+</form>
+{% endblock %}

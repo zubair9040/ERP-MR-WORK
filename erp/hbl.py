@@ -675,6 +675,9 @@ def app_page():
     ensure_items()
     pre = None
     ids = [int(p) for v in request.args.getlist("inv") for p in v.split(",") if p.strip().isdigit()]
+    if not ids:                      # reading an HBL PO now happens in Upload PO, like every other bank
+        c = customer()
+        return redirect(url_for("poread.index", customer_id=c["id"]) if c else url_for("poread.index"))
     if ids:
         marks = ",".join("?" * len(ids))
         rows = q(f"""SELECT d.po_no, d.dc_no, i.number FROM hbl_dcs d JOIN invoices i ON i.id = d.invoice_id JOIN po_batches b ON b.id = d.batch_id
@@ -898,26 +901,19 @@ def _sync_invoice(iid):
     x("UPDATE invoices SET subtotal = ?, tax = ?, total = ?, tax_rate = ?, updated_at = ? WHERE id = ?", (sub, total - sub, total, rate, now(), iid))
 
 
-@bp.route("/api/import", methods=["POST"])
-def api_import():
-    """Creates the PO batch and one real invoice (= DC number) per branch request. Safe to repeat: existing requests are kept."""
-    c = customer()
-    j = request.get_json(silent=True) or {}
-    po = str(j.get("po") or "").strip()
-    if not c:
-        return jsonify(error="Choose the HBL head-office customer first: click 'Setup' above this box, pick the customer and Save."), 400
-    if not po or not j.get("dcs"):
-        return jsonify(error="Nothing to create."), 400
+def import_dcs(c, po, date, header, dcs):
+    """Creates the PO batch and one real invoice (= DC number) per branch request. Safe to repeat: existing requests are kept.
+    Returns (created, skipped, batch, history note). Used by the HBL page and by Upload PO."""
     note = history_note(po, co()["id"])
     x("UPDATE customers SET bill_submit = 1 WHERE id = ?", (c["id"],))      # the bank's bills must be handed in: show them on the dashboard until submitted
     comp = co()
     b = _batch(po, c, create=True)
-    h = j.get("header") or {}
+    h = header or {}
     x("UPDATE po_batches SET po_excl = ?, po_tax = ?, po_incl = ? WHERE id = ?", (h.get("excl"), h.get("tax"), h.get("incl"), b["id"]))
     have = {r["req"] for r in q("SELECT req FROM hbl_dcs WHERE batch_id = ?", (b["id"],))}
-    date = (j.get("date") or today())[:10]
+    date = (date or today())[:10]
     created = []
-    for d in j["dcs"]:
+    for d in dcs:
         req = str(d.get("req") or "")
         if req in have:
             continue
@@ -947,7 +943,21 @@ def api_import():
         _sync_invoice(iid)
         created.append({"req": req, "dc": dc_no, "inv": number})
     commit()
-    return jsonify(ok=True, created=created, history=note, skipped=len(j["dcs"]) - len(created), batch_url=url_for("po.view", bid=b["id"]))
+    return created, len(dcs) - len(created), b, note
+
+
+@bp.route("/api/import", methods=["POST"])
+def api_import():
+    """Creates the PO batch and one real invoice (= DC number) per branch request. Safe to repeat: existing requests are kept."""
+    c = customer()
+    j = request.get_json(silent=True) or {}
+    po = str(j.get("po") or "").strip()
+    if not c:
+        return jsonify(error="Choose the HBL head-office customer first: click 'Setup' above this box, pick the customer and Save."), 400
+    if not po or not j.get("dcs"):
+        return jsonify(error="Nothing to create."), 400
+    created, skipped, b, note = import_dcs(c, po, j.get("date"), j.get("header"), j["dcs"])
+    return jsonify(ok=True, created=created, history=note, skipped=skipped, batch_url=url_for("po.view", bid=b["id"]))
 
 
 @bp.route("/api/bill", methods=["POST"])

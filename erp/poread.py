@@ -291,8 +291,24 @@ def index():
             flash("Choose the customer and the PO file(s).", "err")
             return render_template("poread/index.html", custs=custs, cid=cid)
         check_customer_access(cid)
+        blobs = [(f.filename, f.read()) for f in files]
+        from . import poread_hbl
+        hbl_files = [(n, d) for n, d in blobs if n.lower().endswith(".pdf") and poread_hbl.looks_like_hbl(d)]
+        if hbl_files:
+            if len(hbl_files) != len(blobs):
+                flash("HBL purchase orders go in on their own: upload the HBL PO file(s) separately from the other banks' POs.", "err")
+                return render_template("poread/index.html", custs=custs, cid=cid)
+            return _hbl_preview(hbl_files, cid)
         groups, problems = [], []
-        for f in files:
+        import io as _io
+
+        class _F:                      # the file bytes were read once above
+            def __init__(self, n, d):
+                self.filename, self._d = n, d
+
+            def read(self):
+                return self._d
+        for f in [_F(n, d) for n, d in blobs]:
             try:
                 parsed = read_pdf(f.read()) if f.filename.lower().endswith(".pdf") else read_xlsx(f.read())
             except Exception as e:  # noqa: BLE001 - tell which file is bad, keep the others
@@ -313,6 +329,71 @@ def index():
         return render_template("poread/preview.html", groups=groups, nfiles=len(files), cid=cid, cname=next((c["name"] for c in custs if c["id"] == cid), ""),
                                gst=bool(co and co["gst_registered"]), cur=settings().get("currency", "Rs"))
     return render_template("poread/index.html", custs=custs, cid=request.args.get("customer_id", type=int))
+
+
+def _hbl_preview(files, cid):
+    """HBL purchase orders: one invoice / DC per branch request, HBL rates, never above the PO."""
+    import json
+    from . import hbl, poread_hbl
+    comp, hcust = hbl.co(), hbl.customer()
+    if not comp or not hcust or hcust["id"] != cid:
+        flash("This is an HBL purchase order. Choose the company that has HBL switched on in the company bar, and the HBL head-office customer (see 'HBL setup & old record').", "err")
+        return redirect(url_for("poread.index", customer_id=cid))
+    hbl.ensure_items()
+    rates = {r["code"]: (r["name"], r["unit"], r["price"]) for r in q("SELECT * FROM hbl_company_items WHERE company_id = ? AND active = 1", (comp["id"],))}
+    pos = []
+    for name, data in files:
+        try:
+            parsed = poread_hbl.parse(data)
+        except Exception as e:  # noqa: BLE001
+            flash(f"{name}: could not be read ({e})", "err")
+            continue
+        if not parsed["po"] or not parsed["rows"]:
+            flash(f"{name}: no HBL PO number or lines were found.", "err")
+            continue
+        b = poread_hbl.build(parsed, rates)
+        have = q("SELECT COUNT(*) AS n FROM hbl_dcs d JOIN po_batches p ON p.id = d.batch_id WHERE p.customer_id = ? AND p.po_no = ? AND p.void = 0", (cid, parsed["po"]), one=True)["n"]
+        pos.append({"po": parsed["po"], "date": parsed["date"], "src": name, "have": have, "note": hbl.history_note(parsed["po"], comp["id"]), "po_hdr": b["po"], **{k: v for k, v in b.items() if k != "po"}})
+    if not pos:
+        return redirect(url_for("poread.index", customer_id=cid))
+    for p in pos:
+        p["payload"] = {"po": p["po"], "date": p["date"], "header": p["po_hdr"], "dcs": p["dcs"]}
+    payload = json.dumps([p["payload"] for p in pos])
+    return render_template("poread/hbl_preview.html", pos=pos, payload=payload, cid=cid, cname=hcust["name"], cur=settings().get("currency", "Rs"))
+
+
+@bp.route("/hbl-make", methods=["POST"])
+def hbl_make():
+    """Creates the invoices / DCs of the checked HBL POs (the same as the old HBL drop page did)."""
+    import json
+    from . import hbl
+    cid = request.form.get("customer_id", type=int)
+    check_customer_access(cid)
+    hcust = hbl.customer()
+    if not hbl.co() or not hcust or hcust["id"] != cid:
+        flash("Choose the company that has HBL switched on, and the HBL head-office customer.", "err")
+        return redirect(url_for("poread.index", customer_id=cid))
+    try:
+        data = json.loads(request.form.get("payload") or "[]")
+    except ValueError:
+        data = []
+    made, skipped, last = 0, 0, ""
+    for p in data:
+        if not request.form.get("on_" + str(p.get("po"))):
+            continue
+        date = request.form.get("date_" + str(p.get("po"))) or p.get("date")
+        created, sk, b, note = hbl.import_dcs(hcust, str(p["po"]), date, p.get("header"), p.get("dcs") or [])
+        made += len(created)
+        skipped += sk
+        last = str(p["po"])
+        if note:
+            flash(note, "err")
+    if not made:
+        flash("Nothing was created" + (" (those requests already exist in the ERP)." if skipped else "."), "err")
+        return redirect(url_for("poread.index", customer_id=cid))
+    flash(f"{made} invoices / DCs were made from the HBL PO." + (f" {skipped} request(s) were already in the ERP and kept." if skipped else "")
+          + " Now tick the delivered DCs on the Invoices screen and press Make bill pack.", "ok")
+    return redirect(url_for("sales.invoices", po=last))
 
 
 @bp.route("/make", methods=["POST"])

@@ -208,7 +208,7 @@ RULES = {
     "sales.payment_pdf": "payments.view", "sales.payment_new": "payments.create", "sales.payment_edit": "payments.edit",
     "sales.payment_void": "payments.void", "sales.payment_send": ("payments.create", "statements.send"),
     "sales.payment_email": ("payments.create", "statements.send"),
-    "poread.index": "invoices.create", "poread.make": "invoices.create",
+    "poread.index": "invoices.create", "poread.make": "invoices.create", "poread.hbl_make": "invoices.create",
     "po.index": "invoices.view", "po.view": "invoices.view", "po.pdf": "invoices.view", "po.new": "invoices.create",
     "po.edit": "invoices.edit", "po.tracking": ("invoices.edit", "warehouse.work"), "po.combine": "invoices.create",
     "po.send": "invoices.send", "po.void": "invoices.void", "po.pay": "payments.create", "po.attach": "invoices.edit",

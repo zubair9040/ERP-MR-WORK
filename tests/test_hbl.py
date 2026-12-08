@@ -99,7 +99,7 @@ def test_billing_numbers_cannot_be_reused_and_cancelled_lines_drop_off(app):
 
 def test_hbl_pages_need_back_office_rights(app):
     admin = _client(app)
-    assert admin.get("/hbl/").status_code == 200 and admin.get("/hbl/app").status_code == 200 and admin.get("/hbl/items").status_code == 200
+    assert admin.get("/hbl/").status_code == 200 and admin.get("/hbl/app").status_code == 302 and admin.get("/hbl/items").status_code == 200
     look = admin.get("/hbl/api/lookup").json
     assert len(look["PRICES"]) > 200
     rep = _client(app, "rizwan", "rizwan123")
@@ -555,3 +555,78 @@ def test_highlighted_dcs_become_open_invoices_and_wrongly_billed_ones_go_back_to
         assert not inv["billed_on"] and not q("SELECT 1 FROM bill_summaries WHERE number = 99999 AND company_id = ?", (c,))
     again = admin.post("/hbl/openbills", data={"_csrf": t, "step": "preview", "file": (_open_xlsx(), "r.xlsx")}, content_type="multipart/form-data")
     assert "Nothing to add" in again.text
+
+
+def _hbl_po_pdf():
+    """A made-up HBL purchase order laid out like the bank's (same column positions): two branch requests, three lines."""
+    import pymupdf
+    doc = pymupdf.open()
+    page = doc.new_page(width=992, height=792)
+
+    def t(xx, yy, s, size=9):
+        page.insert_text((xx, yy), s, fontsize=size)
+    t(40, 40, "Habib Bank Limited")
+    t(40, 60, "PURCHASE ORDER")
+    t(600, 120, "Purchase Order")
+    t(600, 135, "48466-999")
+    t(700, 135, "APPROVED")
+    t(800, 120, "Date")
+    t(800, 135, "02-DEC-")
+    t(800, 148, "2026")
+    for xx, s in ((36, "Line"), (74, "Deliver"), (190, "Contact"), (310, "Item"), (374, "Description"), (555, "UOM"), (600, "QTY"), (720, "Tax"), (843, "Serial"), (947, "Req")):
+        t(xx, 222, s)
+    t(659, 246, "Tax")
+    rows = [("1.1", "7010-HBL Tower Islamabad", "SE00000081", "BALL PEN PIANO", "PCS", "50", "8.94", "447.00", "446872"),
+            ("1.2", "7010-HBL Tower Islamabad", "SE00000085", "BALL PEN COUNTER", "PCS", "10", "31.29", "312.90", "446872"),
+            ("2.1", "0895-HBL Jamke Cheema", "SE00000081", "BALL PEN PIANO", "PCS", "100", "8.94", "894.00", "452166")]
+    y = 268
+    for line, loc, item, desc, uom, qty, price, net, req in rows:
+        t(36, y, line)
+        t(74, y, loc.split()[0])
+        t(74, y + 10, " ".join(loc.split()[1:]))
+        t(310, y, item)
+        t(374, y, desc)
+        t(556, y, uom)
+        t(604, y, qty)
+        t(682, y, price)
+        t(722, y, "GST 18%")
+        t(805, y, net)
+        t(943, y, req)
+        y += 40
+    t(36, 400, "Comments : test")
+    t(520, 440, "Total Amount Exclusive of Tax")
+    t(923, 440, "1,653.90")
+    t(520, 456, "Total Tax")
+    t(928, 456, "297.70")
+    t(520, 472, "Total Discount")
+    t(953, 472, "0.00")
+    t(520, 488, "Total Amount Inclusive of Tax")
+    t(923, 488, "1,951.60")
+    t(40, 750, "BY ACCEPTING THIS PURCHASE ORDER")
+    return doc.tobytes()
+
+
+def test_upload_po_reads_hbl_and_makes_dcs(app):
+    import io
+    from erp import poread_hbl
+    cid = _setup(app)
+    data = _hbl_po_pdf()
+    assert poread_hbl.looks_like_hbl(data)
+    P = poread_hbl.parse(data)
+    assert P["po"] == "48466-999" and P["date"] == "2026-12-02" and len(P["rows"]) == 3 and P["header"]["excl"] == 1653.9
+    assert [r["req"] for r in P["rows"]] == ["446872", "446872", "452166"] and P["rows"][0]["loc"].startswith("7010")
+    admin = _client(app)
+    tok = re.search(r'name="_csrf" value="([^"]+)"', admin.get("/po-read/").text).group(1)
+    r = admin.post("/po-read/", data={"customer_id": cid, "_csrf": tok, "files": (io.BytesIO(data), "po.pdf")}, content_type="multipart/form-data")
+    assert r.status_code == 200 and "48466-999" in r.text and "446872" in r.text and "452166" in r.text
+    payload = re.search(r'<textarea name="payload" hidden>(.*?)</textarea>', r.text, re.S).group(1)
+    import html
+    r = admin.post("/po-read/hbl-make", data={"customer_id": cid, "_csrf": tok, "payload": html.unescape(payload), "on_48466-999": "1", "date_48466-999": "2026-12-02"})
+    assert r.status_code == 302
+    with app.app_context():
+        n = q("SELECT COUNT(*) AS n FROM hbl_dcs WHERE po_no = '48466-999'", one=True)["n"]
+        assert n == 2
+    # a second upload only keeps the existing requests
+    r = admin.post("/po-read/hbl-make", data={"customer_id": cid, "_csrf": tok, "payload": html.unescape(payload), "on_48466-999": "1"})
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM hbl_dcs WHERE po_no = '48466-999'", one=True)["n"] == 2
