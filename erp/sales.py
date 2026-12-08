@@ -975,7 +975,7 @@ def _render_invoice_form(inv, grid, f):
     else:
         lv = levels()
     item_data = [{"id": i["id"], "code": (i["code"] or i["name"]).upper(), "name": i["name"],
-                  "stock": (f"{lv[i['id']]['pcs']:g} pcs" if i["id"] in lv else ""),
+                  "stock": "",
                   "desc": i["description"] or i["name"], "unit": i["unit"] or "", "kind": i["kind"],
                   "price": (f"{i['percent']:g}%" if i["kind"] == "discount" else
                             ("" if i["kind"] == "subtotal" else rate_str(i["price"])))} for i in items_]
