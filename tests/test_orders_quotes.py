@@ -1618,3 +1618,21 @@ def test_pending_po_invoice_copies_delivery_details_and_ticks(app):
             x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
             x("DELETE FROM invoices WHERE id = ?", (iid,))
             commit()
+
+
+def test_po_matching_uses_only_the_customers_own_items(app):
+    from erp import poread
+    from erp.db import x, commit
+    with app.app_context():
+        cust = q("SELECT id FROM customers ORDER BY id LIMIT 1", one=True)["id"]
+        a = x("INSERT INTO items (code, name, kind, price, active) VALUES ('ZZOWN1', 'Zq Own Widget', 'item', 100, 1)")
+        b = x("INSERT INTO items (code, name, kind, price, active) VALUES ('ZZOTH1', 'Zq Other Gadget', 'item', 100, 1)")
+        x("INSERT INTO customer_prices (customer_id, item_id, price) VALUES (?, ?, 500)", (cust, a))
+        commit()
+        try:
+            m = poread.match_items({"Zq Own Widget", "Zq Other Gadget"}, None, cust)
+            assert m["Zq Own Widget"][0]["id"] == a and "Zq Other Gadget" not in m
+        finally:
+            x("DELETE FROM customer_prices WHERE item_id IN (?, ?)", (a, b))
+            x("DELETE FROM items WHERE id IN (?, ?)", (a, b))
+            commit()

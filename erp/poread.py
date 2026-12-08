@@ -250,6 +250,8 @@ def match_items(descs, company_id, customer_id=None):
     or one of another company is still found (marked with item['flag']) so a price is never lost just because of that."""
     items = q("SELECT id, code, name, description, dc_name, unit, price, active, company_id FROM items WHERE kind IN ('item','service')")
     mine = _mine(customer_id)
+    if mine:                         # this customer has its own item list: only those items are used (another customer's / company's items never show)
+        items = [it for it in items if it["id"] in mine]
     ranked = sorted(items, key=lambda it: (0 if it["id"] in mine else 1, 0 if it["active"] else 1, 0 if (it["company_id"] is None or it["company_id"] == company_id) else 1))
     by = {}
     for it in ranked:
@@ -371,6 +373,8 @@ def build(parsed, customer_id, incl_tax):
     m = match_items({r["desc"] for r in parsed["rows"]}, co["id"] if co else None, customer_id)
     all_items = q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')")
     mine_ = _mine(customer_id)
+    if mine_:
+        all_items = [it for it in all_items if it["id"] in mine_]
     groups = {}
     for r in parsed["rows"]:
         key = r["req"] or ""
