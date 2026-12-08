@@ -1681,3 +1681,24 @@ def test_invoices_customer_filter_box(app):
     r = admin.get("/invoices?customer=" + name[:5])
     assert r.status_code == 200 and 'name="customer"' in r.text and 'id="custlist"' in r.text
     assert admin.get("/invoices?customer=zzzz-no-such").status_code == 200
+
+
+def test_branch_code_on_invoice_fills_that_customers_branch_only(app):
+    from erp.db import x, commit
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cs = q("SELECT c.id FROM customers c WHERE c.active = 1 ORDER BY c.id LIMIT 2")
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+        a = x("INSERT INTO customer_branches (customer_id, name, code, address, city, region, active) VALUES (?, 'Mine Branch', 'QX9', 'My Road 1', 'Karachi', 'South', 1)", (cs[0]["id"],))
+        b = x("INSERT INTO customer_branches (customer_id, name, code, address, city, active) VALUES (?, 'Other Bank Branch', 'QX9', 'Other Road 2', 'Lahore', 1)", (cs[1]["id"],))
+        commit()
+    try:
+        admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), "customer_id": cs[0]["id"], "date": "2026-10-01", "branch_code": "qx9",
+                                          "code": [it], "qty": ["1"], "price": ["10"], "unit": [""], "ctn_qty": [""], "description": [""], "item_id": [""], "kind": ["item"], "tax_rate": "0"})
+        with app.app_context():
+            inv = q("SELECT * FROM invoices ORDER BY id DESC", one=True)
+        assert inv["branch_id"] == a and "My Road 1" in inv["deliver_to"] and "Karachi" in inv["deliver_to"] and "Other Road" not in inv["deliver_to"]
+    finally:
+        with app.app_context():
+            x("DELETE FROM customer_branches WHERE id IN (?, ?)", (a, b))
+            commit()

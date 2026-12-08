@@ -118,30 +118,30 @@
   <p class="muted" style="margin-top:0">Branches of this customer. Invoices can be <b>shipped to a branch</b> while billed to {{ c.name }}; the delivery challan prints the branch's address.
     Use <a href="{{ url_for('po.new', customer_id=c.id) }}">PO batch billing</a> when one PO covers many branches.</p>
   <div class="tablewrap"><table class="branches-tbl">
-  <tr><th>Code</th><th>Branch name</th><th>Address</th><th>Contact</th><th>Phone</th><th>Email</th><th>Type</th><th></th></tr>
+  <tr><th>Code</th><th>Branch name</th><th>Address</th><th>City</th><th>Region</th><th>Contact</th><th>Phone</th><th>Email</th><th>Type</th><th></th></tr>
   {% for b in branches %}
   <tr class="{{ 'voided' if not b.active }}">{% if can('customers.edit') %}
-    <td colspan="8" style="padding:4px 0"><form method="post" action="{{ url_for('po.branch_save', cid=c.id) }}" class="rowform" style="gap:6px">{{ csrf_field() }}
+    <td colspan="10" style="padding:4px 0"><form method="post" action="{{ url_for('po.branch_save', cid=c.id) }}" class="rowform" style="gap:6px">{{ csrf_field() }}
       <input type="hidden" name="id" value="{{ b.id }}">
       <input name="code" value="{{ b.code }}" placeholder="Code" style="width:70px"><input name="name" value="{{ b.name }}" required style="width:170px">
-      <input name="address" value="{{ b.address }}" placeholder="Address" style="width:230px"><input name="contact" value="{{ b.contact }}" placeholder="Contact" style="width:110px">
+      <input name="address" value="{{ b.address }}" placeholder="Address" style="width:230px"><input name="city" value="{{ b.city }}" placeholder="City" style="width:90px"><input name="region" value="{{ b.region }}" placeholder="Region" style="width:90px"><input name="contact" value="{{ b.contact }}" placeholder="Contact" style="width:110px">
       <input name="phone" value="{{ b.phone }}" placeholder="Phone" style="width:120px"><input name="email" value="{{ b.email }}" placeholder="Email" style="width:150px">
       <select name="branch_type" style="width:110px"><option value="">Type: none</option>{% for t in ['Conventional', 'Islamic'] %}<option {{ 'selected' if b.branch_type == t }}>{{ t }}</option>{% endfor %}</select>
       <label class="check" style="font-size:12px"><input type="checkbox" name="inactive" {{ 'checked' if not b.active }}> Closed</label>
       <button class="btn light small">Save</button></form></td>
-    {% else %}<td>{{ b.code }}</td><td><b>{{ b.name }}</b></td><td>{{ b.address }}</td><td>{{ b.contact }}</td><td>{{ b.phone }}</td><td>{{ b.email }}</td><td>{{ b.branch_type }}</td><td></td>{% endif %}
+    {% else %}<td>{{ b.code }}</td><td><b>{{ b.name }}</b></td><td>{{ b.address }}</td><td>{{ b.city }}</td><td>{{ b.region }}</td><td>{{ b.contact }}</td><td>{{ b.phone }}</td><td>{{ b.email }}</td><td>{{ b.branch_type }}</td><td></td>{% endif %}
   </tr>{% else %}<tr><td colspan="7" class="muted">No branches yet.</td></tr>{% endfor %}
   </table></div>
   {% if can('customers.edit') %}
   <h3 style="margin-top:16px">Add a branch</h3>
   <form method="post" action="{{ url_for('po.branch_save', cid=c.id) }}" class="rowform" style="gap:6px">{{ csrf_field() }}
     <input name="code" placeholder="Code" style="width:70px"><input name="name" placeholder="Branch name" required style="width:170px">
-    <input name="address" placeholder="Address" style="width:230px"><input name="contact" placeholder="Contact person" style="width:110px">
+    <input name="address" placeholder="Address" style="width:230px"><input name="city" placeholder="City" style="width:90px"><input name="region" placeholder="Region" style="width:90px"><input name="contact" placeholder="Contact person" style="width:110px">
     <input name="phone" placeholder="Phone / WhatsApp" style="width:120px"><input name="email" placeholder="Email" style="width:150px">
     <select name="branch_type" style="width:110px"><option value="">Type: none</option><option>Conventional</option><option>Islamic</option></select>
     <button class="btn small">{{ icon('plus', 14) }} Add branch</button></form>
   <form method="post" action="{{ url_for('po.branch_import', cid=c.id) }}" enctype="multipart/form-data" class="rowform" style="margin-top:10px">{{ csrf_field() }}
-    <span class="muted" style="font-size:13px">Many branches? Import from Excel / CSV with columns <b>Branch name, Code, Address, Contact, Phone, Email, Type</b> (Type = Conventional or Islamic, optional):</span>
+    <span class="muted" style="font-size:13px">Many branches? Import from Excel / CSV with columns <b>Branch name, Code, Address, City, Region, Contact, Phone, Email, Type</b> (Type = Conventional or Islamic, optional). Branches already there only get their empty address / city / region filled:</span>
     <input type="file" name="file" accept=".xlsx,.csv" required><button class="btn light small">{{ icon('upload', 14) }} Import</button></form>
   {% endif %}
   {% elif tab == 'pos' %}

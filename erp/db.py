@@ -405,7 +405,7 @@ MIGRATIONS = {
     "wh_lines": [("ctn", "REAL"), ("ppc", "REAL"), ("loose", "REAL")],
     "credit_notes": [("company_id", "INTEGER")],
     "order_lines": [("ctn_qty", "TEXT DEFAULT ''")],
-    "customer_branches": [("region", "TEXT DEFAULT ''"), ("branch_type", "TEXT DEFAULT ''")],
+    "customer_branches": [("region", "TEXT DEFAULT ''"), ("branch_type", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''")],
     "hbl_dcs": [("dc_no", "INTEGER")],
     "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''"), ("lh_top", "REAL"), ("lh_foot", "REAL"), ("price_mode", "TEXT DEFAULT ''"), ("hide_fields", "TEXT DEFAULT ''")],
     "audit_log": [("company_id", "INTEGER")],

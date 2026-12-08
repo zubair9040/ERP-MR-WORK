@@ -270,12 +270,20 @@
         br.dataset.sel = '';
         br.onchange = () => {  // picking a branch fills "Deliver to" (still editable)
           const b = (c.branches || []).find(x => String(x.id) === br.value), dl = document.getElementById('deliver_to');
-          if (dl) dl.value = b ? [b.name, b.address, b.phone].filter(Boolean).join('\n') : '';
+          if (dl) dl.value = b ? [b.name, b.address, b.city, b.phone].filter(Boolean).join('\n') : '';
           const bc = document.getElementById('branch_code'); if (bc && b && b.code) bc.value = b.code;
           const bt = document.getElementById('branch_type'); if (bt && b && b.type) bt.value = b.type;
         };
         const dl = document.getElementById('deliver_to');
         if (dl && !dl.value && br.value) br.onchange();
+        const bcode = document.getElementById('branch_code');       // typing a branch code finds THIS customer's branch (codes of different banks clash, so only this customer's list is searched)
+        if (bcode) bcode.onchange = () => {
+          const k = bcode.value.trim().toLowerCase();
+          if (!k) return;
+          const hit = (c.branches || []).find(x => (x.code || '').trim().toLowerCase() === k);
+          if (hit) { br.value = String(hit.id); br.onchange(); bcode.value = hit.code; const cp = document.querySelector('[name=contact_person]'), ph = document.querySelector('[name=contact_phone]');
+                     if (cp && !cp.value && hit.contact) cp.value = hit.contact; if (ph && !ph.value && hit.phone) ph.value = hit.phone; }
+        };
       }
     }).catch(() => {});
   }

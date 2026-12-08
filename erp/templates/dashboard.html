@@ -14,8 +14,8 @@
 <div class="stats s6">
   <div class="stat">
     <div class="k"><span class="chip">{{ icon('trend', 16) }}</span> Sales</div>
-    <div class="v"><small>{{ cur }}</small>{{ sales.s|money }}</div>
-    <div class="muted">{{ sales.n }} invoices {{ dl(sales_delta) }}</div>
+    <div class="v"><small>{{ cur }}</small>{% if can('reports.sales') %}<a href="{{ url_for('reports.sales', by='customer', **{'from': start, 'to': end}) }}" title="Sales customer-wise (repeat sale)" style="color:inherit">{{ sales.s|money }}</a>{% else %}{{ sales.s|money }}{% endif %}</div>
+    <div class="muted">{{ sales.n }} invoices {{ dl(sales_delta) }}{% if can('reports.sales') %} · <a href="{{ url_for('reports.sales', by='customer', **{'from': start, 'to': end}) }}">Customer-wise sale</a>{% endif %}</div>
   </div>
   <div class="stat s-ok">
     <div class="k"><span class="chip">{{ icon('cash', 16) }}</span> Collected</div>
@@ -24,8 +24,9 @@
   </div>
   {% if K %}
   <div class="stat {{ 's-ok' if K.pnl.net >= 0 else 's-bad' }}">
-    <div class="k"><span class="chip">{{ icon('chart', 16) }}</span> Net profit</div>
-    <div class="v"><small>{{ cur }}</small>{{ K.pnl.net|money }}</div>
+    <div class="k"><span class="chip">{{ icon('chart', 16) }}</span> Net profit
+      <button type="button" class="eye" id="npeye" title="Show / hide the net profit" aria-label="Show or hide the net profit" style="margin-left:auto">{{ icon('eye', 16) }}</button></div>
+    <div class="v"><small>{{ cur }}</small><span id="npval" data-v="{{ K.pnl.net|money }}">&bull;&bull;&bull;&bull;&bull;&bull;</span></div>
     <div class="muted">Gross profit {{ K.pnl.gross|money }} · <a href="{{ url_for('reports.profit_loss', **{'from': start, 'to': end}) }}">P&amp;L</a></div>
   </div>
   <div class="stat">
@@ -154,6 +155,8 @@
   if (btn) btn.addEventListener('click', () => { shown = !shown; paint(); });
   document.querySelectorAll('.stat .sv').forEach(e => e.addEventListener('click', () => { shown = !shown; paint(); }));
   paint();
+  const ne = document.getElementById('npeye'), nv = document.getElementById('npval');
+  if (ne && nv) { let on = false; ne.addEventListener('click', () => { on = !on; nv.textContent = on ? nv.dataset.v : '\u2022\u2022\u2022\u2022\u2022\u2022'; ne.classList.toggle('on', on); }); }
 })();
 </script>
 {% endblock %}

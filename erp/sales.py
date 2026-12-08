@@ -399,7 +399,7 @@ def customer_api(cid):
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
                    balance=plain(balance(cid)), credit_limit=plain(c["credit_limit"]),
                    opening_open=plain(opening_left), credit=plain(credit), open_invoices=open_list,
-                   branches=[{"id": b["id"], "name": b["name"], "code": b["code"], "address": b["address"], "phone": b["phone"], "type": b["branch_type"] or ""}
+                   branches=[{"id": b["id"], "name": b["name"], "code": b["code"], "address": b["address"], "phone": b["phone"], "type": b["branch_type"] or "", "city": b["city"] or "", "region": b["region"] or "", "contact": b["contact"] or ""}
                              for b in q("SELECT * FROM customer_branches WHERE customer_id = ? AND active = 1 ORDER BY name", (cid,))],
                    recent=[{"type": r["type"], "date": nice_date(r["date"]), "number": r["number"],
                             "amount": plain(r["amount"]),
@@ -1073,9 +1073,13 @@ def invoice_form(iid=None):
                     branch_type=f.get("branch_type") if f.get("branch_type") in ("Islamic", "Conventional") else "")
         if vals["delivery_mode"] == "self":          # own delivery: no courier / CN number
             vals["courier"], vals["tracking_no"] = "", ""
+        if not branch_id and vals["branch_code"]:       # a branch code typed with no branch picked: this customer's branch with that code
+            hit = q("SELECT id FROM customer_branches WHERE customer_id = ? AND active = 1 AND LOWER(TRIM(code)) = LOWER(?)", (cid, vals["branch_code"]), one=True)
+            if hit:
+                branch_id = vals["branch_id"] = hit["id"]
         if branch_id and not vals["deliver_to"]:
             b_ = q("SELECT * FROM customer_branches WHERE id = ?", (branch_id,), one=True)
-            vals["deliver_to"] = "\n".join(v for v in (b_["name"], b_["address"], b_["phone"]) if v)
+            vals["deliver_to"] = "\n".join(v for v in (b_["name"], b_["address"], b_["city"], b_["phone"]) if v)
         if inv:
             x("""UPDATE invoices SET number=COALESCE(:number, number), date=:date, due_date=:due_date,
                  customer_id=:customer_id, rep_id=:rep_id, notes=:notes, tax_rate=:tax_rate, subtotal=:subtotal,

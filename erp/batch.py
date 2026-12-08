@@ -308,13 +308,13 @@ def branch_save(cid):
     else:
         btype = f.get("branch_type") if f.get("branch_type") in ("Conventional", "Islamic") else ""
         vals = (name, f.get("code", "").strip(), f.get("address", "").strip(), f.get("contact", "").strip(),
-                f.get("phone", "").strip(), f.get("email", "").strip(), btype)
+                f.get("phone", "").strip(), f.get("email", "").strip(), btype, f.get("city", "").strip(), f.get("region", "").strip())
         if bid:
-            x("UPDATE customer_branches SET name=?, code=?, address=?, contact=?, phone=?, email=?, branch_type=?, active=? WHERE id=? AND customer_id=?",
+            x("UPDATE customer_branches SET name=?, code=?, address=?, contact=?, phone=?, email=?, branch_type=?, city=?, region=?, active=? WHERE id=? AND customer_id=?",
               vals + (0 if f.get("inactive") else 1, bid, cid))
         else:
-            x("""INSERT INTO customer_branches (name, code, address, contact, phone, email, branch_type, customer_id, created_at)
-                 VALUES (?,?,?,?,?,?,?,?,?)""", vals + (cid, now()))
+            x("""INSERT INTO customer_branches (name, code, address, contact, phone, email, branch_type, city, region, customer_id, created_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?)""", vals + (cid, now()))
         commit()
         flash(f"Branch '{name}' saved.", "ok")
     return redirect(url_for("sales.customer_view", cid=cid, tab="branches"))
@@ -346,7 +346,7 @@ def branch_import(cid):
         flash("Could not read that file. Save it as .xlsx or .csv and try again.", "err")
         return redirect(url_for("sales.customer_view", cid=cid, tab="branches"))
     keys = {"name": ("branch", "name", "branch name"), "code": ("code", "branch code"), "address": ("address",),
-            "btype": ("type", "branch type"), "contact": ("contact", "contact person"), "phone": ("phone", "mobile", "whatsapp", "cell"), "email": ("email", "e-mail")}
+            "btype": ("type", "branch type"), "city": ("city", "branch city"), "region": ("region", "area", "zone"), "contact": ("contact", "contact person"), "phone": ("phone", "mobile", "whatsapp", "cell"), "email": ("email", "e-mail")}
     head = [h.strip().lower() for h in (data[0] if data else [])]
     col = {k: next((i for i, h in enumerate(head) if h in names), None) for k, names in keys.items()}
     if col["name"] is None:
@@ -354,18 +354,27 @@ def branch_import(cid):
     else:
         start = 1
     have = {r["name"].lower() for r in q("SELECT name FROM customer_branches WHERE customer_id = ?", (cid,))}
-    n = 0
+    n = upd = 0
     for r in data[start:]:
         get = lambda k: (r[col[k]].strip() if col.get(k) is not None and col[k] < len(r) and r[col[k]] else "")
         name = get("name")
-        if not name or name.lower() in have:
+        if not name:
             continue
         bt = get("btype").strip().lower()
         bt = "Islamic" if bt.startswith(("isl", "ibg")) else ("Conventional" if bt.startswith("con") else "")
-        x("""INSERT INTO customer_branches (customer_id, name, code, address, contact, phone, email, branch_type, created_at)
-             VALUES (?,?,?,?,?,?,?,?,?)""", (cid, name, get("code"), get("address"), get("contact"), get("phone"), get("email"), bt, now()))
+        if name.lower() in have:         # already there: fill what is empty (address, city, region ...) from the file, never overwrite what was typed
+            cur = q("SELECT * FROM customer_branches WHERE customer_id = ? AND LOWER(name) = ?", (cid, name.lower()), one=True)
+            sets = {k: get(k2) for k, k2 in (("code", "code"), ("address", "address"), ("city", "city"), ("region", "region"), ("contact", "contact"), ("phone", "phone"), ("email", "email")) if get(k2) and not (cur[k] or "").strip()}
+            if bt and not cur["branch_type"]:
+                sets["branch_type"] = bt
+            if sets:
+                x("UPDATE customer_branches SET " + ", ".join(f"{k} = ?" for k in sets) + " WHERE id = ?", list(sets.values()) + [cur["id"]])
+                upd += 1
+            continue
+        x("""INSERT INTO customer_branches (customer_id, name, code, address, city, region, contact, phone, email, branch_type, created_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)""", (cid, name, get("code"), get("address"), get("city"), get("region"), get("contact"), get("phone"), get("email"), bt, now()))
         have.add(name.lower())
         n += 1
     commit()
-    flash(f"{n} branch(es) added.", "ok")
+    flash(f"{n} branch(es) added" + (f", {upd} updated with the missing address / city / region" if upd else "") + ".", "ok")
     return redirect(url_for("sales.customer_view", cid=cid, tab="branches"))

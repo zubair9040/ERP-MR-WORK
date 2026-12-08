@@ -74,7 +74,7 @@ def collect(ids):
     marks = ",".join("?" * len(ids))
     rows = q(f"""SELECT i.*, c.name AS cname, c.address AS caddress, c.phone AS cphone, c.whatsapp AS cwa, c.contact AS ccontact,
                  d.dc_no AS hbl_dc, d.req AS hbl_req, d.cc AS hbl_cc, d.loc AS hbl_loc, d.person AS hbl_person, d.phone AS hbl_phone,
-                 b.name AS bname, b.code AS bcode, b.address AS baddress, b.phone AS bphone, b.region AS bregion, b.branch_type AS bbtype
+                 b.name AS bname, b.code AS bcode, b.address AS baddress, b.phone AS bphone, b.region AS bregion, b.city AS bcity, b.branch_type AS bbtype
                  FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN hbl_dcs d ON d.invoice_id = i.id
                  LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE i.id IN ({marks}) ORDER BY i.date, i.number""", list(ids))
     out = []
@@ -613,7 +613,7 @@ def slip_page(doc, d):
     y = row("ADDRESS:", addr, size, y, 30)
     y = row("BRANCH / NAME:", name_branch or inv["cname"], 12, y, 10)
     y = row("BRANCH NO:", d["cc"], 12, y, 8)
-    y = row("REGION:", inv["bregion"] or "", 14, y, 9)
+    y = row("REGION / CITY:", " / ".join(v for v in (inv["bregion"], inv["bcity"]) if v), 14, y, 9)
     left_w = bw * 0.6
     doc.text(x0 + 4, y + 3, "NAME / DEPARTMENT:", "Helvetica-Bold", 12, color=doc.accent)
     doc.text(x0 + 12, y + 10, d["person"], "Helvetica-Bold", 13, "l", True)
