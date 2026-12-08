@@ -1445,3 +1445,19 @@ def test_upload_po_works_for_a_sales_rep_login_and_blocks_other_reps_customers(a
     if other:
         r = rep.post("/po-read/", data={"customer_id": other["id"], "_csrf": tok, "files": (io.BytesIO(b"x"), "x.pdf")}, content_type="multipart/form-data")
         assert r.status_code == 403
+
+
+def test_big_po_preview_form_is_accepted(app):
+    """A PO with hundreds of lines posts thousands of boxes; the default 1000-field limit used to refuse it (nothing was made)."""
+    from erp.db import q
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = q("SELECT id FROM customers LIMIT 1")[0]["id"]
+    n = 400
+    data = {"_csrf": _tok(admin, "/po-read/"), "customer_id": cid, "ngroups": 1, "po_no_0": "BIG-1", "req_0": "1", "nlines_0": n}
+    for li in range(n):
+        data.update({f"on_0_{li}": "1", f"code_0_{li}": "", f"new_0_{li}": "1", f"desc_0_{li}": f"BIGLINE ITEM {li}", f"unit_0_{li}": "Each", f"qty_0_{li}": "1", f"price_0_{li}": "5"})
+    r = admin.post("/po-read/make", data=data)
+    assert r.status_code == 302, r.status_code
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE i.po_no = 'BIG-1'", one=True)["n"] == n
