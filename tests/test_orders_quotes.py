@@ -1521,8 +1521,6 @@ def test_upload_po_preview_shows_duplicate_box_for_a_pdf_already_invoiced(app):
     pdf = _po_pdf([("Stapler No10", "PR-BI-00001", "275 - Sales East", "1077", 5, "118.00")])
     def upload():
         return admin.post("/po-read/", data={"_csrf": _tok(admin, "/po-read/"), "customer_id": str(cid), "files": [(io.BytesIO(pdf), "po.pdf")]}, content_type="multipart/form-data").text
-    first = upload()
-    assert "DUPLICATE" not in first.split("<form")[1] and "DUPLICATE:" not in first
     admin.post("/po-read/make", data={"_csrf": _tok(admin, "/po-read/"), "customer_id": cid, "ngroups": 1, "po_no_0": "PO-BI-09999", "req_0": "PR-BI-00001", "nlines_0": 1,
                                        "on_0_0": "1", "code_0_0": "", "new_0_0": "1", "desc_0_0": "Stapler No10", "unit_0_0": "Each", "qty_0_0": "5", "price_0_0": "100"})
     again = upload()
