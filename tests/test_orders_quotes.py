@@ -1461,3 +1461,26 @@ def test_big_po_preview_form_is_accepted(app):
     assert r.status_code == 302, r.status_code
     with app.app_context():
         assert q("SELECT COUNT(*) AS n FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE i.po_no = 'BIG-1'", one=True)["n"] == n
+
+
+def test_company_locked_login_can_open_invoice_edit_with_discount_items_and_make_po_invoices(app):
+    """A login locked to one company (e.g. an employee): the invoice page used to crash (500) when the item list had a discount line like '10%'."""
+    import json
+    from werkzeug.security import generate_password_hash
+    from erp.db import q, x, commit
+    with app.app_context():
+        iid = q("SELECT id, company_id, customer_id FROM invoices WHERE void = 0 AND company_id IS NOT NULL ORDER BY id DESC LIMIT 1", one=True)
+        x("DELETE FROM roles WHERE name = 'EmpLock'")
+        x("INSERT INTO roles (name, description, perms) VALUES ('EmpLock', '', ?)", (json.dumps(["customers.view", "invoices.view", "invoices.create", "invoices.edit"]),))
+        rid = q("SELECT id FROM roles WHERE name = 'EmpLock'", one=True)["id"]
+        x("DELETE FROM users WHERE username = 'emplock'")
+        x("INSERT INTO users (username, name, password_hash, role, active, role_id, company_ids) VALUES ('emplock', 'E', ?, 'accounts', 1, ?, ?)",
+          (generate_password_hash("emplock123"), rid, str(iid["company_id"])))
+        commit()
+    c = _client(app, "emplock", "emplock123")
+    assert c.get(f"/invoices/{iid['id']}/edit").status_code == 200
+    assert c.get("/po-read/").status_code == 200
+    r = c.post("/po-read/make", data={"_csrf": _tok(c, "/po-read/"), "customer_id": iid["customer_id"], "ngroups": 1, "po_no_0": "LK-1", "req_0": "1", "nlines_0": 1,
+                                      "on_0_0": "1", "code_0_0": "", "new_0_0": "1", "desc_0_0": "LKTHING", "unit_0_0": "Each", "qty_0_0": "2", "price_0_0": "10"})
+    assert r.status_code == 302 and "/invoices/" in r.headers["Location"]
+    assert c.get(r.headers["Location"], follow_redirects=True).status_code == 200

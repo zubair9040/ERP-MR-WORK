@@ -970,7 +970,7 @@ def _render_invoice_form(inv, grid, f):
     from .auth import current_company, is_locked
     if is_locked():  # a distributor must not see our catalogue or prices: only its own HBL rates
         mine = {r["code"]: r for r in q("SELECT * FROM hbl_company_items WHERE company_id = ? AND active = 1", (current_company(),))}
-        items_ = [dict(i, price=to_rate(repr(mine[i["code"]]["price"]))) for i in items_ if i["kind"] != "item" or i["code"] in mine]
+        items_ = [dict(i, price=to_rate(repr(mine[i["code"]]["price"])) if i["kind"] == "item" else i["price"]) for i in items_ if i["kind"] != "item" or i["code"] in mine]
         lv = {}
     else:
         lv = levels()
