@@ -193,6 +193,12 @@ def read_pdf_alfalah(doc, text):
         if desc and qty is not None and sn.isdigit():
             ship = re.sub(r",?\s*PK\s*$", "", ship).strip()
             out["rows"].append({"desc": desc, "unit": unit, "req": req, "branch": ship, "location": "", "ship_to": ship, "qty": qty, "price": price or 0})
+    last = next((r["req"] for r in out["rows"] if r["req"]), "")        # an item cut by the page break loses its Req.# (it is printed on the next page): it belongs to the REQ above it
+    for r in out["rows"]:
+        if r["req"]:
+            last = r["req"]
+        else:
+            r["req"] = last
     return out
 
 

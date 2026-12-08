@@ -1636,3 +1636,18 @@ def test_po_matching_uses_only_the_customers_own_items(app):
             x("DELETE FROM customer_prices WHERE item_id IN (?, ?)", (a, b))
             x("DELETE FROM items WHERE id IN (?, ?)", (a, b))
             commit()
+
+
+def test_alfalah_item_cut_by_page_break_keeps_its_req():
+    import os
+    from erp import poread
+    r = poread.read_pdf(open(os.path.join(os.path.dirname(__file__), "data", "alfalah_two_page_po.pdf"), "rb").read())
+    assert len(r["rows"]) == 5 and {x["req"] for x in r["rows"]} == {"336968"}
+    assert sum(x["qty"] * x["price"] for x in r["rows"]) == 3861
+
+
+def test_items_import_page_opens_for_item_editors(app):
+    from erp.db import x, commit
+    admin = _client(app, "admin", "admin12345")
+    r = admin.get("/import/?kind=items")
+    assert r.status_code == 200 and "Items (" in r.text

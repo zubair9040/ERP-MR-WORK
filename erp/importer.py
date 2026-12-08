@@ -579,6 +579,8 @@ def _stash_path(token):
 @bp.route("/", methods=["GET", "POST"])
 @roles("admin")
 def index():
+    from .auth import can
+    KINDS_ = KINDS if can("admin.import") else {"items": KINDS["items"]}      # people who may edit items can import the item list; the other imports stay admin-only
     if request.method == "POST" and request.form.get("step") == "confirm":
         path = _stash_path(request.form.get("token", ""))
         if not os.path.exists(path):
@@ -600,7 +602,7 @@ def index():
     if request.method == "POST":
         kind = request.form.get("kind")
         f = request.files.get("file")
-        if kind not in KINDS or not f or not f.filename:
+        if kind not in KINDS_ or not f or not f.filename:
             flash("Choose what you're importing and pick a file.", "err")
             return redirect(url_for("importer.index"))
         try:
@@ -634,9 +636,9 @@ def index():
         token = secrets.token_hex(8)
         json.dump({"kind": kind, "rows": rows, "opts": opts}, open(_stash_path(token), "w"))
         total = sum(r.get("open", r.get("balance", 0)) or 0 for r in rows)
-        return render_template("import.html", kinds=KINDS, preview=rows[:400], count=len(rows), kind=kind, token=token,
+        return render_template("import.html", kinds=KINDS_, preview=rows[:400], count=len(rows), kind=kind, token=token,
                                total=total, opts=opts, unpaid_ids=_unpaid_set(opts.get("unpaid")) if kind == "old_bills" else set(), rows_all=rows)
     counts = {k: q(f"SELECT COUNT(*) AS n FROM {t}", one=True)["n"] for k, t in
               (("customers", "customers"), ("items", "items"), ("invoices", "invoices"))}
-    return render_template("import.html", kinds=KINDS, preview=None, counts=counts, pre=request.args.get("kind", ""), comps=q("SELECT id, name FROM companies WHERE active = 1 ORDER BY sort, id"),
+    return render_template("import.html", kinds=KINDS_, preview=None, counts=counts, pre=request.args.get("kind", ""), comps=q("SELECT id, name FROM companies WHERE active = 1 ORDER BY sort, id"),
                            custs=q("SELECT id, name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE"))

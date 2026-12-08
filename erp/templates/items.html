@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Items{% endblock %}
-{% block actions %}{% if can('admin.import') %}<a class="btn light" href="{{ url_for('importer.index', kind='items') }}">{{ icon('upload', 16) }} Import from Excel</a>{% endif %}{% if can('items.edit') %}<a class="btn grey" href="{{ url_for('sales.item_form') }}">+ Add item</a>{% endif %}{% endblock %}
+{% block actions %}{% if can('admin.import') or can('items.edit') %}<a class="btn light" href="{{ url_for('importer.index', kind='items') }}">{{ icon('upload', 16) }} Import from Excel</a>{% endif %}{% if can('items.edit') %}<a class="btn grey" href="{{ url_for('sales.item_form') }}">+ Add item</a>{% endif %}{% endblock %}
 {% block content %}
-{% if can('admin.import') %}<div class="card" style="margin-bottom:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+{% if can('admin.import') or can('items.view') %}<div class="card" style="margin-bottom:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
   <b>Add many items at once:</b>
-  <a class="btn" href="{{ url_for('importer.index', kind='items') }}">{{ icon('upload', 16) }} Import items from Excel</a>
-  <a class="btn light" href="{{ url_for('sales.items_import_sample') }}">{{ icon('excel', 16) }} Download the sample Excel file</a>
+  {% if can('admin.import') or can('items.edit') %}<a class="btn" href="{{ url_for('importer.index', kind='items') }}">{{ icon('upload', 16) }} Import items from Excel</a>{% endif %}
+  {% if can('items.edit') %}<a class="btn light" href="{{ url_for('sales.items_import_sample') }}">{{ icon('excel', 16) }} Download the sample Excel file</a>{% endif %}
   <a class="btn light" href="{{ url_for('sales.items_export') }}" title="All items in one Excel sheet: change prices, names, categories in bulk, then load it back with Import and tick Update">{{ icon('excel', 16) }} Export all items to edit in Excel</a>
   <span class="muted" style="font-size:12.5px">To change many items: export, edit in Excel, then Import again and tick <b>Update records that already exist</b>. Price column: <b>Rates GST exclusive</b> (the 18% GST is added on the bill).</span></div>{% endif %}
 <div class="card">

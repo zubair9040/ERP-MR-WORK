@@ -255,7 +255,7 @@ RULES = {
     "sales.transactions": ("invoices.view", "payments.view"), "sales.search": ("customers.view", "invoices.view", "payments.view"),
     "co.manage": "admin.settings", "xl.index": "admin.settings", "upd.update": "admin.settings", "co.defaults": "admin.settings",
     "pd.editor": "admin.settings", "pd.image": "admin.settings", "pd.save": "admin.settings", "pd.off": "admin.settings",
-    "pd.preview": "admin.settings", "pd.templates": "admin.settings", "pd.template_preview": "admin.settings", "importer.index": "admin.import",
+    "pd.preview": "admin.settings", "pd.templates": "admin.settings", "pd.template_preview": "admin.settings", "importer.index": ("admin.import", "items.edit"),
 }
 
 
