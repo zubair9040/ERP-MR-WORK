@@ -987,7 +987,7 @@ def _render_invoice_form(inv, grid, f):
     bid = (f.get("batch_id") if f else None) or (inv["batch_id"] if inv else None)
     batch = q("SELECT * FROM po_batches WHERE id = ?", (bid,), one=True) if bid else None
     return render_template("invoice_form.html", inv=inv, grid=grid, f=f, s=s, customers=scoped_customer_list(), dcs=dcs,
-                           hist=invoice_history(inv) if inv else None,
+                           hist=invoice_history(inv) if inv else None, activity=invoice_activity(inv) if inv else None,
                            couriers=courier_list(), batch=batch,
                            reps=q("SELECT * FROM reps WHERE active = 1 ORDER BY name"), item_data=item_data,
                            vias=vias, cust_msgs=msgs, open_amt=open_amt, cls=cls, label=label, prev_id=prev_id,
@@ -1336,6 +1336,29 @@ def invoice_history(inv):
     return {"rows": rows, "paid": inv["total"] - left, "credit": other if other > 0 else 0, "open": o}
 
 
+ACTIVITY_LABELS = {"invoice_form": "Edited and saved", "invoice_delivered": "Delivery status changed", "invoice_billstage": "Bill stage changed",
+                   "invoice_submitted": "Submitted status changed", "invoice_email": "Emailed to the customer", "invoice_send": "Sent on WhatsApp",
+                   "invoice_void": "Voided / restored"}
+
+
+def invoice_activity(inv):
+    """Who did what on this invoice, newest first: created, every save / status change (from the audit log), payments received."""
+    iid, out = inv["id"], []
+    cb = q("SELECT name FROM users WHERE id = ?", (inv["created_by"],), one=True) if inv["created_by"] else None
+    out.append({"at": inv["created_at"], "who": cb["name"] if cb else "", "what": "Invoice created", "note": f"#{inv['number']} · total {fmt(inv['total'])}"})
+    for r in q("SELECT at, user_name, endpoint, path FROM audit_log WHERE path = ? OR path LIKE ? ORDER BY id",
+               (f"/invoices/{iid}/edit", f"/invoices/{iid}/%")):
+        ep = (r["endpoint"] or "").split(".")[-1]
+        if ep not in ACTIVITY_LABELS:
+            continue
+        out.append({"at": r["at"], "who": r["user_name"], "what": ACTIVITY_LABELS[ep], "note": ""})
+    for r in invoice_history(inv)["rows"]:
+        out.append({"at": r["p"]["created_at"], "who": r["p"]["by_name"] or "", "what": f"Payment received #{r['p']['number']}", "note": f"{r['p']['method'] or ''} · {fmt(r['amount'])}"})
+    for d in q("SELECT number, created_at FROM wh_docs WHERE invoice_id = ? AND type = 'DC' AND void = 0", (iid,)):
+        out.append({"at": d["created_at"], "who": "", "what": f"Delivery challan #{d['number']} made", "note": ""})
+    return sorted(out, key=lambda r: str(r["at"] or ""), reverse=True)
+
+
 @bp.route("/invoices/<int:iid>")
 def invoice_view(iid):
     inv = get_invoice(iid)
@@ -1350,7 +1373,7 @@ def invoice_view(iid):
     paid_by = hist["rows"]
     dcs = q("SELECT id, number, date FROM wh_docs WHERE invoice_id = ? AND type = 'DC' AND void = 0 ORDER BY id", (iid,))
     inv_email = q("SELECT email FROM customers WHERE id = ?", (inv["customer_id"],), one=True)["email"]
-    return render_template("invoice_view.html", inv_email=inv_email, paid_by=paid_by, hist=hist, dcs=dcs, inv=inv, lines=lines, open=o, cls=cls, label=label, msgs=msgs,
+    return render_template("invoice_view.html", activity=invoice_activity(inv), inv_email=inv_email, paid_by=paid_by, hist=hist, dcs=dcs, inv=inv, lines=lines, open=o, cls=cls, label=label, msgs=msgs,
                            wa=notify.normalize(inv["whatsapp"]) or "", prev_id=prev_id, next_id=next_id,
                            qty_text=qty_text, price_text=price_text)
 

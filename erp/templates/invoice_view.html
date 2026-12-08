@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_voidreq.html" import void_banner with context %}
-{% from "_history.html" import history_card %}
+{% from "_history.html" import history_card, activity_card %}
 {% block title %}Invoice {{ inv.number }}{% endblock %}
 {% block actions %}
   <a class="btn grey" href="{{ url_for('sales.invoice_go', direction='prev', **{'from': inv.id}) }}" {{ 'aria-disabled=true style=opacity:.4' if not prev_id }}>{{ icon('left', 16) }} Prev</a>
@@ -59,6 +59,7 @@
 </div>
 
 {{ history_card(inv, hist) }}
+{{ activity_card(activity) }}
 {% if can('invoices.void') and not inv.void %}{% call(vp) void_banner('invoice', inv.id) %}{% if not vp %}
 <div class="card"><form method="post" action="{{ url_for('sales.invoice_void', iid=inv.id) }}" class="rowform"
    onsubmit="return confirm('{{ 'Void' if can('approve.voids') else 'Ask the admin to void' }} invoice {{ inv.number }}?')">

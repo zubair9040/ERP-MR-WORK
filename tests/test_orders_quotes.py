@@ -1548,3 +1548,22 @@ def test_islami_po_table_continues_on_next_page():
     assert {x["req"] for x in r["rows"]} == {"PR-BI-03213"}
     assert sum(x["qty"] * x["price"] for x in r["rows"]) == 4564
     assert r["rows"][8]["desc"].endswith("(Bata)") and r["rows"][10]["desc"].endswith("No 10 (Dollar)")
+
+
+def test_invoice_activity_lists_creator(app):
+    from erp import sales
+    with app.app_context():
+        inv = q("SELECT * FROM invoices WHERE created_by IS NOT NULL ORDER BY id DESC LIMIT 1", one=True)
+        if inv:
+            a = sales.invoice_activity(inv)
+            assert any(r["what"] == "Invoice created" for r in a)
+
+
+def test_invoice_pages_show_activity(app):
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        inv = q("SELECT id FROM invoices WHERE void = 0 ORDER BY id DESC LIMIT 1", one=True)
+    if inv:
+        for u in (f"/invoices/{inv['id']}/edit", f"/invoices/{inv['id']}?summary=1"):
+            r = c.get(u)
+            assert r.status_code == 200 and b"who did what" in r.data

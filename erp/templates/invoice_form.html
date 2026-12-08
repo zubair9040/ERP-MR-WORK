@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_history.html" import history_card %}
+{% from "_history.html" import history_card, activity_card %}
 {% block title %}{{ 'Invoice ' ~ inv.number if inv else 'Create invoice' }}{% endblock %}
 {% macro v(key, default='') %}{{ f[key] if f and f.get(key) is not none and key in f else (inv[key] if inv and inv[key] is not none else default) }}{% endmacro %}
 {% block actions %}{% endblock %}
@@ -175,6 +175,7 @@
 </div>
 </form>
 {% if inv and hist %}<div style="margin-top:16px">{{ history_card(inv, hist) }}</div>{% endif %}
+{% if inv and activity %}<div style="margin-top:16px">{{ activity_card(activity) }}</div>{% endif %}
 {% endblock %}
 {% block scripts %}
 {% if inv and request.args.open in ('pdf', 'dc') %}{% set openurl = url_for('sales.invoice_dc_pdf', iid=inv.id) if request.args.open == 'dc' else url_for('sales.invoice_pdf', iid=inv.id) %}

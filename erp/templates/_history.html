@@ -10,3 +10,11 @@
   <td class="n">{{ hist.paid|money }}</td><td class="n">{{ hist.open|money }}</td></tr>
 </table></div></div>
 {% endmacro %}
+
+{% macro activity_card(activity) %}{% if activity %}
+<div class="card" id="activity"><h3>{{ icon('clock', 16) }} Activity &mdash; who did what on this invoice</h3>
+<div class="tablewrap"><table>
+<tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr>
+{% for a in activity %}<tr><td>{{ a.at }}</td><td><b>{{ a.who or '—' }}</b></td><td>{{ a.what }}</td><td class="muted">{{ a.note }}</td></tr>{% endfor %}
+</table></div></div>
+{% endif %}{% endmacro %}
