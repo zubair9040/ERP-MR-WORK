@@ -431,7 +431,7 @@ def items():
     ow, oa = item_scope("i.company_id")                  # an item added to one company stays in that company
     iw += ow
     args.update(oa)
-    show_cat = a.get("catalogue") == "1" or not (cust_txt or co_f)
+    show_cat = a.get("only_own") != "1"            # normal prices are always listed (so the 0-price ones are easy to find and delete); tick "Only customers' own prices" to hide them
     rows = []
     if show_cat:
         for r in q(f"SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price FROM items i WHERE 1 = 1 {iw} ORDER BY i.code LIMIT 3000", args):
@@ -453,7 +453,7 @@ def items():
     names = [r["name"] for r in q(f"SELECT DISTINCT c.name FROM customers c WHERE c.active = 1 {cw.replace(' c.', ' c.')} ORDER BY c.name COLLATE NOCASE LIMIT 1500", ca)]
     return render_template("items.html", rows=rows[:3000], kinds=ITEM_KINDS, co_f=co_f, comps=companies(), cust_txt=cust_txt, cust_names=names, show_cat=show_cat,
                            cats=ITEM_CATEGORIES, cats_sel=cats_sel, truncated=len(rows) > 3000,
-                           filtered=bool(s or cats_sel or cust_txt or a.get("inactive") or a.get("sort") or co_f or a.get("catalogue")))
+                           filtered=bool(s or cats_sel or cust_txt or a.get("inactive") or a.get("sort") or co_f or a.get("only_own")))
 
 
 def item_scope(col):
@@ -551,6 +551,14 @@ def items_delete():
             return redirect(url_for("sales.items"))
     else:
         ids = [int(v) for v in f.getlist("iid") if v.isdigit()]
+        own = [v.split("-") for v in f.getlist("cp") if v.count("-") == 1 and all(p.isdigit() for p in v.split("-"))]
+        for cu_, it_ in own:                         # a ticked customer-price row removes only that customer's price, not the item
+            x("DELETE FROM customer_prices WHERE customer_id = ? AND item_id = ?", (int(cu_), int(it_)))
+        if own:
+            commit()
+            flash(f"{len(own)} customer price(s) removed." + ("" if ids else " The items stay in the item list."), "ok")
+            if not ids:
+                return redirect(request.form.get("back") if request.form.get("back", "").startswith("/") and not request.form.get("back", "").startswith("//") else url_for("sales.items"))
     if not ids:
         flash("Tick the items first.", "err")
         return redirect(url_for("sales.items"))

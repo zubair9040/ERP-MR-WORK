@@ -964,9 +964,9 @@ def test_items_list_shows_each_customers_own_price_with_their_name(app):
         commit()
     page = admin.get("/items?q=CP1").text
     assert page.count("CP1") >= 3 and cs[0]["name"] in page and cs[1]["name"] in page and "All customers (normal price)" in page
-    mine = admin.get(f"/items?q=CP1&customer={cs[0]['name'].replace(' ', '+')}").text
+    mine = admin.get(f"/items?q=CP1&customer={cs[0]['name'].replace(' ', '+')}&only_own=1").text
     assert cs[0]["name"] in mine and "90.00" in mine and "120.00" not in mine and "100.00" not in mine
-    assert "100.00" in admin.get(f"/items?q=CP1&customer={cs[0]['name'].replace(' ', '+')}&catalogue=1").text
+    assert "100.00" in admin.get(f"/items?q=CP1&customer={cs[0]['name'].replace(' ', '+')}").text      # normal prices always listed
     # on an invoice, a customer gets only their own price
     api = admin.get(f"/api/customer/{cs[1]['id']}").get_json()
     if api["price_mode"] == "customer":
@@ -1317,3 +1317,20 @@ def test_customer_prices_tick_and_remove(app):
     admin.post(url, data={"do": "remove_items", "iid": iid, "_csrf": _tok(admin, url)})
     with app.app_context():
         assert not q("SELECT 1 FROM items WHERE id=?", (iid,))
+
+
+def test_items_page_normal_prices_always_and_customer_row_delete(app):
+    from erp.db import q, x, commit
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = q("SELECT id, name FROM customers LIMIT 1")[0]
+        x("INSERT INTO items (code, name, unit, price, kind) VALUES ('ZZ-N1','Normal zero','pcs',0,'item')")
+        iid = q("SELECT id FROM items WHERE code='ZZ-N1'")[0]["id"]
+        x("INSERT INTO customer_prices (customer_id, item_id, price) VALUES (?,?,700)", (cid["id"], iid))
+        commit()
+    page = admin.get("/items", query_string={"customer": cid["name"][:6]}).text
+    assert "All customers (normal price)" in page and "ZZ-N1" in page          # normal rows show even with a customer chosen
+    admin.post("/items/delete", data={"cp": f"{cid['id']}-{iid}", "_csrf": _tok(admin, "/items")})
+    with app.app_context():
+        assert not q("SELECT 1 FROM customer_prices WHERE customer_id=? AND item_id=?", (cid["id"], iid))
+        assert q("SELECT 1 FROM items WHERE id=?", (iid,))                       # only that customer's price went, not the item
