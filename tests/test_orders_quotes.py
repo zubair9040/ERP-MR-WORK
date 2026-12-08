@@ -1371,9 +1371,36 @@ def test_po_preview_suggests_closest_items(app):
     from erp.db import q, x, commit
     from erp.poread import suggest
     with app.app_context():
-        x("INSERT INTO items (code, name, unit, price, kind, active) VALUES ('ZZ-S1','BALL POINT PEN RED 0.7','Each',1000,'item',1)")
+        x("INSERT INTO items (code, name, unit, price, kind, active) VALUES ('ZZ-S1','QWERTYUIOP PEN RED','Each',1000,'item',1)")
         commit()
         items = q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')")
-        got = suggest("Ball Point Pen (RED) Min Order QTY 10", items)
+        got = suggest("Qwertyuiop Pen (RED) Min Order QTY 10", items)
         assert got and got[0]["code"] == "ZZ-S1"
         assert suggest("zzzz qqqq", items) == []
+
+
+def test_po_match_never_mixes_sizes_prefers_customer_items_and_learns(app):
+    import re as _re
+    from erp.db import q, x, commit
+    from erp.poread import match_items, suggest, _mine
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = q("SELECT id FROM customers LIMIT 1")[0]["id"]
+        for code, name, price in (("ZZ-F19", "ZQXV CLIP 19MM", 0), ("ZZ-F25", "ZQXV CLIP 25MM CHINA", 0), ("ZZ-BP", "ZQXV PEN (RED)", 0), ("ZZ-HBP", "ZQXV PEN RED", 648)):
+            x("INSERT OR IGNORE INTO items (code, name, unit, price, kind, active) VALUES (?,?,?,?, 'item', 1)", (code, name, "Each", price))
+        i_bp = q("SELECT id FROM items WHERE code='ZZ-BP'")[0]["id"]
+        x("INSERT OR REPLACE INTO customer_prices (customer_id, item_id, price) VALUES (?,?,1050)", (cid, i_bp))
+        commit()
+        items = q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')")
+        got = suggest("ZQXV CLIP 25MM (1 Pkt = 12 Pcs)", items)
+        assert got and got[0]["code"] == "ZZ-F25" and all(i["code"] != "ZZ-F19" for i in got)             # 25MM is never 19MM
+        top = suggest("ZQXV Pen (RED) Min Order QTY 10", items, scored_out=True, mine=_mine(cid))[0][1]
+        assert top["code"] == "ZZ-BP"                                                                     # the customer's own item beats the HBL list's
+        m = match_items({"ZQXV CLIP 25MM (1 Pkt = 12 Pcs)"}, None, cid)
+        assert all(v[0]["code"] != "ZZ-F19" for v in m.values())
+    # choosing an item once teaches the page: the same PO text matches next time
+    with app.app_context():
+        x("INSERT OR REPLACE INTO po_aliases (customer_id, text_key, item_id) VALUES (?,?,?)", (cid, _re.sub(r"[^a-z0-9]+", "", "staple machine 5871 kw"), i_bp))
+        commit()
+        m = match_items({"STAPLE MACHINE 5871 K.W (Minimum Qty: 3)"}, None, cid)
+        assert m["STAPLE MACHINE 5871 K.W (Minimum Qty: 3)"][0]["code"] == "ZZ-BP"

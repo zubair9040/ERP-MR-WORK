@@ -179,6 +179,10 @@ CREATE TABLE IF NOT EXISTS customer_prices (
   customer_id INTEGER NOT NULL REFERENCES customers(id), item_id INTEGER NOT NULL REFERENCES items(id),
   price INTEGER NOT NULL, updated_at TEXT, PRIMARY KEY (customer_id, item_id));
 
+CREATE TABLE IF NOT EXISTS po_aliases (
+  customer_id INTEGER NOT NULL, text_key TEXT NOT NULL, item_id INTEGER NOT NULL, updated_at TEXT,
+  PRIMARY KEY (customer_id, text_key));
+
 CREATE TABLE IF NOT EXISTS print_layouts (
   id INTEGER PRIMARY KEY, company_id INTEGER, doc TEXT NOT NULL, name TEXT DEFAULT '', layout TEXT NOT NULL,
   active INTEGER DEFAULT 1, updated_at TEXT, updated_by TEXT);

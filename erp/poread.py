@@ -218,11 +218,17 @@ def _clean(s):
     return _norm(s)
 
 
-def match_items(descs, company_id):
+def _mine(customer_id):
+    """Items this customer has its own price for: they win over the same-named item of another list (e.g. the HBL item list)."""
+    return {r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ?", (customer_id,))} if customer_id else set()
+
+
+def match_items(descs, company_id, customer_id=None):
     """{desc: (item dict, 'exact' | 'close')} using the item name, description, DC name or code. Active items of this company come first; an inactive item
     or one of another company is still found (marked with item['flag']) so a price is never lost just because of that."""
     items = q("SELECT id, code, name, description, dc_name, unit, price, active, company_id FROM items WHERE kind IN ('item','service')")
-    ranked = sorted(items, key=lambda it: (0 if it["active"] else 1, 0 if (it["company_id"] is None or it["company_id"] == company_id) else 1))
+    mine = _mine(customer_id)
+    ranked = sorted(items, key=lambda it: (0 if it["id"] in mine else 1, 0 if it["active"] else 1, 0 if (it["company_id"] is None or it["company_id"] == company_id) else 1))
     by = {}
     for it in ranked:
         d = dict(it)
@@ -232,14 +238,28 @@ def match_items(descs, company_id):
                 by.setdefault(_norm(key), d)
                 by.setdefault(_clean(key), d)
     out = {}
+    learnt = {}
+    if customer_id:                  # what you chose for this customer's PO text before is remembered
+        for r in q("SELECT text_key, item_id FROM po_aliases WHERE customer_id = ?", (customer_id,)):
+            learnt[r["text_key"]] = r["item_id"]
+    by_id = {}
+    for d in by.values():
+        by_id.setdefault(d["id"], d)
     for desc in descs:
+        iid = learnt.get(_clean(desc))
+        if iid and iid in by_id:
+            d = dict(by_id[iid])
+            d["flag"] = d["flag"] or ""
+            out[desc] = (d, "exact")
+            continue
         for n in (_norm(desc), _clean(desc)):
             if n and n in by:
                 out[desc] = (by[n], "exact")
                 break
         else:
             n = _clean(desc)
-            best = difflib.get_close_matches(n, list(by), n=1, cutoff=0.86) if n else []
+            nums = re.findall(r"\d+", n)
+            best = [k for k in (difflib.get_close_matches(n, list(by), n=5, cutoff=0.86) if n else []) if re.findall(r"\d+", k) == nums]     # 25MM is never 19MM
             if best:
                 out[desc] = (by[best[0]], "close")
     return out
@@ -249,14 +269,27 @@ def _words(s):
     s = (s or "").lower()
     s = re.sub(r"\(\s*(min(imum)?\.?\s*(order\s*)?(qty|quantity)[^)]*|\d+\s*(pkt|pcs|pc|packet)[^)]*)\)", " ", s)
     s = re.sub(r"min(imum)?\.?\s*(order\s*)?(qty|quantity)\s*:?\s*\d+", " ", s)
-    return {w for w in re.findall(r"[a-z0-9]+", s) if len(w) > 1}
+    s = re.sub(r"(\d)([a-z])", r"\1 \2", s)                      # 40mm -> 40 mm
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", s):
+        if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]                                           # rolls -> roll
+        if len(w) > 1 or w.isdigit():
+            out.add(w)
+    return out
 
 
-def suggest(desc, items, n=3):
-    """The items of the list that look most like this PO text (shared words first), best first."""
+def _nums(words):
+    return {w for w in words if w.isdigit() and 2 <= len(w) <= 3}          # sizes (25, 40, 150); 4-digit model numbers (3311, 5871) are the bank's own
+
+
+def suggest(desc, items, n=3, scored_out=False, mine=()):
+    """The items of the list that look most like this PO text (shared words first), best first. An item whose numbers differ
+    (25MM against 19MM) is left out: it would be the wrong product."""
     dw = _words(desc)
     if not dw:
         return []
+    dn = _nums(dw)
     scored = []
     for it in items:
         words = set()
@@ -264,11 +297,13 @@ def suggest(desc, items, n=3):
             words |= _words(key)
         if not words:
             continue
+        if _nums(words) != dn:
+            continue
         sc = len(dw & words) / len(dw | words)
         if sc >= 0.25:
-            scored.append((sc + (0.05 if it["active"] else 0), it))
+            scored.append((sc + (0.05 if it["active"] else 0) + (0.1 if it["id"] in mine else 0), it))
     scored.sort(key=lambda t: -t[0])
-    return [it for _, it in scored[:n]]
+    return scored[:n] if scored_out else [it for _, it in scored[:n]]
 
 
 def erp_price(customer_id, co, item):
@@ -299,8 +334,9 @@ def _branch_code(customer_id, code):
 def build(parsed, customer_id, incl_tax):
     """The prices always come from the ERP's saved lists, never from the PO."""
     co = get_company(customer_company(customer_id))
-    m = match_items({r["desc"] for r in parsed["rows"]}, co["id"] if co else None)
+    m = match_items({r["desc"] for r in parsed["rows"]}, co["id"] if co else None, customer_id)
     all_items = q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')")
+    mine_ = _mine(customer_id)
     groups = {}
     for r in parsed["rows"]:
         key = r["req"] or ""
@@ -308,10 +344,23 @@ def build(parsed, customer_id, incl_tax):
                                      "po_no": parsed.get("po_no", ""), "date": parsed.get("date", ""), "src": parsed.get("src", ""), "incl": bool(parsed.get("incl_tax")),
                                      "bank_type": parsed.get("bank_type", "")})
         it, how = m.get(r["desc"], (None, ""))
+        sc, seen_ = [], {}
+        for sc_, s_ in suggest(r["desc"], all_items, n=12, scored_out=True, mine=mine_):      # the same name twice in the list counts once (the one with a price wins)
+            k_ = _norm(s_["name"])
+            if k_ in seen_:
+                if not seen_[k_][2] and erp_price(customer_id, co, s_):
+                    sc[seen_[k_][1]] = (sc_, s_)
+                    seen_[k_] = (sc_, seen_[k_][1], True)
+                continue
+            seen_[k_] = (sc_, len(sc), bool(erp_price(customer_id, co, s_)))
+            sc.append((sc_, s_))
+        sc = sc[:3]
+        if not it and sc and sc[0][0] >= 0.6 and (len(sc) == 1 or sc[0][0] - sc[1][0] >= 0.12):
+            it, how = {**dict(sc[0][1]), "flag": ""}, "close"            # one clearly best item: used, but marked 'check match'
         price_ex = erp_price(customer_id, co, it) if it else 0
         sugg = []
         if not it or not price_ex:                                     # nothing found, or found without a price: offer the closest items of the list
-            for s_ in suggest(r["desc"], all_items):
+            for _sc, s_ in sc:
                 sugg.append({"code": s_["code"], "name": s_["name"], "unit": s_["unit"] or "", "price": round(erp_price(customer_id, co, s_), 4)})
         g_["lines"].append({**r, "code": it["code"] if it else "", "how": how, "item_name": it["name"] if it else "", "unit_out": (it["unit"] if it and it["unit"] else r["unit"]), "flag": (it["flag"] if it else ""),
                             "price_ex": round(price_ex, 4), "po_price": r["price"], "sugg": sugg})
@@ -487,6 +536,10 @@ def make():
                 rate = to_rate(f.get(f"price_{gi}_{li}"))
             except ValueError:
                 continue
+            dsc = f.get(f"desc_{gi}_{li}", "").strip()
+            if it and dsc and _clean(dsc):                            # remember: this customer's PO text = this item
+                x("INSERT INTO po_aliases (customer_id, text_key, item_id, updated_at) VALUES (?,?,?,datetime('now')) "
+                  "ON CONFLICT(customer_id, text_key) DO UPDATE SET item_id = excluded.item_id, updated_at = excluded.updated_at", (cid, _clean(dsc), it["id"]))
             lines.append({"item_id": it["id"] if it else None, "code": code if it else "", "description": (it["name"] if it else f.get(f"desc_{gi}_{li}", "").strip()),
                           "unit": f.get(f"unit_{gi}_{li}", "").strip(), "qty": qty, "rate": rate, "amount": round(qty * rate), "ctn_qty": ""})
         if not lines:
