@@ -10,7 +10,7 @@
       <option value="{{ co.id }}" {{ 'selected' if cur_co == co.id|string }}>{{ co.name }}{{ ' · GST' if co.gst_registered else ' · non-GST' }}</option>{% endfor %}</select></label>{% endif %}
     <label class="wide">Customer / business name<input name="name" value="{{ v('name') }}" required></label>
     <label>Customer code / ID<input name="code" value="{{ v('code') }}" placeholder="Leave blank for the next code (C-0001…)" style="text-transform:uppercase"></label>
-    <label>City<input name="city" value="{{ v('city') }}" list="citylist" placeholder="e.g. Lahore"></label>
+    <label>City<input name="city" value="{{ v('city') }}" list="citylist" placeholder="City"></label>
     <datalist id="citylist">{% for c_ in ['Lahore','Karachi','Islamabad','Rawalpindi','Faisalabad','Multan','Peshawar','Quetta','Sialkot','Gujranwala','Hyderabad','Bahawalpur'] %}<option value="{{ c_ }}">{% endfor %}</datalist>
     <label>Contact person<input name="contact" value="{{ v('contact') }}"></label>
     <label>WhatsApp number<input name="whatsapp" value="{{ v('whatsapp') }}" placeholder="0300-1234567"></label>

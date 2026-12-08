@@ -8,7 +8,7 @@
   <label>Status<select name="status">{% for v, t in [('', 'All'), ('open', 'Unpaid'), ('over', 'Overdue'), ('paid', 'Paid'), ('void', 'Void')] %}
     <option value="{{ v }}" {{ 'selected' if request.args.status == v }}>{{ t }}</option>{% endfor %}</select></label>
   {% if not is_rep() %}<label>Rep<select name="rep"><option value="">All</option>{% for r in reps %}<option value="{{ r.id }}" {{ 'selected' if request.args.rep == r.id|string }}>{{ r.code }}</option>{% endfor %}</select></label>{% endif %}
-  {% if any_hbl or request.args.po %}<label>HBL PO<input name="po" value="{{ request.args.po or '' }}" size="10" placeholder="48466-535"></label>{% endif %}
+  {% if any_hbl or request.args.po %}<label>PO no.<input name="po" value="{{ request.args.po or '' }}" size="10" placeholder="PO no."></label>{% endif %}
   <label>From<input type="date" name="from" value="{{ request.args.get('from', '') }}"></label>
   <label>To<input type="date" name="to" value="{{ request.args.to or '' }}"></label>
   <label>Bill status<select name="bill">{% for v, t in [('', 'All'), ('none', 'Not done'), ('done', 'Done, not submitted'), ('submitted', 'Submitted')] %}<option value="{{ v }}" {{ 'selected' if (request.args.bill or '') == v }}>{{ t }}</option>{% endfor %}</select></label>

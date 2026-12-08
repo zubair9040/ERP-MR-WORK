@@ -210,10 +210,20 @@
   }
   if (inv.hide && inv.hide.length) applyHidden(inv.hide);        // the company in the top bar is already known: its unused boxes are hidden before a customer is chosen
   const setText = (id, t) => { document.getElementById(id).textContent = t; };
+  function refreshCodes() {   // the item list shows THIS customer's price (else the company's, else the normal price); a 0 price is not shown
+    const dl = document.getElementById('itemcodes'); if (!dl) return;
+    dl.innerHTML = '';
+    items.forEach(it => {
+      const p = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price, o = document.createElement('option');
+      o.value = it.code;
+      o.textContent = it.name + (p && !/^0*\.?0*$/.test(String(p)) ? ' · price ' + p : '');
+      dl.appendChild(o);
+    });
+  }
   function loadCustomer() {
     if (!cust.value) return;
     fetch('/api/customer/' + cust.value + (inv.id ? '?exclude_invoice=' + inv.id : '')).then(r => r.json()).then(c => {
-      custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices();
+      custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
       setText('s_name', c.name);
       showLastDiscount(c.last_discount);
       setText('s_bal', fmt(num(c.balance)));

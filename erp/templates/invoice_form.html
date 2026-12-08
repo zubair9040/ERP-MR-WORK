@@ -104,14 +104,14 @@
         <label>CONTACT NO.<input name="contact_phone" value="{{ v('contact_phone') }}" placeholder="Number printed on the bill and DC"></label>
         <input type="hidden" name="batch_id" value="{{ v('batch_id') }}">
         <label class="dl-box">DELIVER TO <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:400">(only if different from the bill-to address; leave empty and it won't print)</span>
-          <textarea name="deliver_to" id="deliver_to" rows="3" placeholder="e.g. HBL Branch, Mall Road, Lahore">{{ v('deliver_to') }}</textarea></label>
+          <textarea name="deliver_to" id="deliver_to" rows="3" placeholder="Branch name, street, city">{{ v('deliver_to') }}</textarea></label>
       </div>
       </div>
       <details class="dc-details" id="dcdetails" style="display:none;margin:0 0 12px"><summary style="cursor:pointer;font-weight:600;color:var(--accent)">Delivery challan details &mdash; PO no., ship to, delivery address <span class="muted" style="font-weight:400">(printed on the DC only, not on the invoice)</span></summary>
         <div id="dcslot-dc"></div></details>
       <datalist id="couriers">{% for c in couriers %}<option value="{{ c.name }}">{% endfor %}</datalist>
       <datalist id="vias">{% for x in vias %}<option value="{{ x }}">{% endfor %}</datalist>
-      <datalist id="itemcodes">{% for it in item_data %}<option value="{{ it.code }}">{{ it.name }}{{ ' · price ' ~ it.price if it.price != '' }}</option>{% endfor %}</datalist>
+      <datalist id="itemcodes">{% for it in item_data %}<option value="{{ it.code }}">{{ it.name }}{{ ' · price ' ~ it.price if it.price not in ('', '0.00', '0') }}</option>{% endfor %}</datalist>
 
       <div id="pricewarn" style="display:none;margin:0 0 10px;padding:9px 12px;border:1px solid #fcd34d;background:#fffbeb;color:#92400e;border-radius:8px"></div>
       <div id="pobox" style="display:none;margin:0 0 10px;padding:10px 12px;border:1px solid #fca5a5;background:#fef2f2;color:#7f1d1d;border-radius:8px">
