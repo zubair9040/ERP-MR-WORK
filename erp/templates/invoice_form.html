@@ -59,6 +59,7 @@
 <div data-esc-url="{{ url_for('sales.invoices') }}" hidden></div>
 <form method="post" id="invform" autocomplete="off">
 {{ csrf_field() }}
+<style>#invform .qb { grid-template-columns: 1fr } #invform .qb-side { border-left: 0; border-top: 1px solid var(--line); padding-top: 4px }</style>
 <div class="qb">
   <div class="qb-main">
     <div class="qb-bar">
