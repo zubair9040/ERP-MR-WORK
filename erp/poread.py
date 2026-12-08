@@ -8,11 +8,17 @@ import re
 
 from flask import Blueprint, flash, g, redirect, render_template, request, url_for
 
-from .auth import check_customer_access, rep_filter
+from .auth import rep_filter
 from .companies import customer_company, get_company
 from .db import commit, q, settings, to_rate, x
 
 bp = Blueprint("poread", __name__, url_prefix="/po-read")
+
+
+def _guard(cid):
+    """Same customer rules as everywhere else: a sales rep reaches only their own customers, a company-locked login only its company's."""
+    from .sales import get_customer
+    return get_customer(cid)
 
 
 def _norm(s):
@@ -386,7 +392,7 @@ def index():
         if not files or not cid:
             flash("Choose the customer and the PO file(s).", "err")
             return render_template("poread/index.html", custs=custs, cid=cid)
-        check_customer_access(cid)
+        _guard(cid)
         blobs = [(f.filename, f.read()) for f in files]
         from . import poread_hbl
         hbl_files = [(n, d) for n, d in blobs if n.lower().endswith(".pdf") and poread_hbl.looks_like_hbl(d)]
@@ -465,7 +471,7 @@ def hbl_make():
     import json
     from . import hbl
     cid = request.form.get("customer_id", type=int)
-    check_customer_access(cid)
+    _guard(cid)
     hcust = hbl.customer()
     if not hbl.co() or not hcust or hcust["id"] != cid:
         flash("Choose the company that has HBL switched on, and the HBL head-office customer.", "err")
@@ -539,7 +545,7 @@ def make():
     from .orders import make_invoice
     f = request.form
     cid = f.get("customer_id", type=int)
-    check_customer_access(cid)
+    _guard(cid)
     made = []
     for gi in range(f.get("ngroups", type=int) or 0):
         n = f.get("nlines_%d" % gi, type=int) or 0

@@ -1429,3 +1429,19 @@ def test_po_preview_add_new_item_for_a_line_not_found(app):
         assert it and "Minimum" not in it["name"] and it["active"] == 1
         assert q("SELECT 1 FROM invoice_lines WHERE item_id = ?", (it["id"],))
         assert q("SELECT 1 FROM po_aliases WHERE customer_id = ? AND item_id = ?", (cid, it["id"]))
+
+
+def test_upload_po_works_for_a_sales_rep_login_and_blocks_other_reps_customers(app):
+    import io
+    from erp.db import q
+    rep = _client(app, "rizwan", "rizwan123")
+    with app.app_context():
+        mine = q("SELECT c.id FROM customers c JOIN users u ON u.rep_id = c.rep_id WHERE u.username = 'rizwan' AND c.active = 1 LIMIT 1", one=True)
+        other = q("SELECT c.id FROM customers c WHERE c.rep_id IS NOT NULL AND c.rep_id NOT IN (SELECT rep_id FROM users WHERE username = 'rizwan') LIMIT 1", one=True)
+    assert rep.get("/po-read/").status_code == 200
+    tok = _tok(rep, "/po-read/")
+    r = rep.post("/po-read/", data={"customer_id": mine["id"], "_csrf": tok, "files": (io.BytesIO(b"not a pdf"), "x.pdf")}, content_type="multipart/form-data")
+    assert r.status_code == 200                                              # reached the reader (the file itself is junk, so it reports that), no crash
+    if other:
+        r = rep.post("/po-read/", data={"customer_id": other["id"], "_csrf": tok, "files": (io.BytesIO(b"x"), "x.pdf")}, content_type="multipart/form-data")
+        assert r.status_code == 403
