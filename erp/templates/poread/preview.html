@@ -7,10 +7,18 @@
   <h3 style="margin:0 0 6px">{{ cname }} · {{ nfiles }} file{{ 's' if nfiles != 1 }} read</h3>
   <p class="muted" style="margin:0">{{ groups|length }} invoice{{ 's' if groups|length != 1 }} will be made — one for each REQ number of each PO.
     <b>Prices come from your ERP price list</b> (the customer's own price, else the company / item price), not from the PO. Lines with no item code were not found in your item list: type the item code, or the price yourself. Untick a line to leave it out.</p>
+  {% set nd = groups|selectattr('dups')|list|length %}
+  {% if nd %}<p style="margin:8px 0 0;color:#c0392b;font-weight:700">{{ nd }} of {{ groups|length }} request(s) in these files are already invoiced in the ERP (see the red boxes). They are skipped unless you tick "Make it again".</p>{% endif %}
 </div>
 {% for g in groups %}{% set gi = loop.index0 %}
 <div class="card" style="margin-bottom:14px">
   <div class="muted" style="font-size:12.5px;margin-bottom:4px">From: <b>{{ g.src }}</b>{% if g.bank_type %} · <span class="tag">{{ g.bank_type }} branch</span>{% endif %}</div>
+  {% if g.dups %}<div class="card" style="background:#fdecea;border:2px solid #c0392b;padding:10px 14px;margin:0 0 8px">
+    <b style="color:#c0392b">DUPLICATE:</b> PO {{ g.po_no }} / REQ {{ g.req }} is already invoiced:
+    {% for d in g.dups %}<a href="{{ url_for('sales.invoice_view', iid=d.id) }}" target="_blank">#{{ d.number }}</a> ({{ d.date|d }}){{ ', ' if not loop.last }}{% endfor %}.
+    It will <b>not</b> be made again unless you tick <label class="check" style="display:inline"><input type="checkbox" name="dupok_{{ gi }}"> Make it again</label></div>
+  {% elif g.same_po %}<div class="muted" style="margin:0 0 8px;color:#b45309">PO {{ g.po_no }} already has {{ g.same_po|length }} invoice(s) from other requests:
+    {% for d in g.same_po %}<a href="{{ url_for('sales.invoice_view', iid=d.id) }}" target="_blank">#{{ d.number }}</a>{{ ', ' if not loop.last }}{% endfor %}. This REQ is new.</div>{% endif %}
   <div class="filters" style="margin-bottom:8px">
     <label>PO no<input name="po_no_{{ gi }}" value="{{ g.po_no }}" style="width:150px"></label>
     <label>REQ no<input name="req_{{ gi }}" value="{{ g.req }}" style="width:150px"></label>

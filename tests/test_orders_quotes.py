@@ -1484,3 +1484,46 @@ def test_company_locked_login_can_open_invoice_edit_with_discount_items_and_make
                                       "on_0_0": "1", "code_0_0": "", "new_0_0": "1", "desc_0_0": "LKTHING", "unit_0_0": "Each", "qty_0_0": "2", "price_0_0": "10"})
     assert r.status_code == 302 and "/invoices/" in r.headers["Location"]
     assert c.get(r.headers["Location"], follow_redirects=True).status_code == 200
+
+
+def test_upload_po_warns_and_skips_a_po_request_already_invoiced(app):
+    import io
+    from erp.db import q
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = q("SELECT id FROM customers LIMIT 1")[0]["id"]
+    def post(extra=None):
+        d = {"_csrf": _tok(admin, "/po-read/"), "customer_id": cid, "ngroups": 1, "po_no_0": "DUP-77", "req_0": "5", "nlines_0": 1, "on_0_0": "1", "code_0_0": "",
+             "new_0_0": "1", "desc_0_0": "DUPTHING", "unit_0_0": "Each", "qty_0_0": "1", "price_0_0": "9"}
+        d.update(extra or {})
+        return admin.post("/po-read/make", data=d, follow_redirects=True)
+    post()
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM invoices WHERE po_no = 'DUP-77' AND ref_no = '5'", one=True)["n"] == 1
+    r = post()
+    assert "already in the ERP" in r.text
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM invoices WHERE po_no = 'DUP-77' AND ref_no = '5'", one=True)["n"] == 1      # not made twice
+    post({"dupok_0": "1"})
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM invoices WHERE po_no = 'DUP-77' AND ref_no = '5'", one=True)["n"] == 2      # unless asked
+    from erp.poread import _existing
+    with app.app_context():
+        assert len(_existing(cid, "DUP-77", "5")) == 2 and _existing(cid, "DUP-77", "6") == [] and len(_existing(cid, "DUP-77", None)) == 2
+
+
+def test_upload_po_preview_shows_duplicate_box_for_a_pdf_already_invoiced(app):
+    import io
+    from erp.db import q
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = q("SELECT id FROM customers LIMIT 1")[0]["id"]
+    pdf = _po_pdf([("Stapler No10", "PR-BI-00001", "275 - Sales East", "1077", 5, "118.00")])
+    def upload():
+        return admin.post("/po-read/", data={"_csrf": _tok(admin, "/po-read/"), "customer_id": str(cid), "files": [(io.BytesIO(pdf), "po.pdf")]}, content_type="multipart/form-data").text
+    first = upload()
+    assert "DUPLICATE" not in first.split("<form")[1] and "DUPLICATE:" not in first
+    admin.post("/po-read/make", data={"_csrf": _tok(admin, "/po-read/"), "customer_id": cid, "ngroups": 1, "po_no_0": "PO-BI-09999", "req_0": "PR-BI-00001", "nlines_0": 1,
+                                       "on_0_0": "1", "code_0_0": "", "new_0_0": "1", "desc_0_0": "Stapler No10", "unit_0_0": "Each", "qty_0_0": "5", "price_0_0": "100"})
+    again = upload()
+    assert "DUPLICATE:" in again and "is already invoiced" in again

@@ -337,6 +337,18 @@ def _branch_code(customer_id, code):
     return code
 
 
+def _existing(cid, po, req):
+    """Live invoices already made for this customer's PO (and REQ, when given)."""
+    po = (po or "").strip()
+    if not po:
+        return []
+    sql, args = "SELECT id, number, date, ref_no FROM invoices WHERE customer_id = ? AND po_no = ? AND void = 0", [cid, po]
+    if req is not None:
+        sql += " AND ref_no = ?"
+        args.append((req or "").strip())
+    return [dict(r) for r in q(sql + " ORDER BY id", args)][:8]
+
+
 def build(parsed, customer_id, incl_tax):
     """The prices always come from the ERP's saved lists, never from the PO."""
     co = get_company(customer_company(customer_id))
@@ -378,6 +390,8 @@ def build(parsed, customer_id, incl_tax):
         mb = re.match(r"\s*(\d+)", g_["branch"] or "")
         g_["branch_code"] = _branch_code(customer_id, mb.group(1) if mb else "")
         g_["deliver_to"] = (g_["ship_to"] + (f" ({g_['location']})" if g_["location"] else "")).strip()
+        g_["dups"] = _existing(customer_id, g_["po_no"], g_["req"])
+        g_["same_po"] = [] if g_["dups"] else _existing(customer_id, g_["po_no"], None)
     return list(groups.values())
 
 
@@ -546,7 +560,7 @@ def make():
     f = request.form
     cid = f.get("customer_id", type=int)
     _guard(cid)
-    made = []
+    made, skipped = [], []
     for gi in range(f.get("ngroups", type=int) or 0):
         n = f.get("nlines_%d" % gi, type=int) or 0
         lines = []
@@ -571,6 +585,10 @@ def make():
                           "unit": f.get(f"unit_{gi}_{li}", "").strip(), "qty": qty, "rate": rate, "amount": round(qty * rate), "ctn_qty": ""})
         if not lines:
             continue
+        dup = _existing(cid, f.get("po_no_%d" % gi, ""), f.get("req_%d" % gi, ""))
+        if dup and not f.get("dupok_%d" % gi):
+            skipped.append(f"{f.get('po_no_%d' % gi, '')} / REQ {f.get('req_%d' % gi, '')} (already invoice {', '.join('#' + str(d['number']) for d in dup)})")
+            continue
         po_amt = f.get("pototal_%d" % gi, "").strip()
         btype = f.get("btype_%d" % gi, "").strip()
         iid = make_invoice(cid, None, f"From PO {f.get('po_no_%d' % gi, '')}" + (f" ({btype} branch)" if btype else "") + (f". Amount on the PO: {po_amt}" if po_amt else ""), lines)
@@ -583,8 +601,11 @@ def make():
                 x("UPDATE customer_branches SET branch_type = ? WHERE customer_id = ? AND LTRIM(code, '0') = ? AND COALESCE(branch_type, '') = ''", (btype, cid, bc))
         made.append(iid)
     commit()
+    if skipped:
+        flash("Not made again, already in the ERP: " + "; ".join(skipped) + ". Tick \"Make it again\" on that PO to make it once more.", "err")
     if not made:
-        flash("Nothing was ticked, so no invoice was made.", "err")
+        if not skipped:
+            flash("Nothing was ticked, so no invoice was made.", "err")
         return redirect(url_for("poread.index", customer_id=cid))
     nums = [r["number"] for r in q(f"SELECT number FROM invoices WHERE id IN ({','.join('?' * len(made))}) ORDER BY id", made)]
     flash(f"{len(made)} invoice(s) made from the PO: {', '.join(str(n) for n in nums)}.", "ok")
