@@ -40,6 +40,8 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle=""):
     wb = Workbook()
     ws = wb.active
     ws.title = re.sub(r"[\\/*?:\[\]]", "", title)[:31] or "Sheet1"
+    from . import cocheck
+    cocheck.stamp(wb)
     ws.append([settings().get("company_name", "")])
     ws["A1"].font = Font(bold=True, size=13)
     ws.append([title])

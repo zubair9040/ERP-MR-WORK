@@ -815,6 +815,8 @@ def _invoices_workbook(out):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Invoices"
+    from . import cocheck
+    cocheck.stamp(wb)
     head = ["Invoice no", "Date", "Due date", "Customer", "Company", "PO no", "REQ no", "Branch code", "Address", "DC no", "Summary no", "GST invoice", "Rep",
             "Sub total", "Discount", "Tax", "Total", "Paid", "Open", "Status", "Delivered on", "Delivery", "Courier", "CN / tracking no", "Bilti no", "Contact person", "Contact no",
             "Bill done on", "Submitted on", "Memo"]
@@ -1154,8 +1156,15 @@ def invoice_form(iid=None):
     if pcid and ppo and q("SELECT 1 FROM customers WHERE id = ?", (pcid,)):
         get_customer(pcid)
         start.update(customer_id=str(pcid), po_no=ppo)
+        last = q("""SELECT * FROM invoices WHERE customer_id = ? AND po_no = ? AND void = 0 ORDER BY id DESC LIMIT 1""", (pcid, ppo), one=True)
+        if last:                                      # same PO, same delivery details: nothing to type again
+            for k in ("branch_id", "branch_code", "branch_type", "contact_person", "contact_phone", "deliver_to", "ref_no", "batch_id", "via", "courier", "delivery_mode"):
+                if last[k] not in (None, ""):
+                    start[k] = last[k]
+        want = set(request.args.getlist("pick"))
         rows = [{"qty": f"{p['pending']:g}", "po_qty": f"{p['ordered']:g}", "unit": p["unit"] or "", "ctn_qty": "", "code": p["code"] or "", "description": p["description"] or "",
-                 "price": rate_str(p["rate"]) if p["rate"] else "", "item_id": p["item_id"] or "", "kind": "item"} for p in pending_for(pcid, ppo)]
+                 "price": rate_str(p["rate"]) if p["rate"] else "", "item_id": p["item_id"] or "", "kind": "item"}
+                for p in pending_for(pcid, ppo) if not want or pending_key(p) in want]
         return _render_invoice_form(None, rows, start)
     return _render_invoice_form(None, [], start)
 
@@ -1241,8 +1250,12 @@ def pending_for(cid, po):
                   GROUP BY COALESCE(l.item_id, 0), l.code, l.description HAVING MAX(COALESCE(l.po_qty, 0)) > 0""", (cid, po)):
         pend = (r["ordered"] or 0) - (r["delivered"] or 0)
         if pend > 0.0001:
-            out.append({**dict(r), "pending": pend})
+            out.append({**dict(r), "pending": pend, "key": f"{r['item_id'] or 0}|{r['code'] or ''}|{r['description'] or ''}"})
     return out
+
+
+def pending_key(p):
+    return f"{p['item_id'] or 0}|{p['code'] or ''}|{p['description'] or ''}"
 
 
 def pending_list(where=" ", args=None):
@@ -1401,12 +1414,18 @@ def _read_sheet(fs):
         import csv
         import io
         text = data.decode("utf-8-sig", errors="replace")
-        return [r for r in csv.reader(io.StringIO(text))]
+        rows_ = [r for r in csv.reader(io.StringIO(text))]
+        from . import cocheck
+        cocheck.check("", rows_)
+        return rows_
     if name.endswith(".xlsx") or name.endswith(".xlsm"):
         import io
         from openpyxl import load_workbook
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-        return [["" if v is None else v for v in r] for r in wb.active.iter_rows(values_only=True)]
+        rows_ = [["" if v is None else v for v in r] for r in wb.active.iter_rows(values_only=True)]
+        from . import cocheck
+        cocheck.check(wb.properties.title, rows_)
+        return rows_
     raise ValueError("Please save the file as Excel (.xlsx) or CSV first.")
 
 
@@ -1474,8 +1493,12 @@ def _items_workbook(rows, cust_rows):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "price"
+    from . import cocheck
+    cocheck.stamp(wb)
+    ws.append([f"Company: {cocheck.label()}" if cocheck.label() else ""])
+    ws["A1"].font = Font(bold=True, size=12)
     ws.append(ITEM_SHEET_HEAD)
-    for c in ws[1]:
+    for c in ws[2]:
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
 
     def line(it, cust, price):
@@ -1487,8 +1510,8 @@ def _items_workbook(rows, cust_rows):
         ws.append(line(it, cust, price))
     for col, w in zip("ABCDEFGHIJ", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20)):
         ws.column_dimensions[col].width = w
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = ws.dimensions
+    ws.freeze_panes = "A3"
+    ws.auto_filter.ref = f"A2:J{ws.max_row}"
     note = wb.create_sheet("How to use")
     for t in ("One row per item and price. A row with the Customer cell EMPTY is the item's normal price. A row with a customer name is THAT customer's own price for the item.",
               "The same item can appear many times, once for every customer who has a different price. When you choose a customer on an invoice only that customer's price is used.",

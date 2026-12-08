@@ -929,10 +929,10 @@ def test_items_export_edit_and_import_back_and_brand_is_not_printed(app):
     assert r.status_code == 200 and r.data[:2] == b"PK"
     wb = openpyxl.load_workbook(io.BytesIO(r.data))
     ws = wb["price"]
-    head = [c.value for c in ws[1]]
+    head = [c.value for c in ws[2]]
     for col in ("Item code", "Item", "DC name (printed on the DC)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Rates GST exclusive"):
         assert col in head
-    row = next(rw for rw in ws.iter_rows(min_row=2) if rw[0].value == "RT1")
+    row = next(rw for rw in ws.iter_rows(min_row=3) if rw[0].value == "RT1")
     row[head.index("Rates GST exclusive")].value = 123.4567
     row[head.index("Brand (record only)")].value = "New brand"
     row[head.index("Cost code")].value = "se0000999"
@@ -1006,8 +1006,8 @@ def test_items_excel_with_customer_rows_sets_each_customers_own_price(app):
     export = admin.get("/items/export").data
     import openpyxl
     ws = openpyxl.load_workbook(io.BytesIO(export))["price"]
-    head = [c.value for c in ws[1]]
-    rows = [[c.value for c in r] for r in ws.iter_rows(min_row=2)]
+    head = [c.value for c in ws[2]]
+    rows = [[c.value for c in r] for r in ws.iter_rows(min_row=3)]
     assert "Customer" in head and any(r[0] == "ATT" and r[head.index("Customer")] == "Meezan Bank" and abs(r[head.index("Rates GST exclusive")] - 114.4068) < 1e-6 for r in rows)
     assert any(r[0] == "ATT" and not r[head.index("Customer")] for r in rows)
     with app.app_context():
@@ -1567,3 +1567,54 @@ def test_invoice_pages_show_activity(app):
         for u in (f"/invoices/{inv['id']}/edit", f"/invoices/{inv['id']}?summary=1"):
             r = c.get(u)
             assert r.status_code == 200 and b"who did what" in r.data
+
+
+def test_company_name_check_on_import(app):
+    from erp import cocheck
+    with app.test_request_context("/", method="POST", data={}):
+        from flask import g
+        g.user = q("SELECT * FROM users WHERE role = 'admin' LIMIT 1", one=True)
+        cos = q("SELECT id, code, name FROM companies ORDER BY id")
+        assert cocheck.file_company("Company: Makkisons (MK)", []) == "Makkisons (MK)"
+        assert cocheck.file_company("", [["Company: A (X1)"], ["h"]]) == "A (X1)"
+        assert cocheck.file_company("", [["Item", "Price"]]) == ""
+    # same code passes, different code fails
+    real = cocheck.label
+    cocheck.label = lambda cid=None: "M.R Enterprises (MR2)"
+    with app.test_request_context("/", method="POST", data={}):
+        cocheck.check("Company: M.R Enterprises (MR2)", [])
+        try:
+            cocheck.check("Company: Makkisons (MK)", [])
+            assert False
+        except ValueError as e:
+            assert "Makkisons" in str(e)
+        cocheck.check("", [["no company in this old file"]])
+    with app.test_request_context("/", method="POST", data={"any_company": "1"}):
+        cocheck.check("Company: Makkisons (MK)", [])
+    cocheck.label = real
+
+
+def test_pending_po_invoice_copies_delivery_details_and_ticks(app):
+    from erp.db import x, commit
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cust = q("SELECT id FROM customers ORDER BY id LIMIT 1", one=True)["id"]
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        iid = x("""INSERT INTO invoices (number, date, customer_id, subtotal, total, po_no, deliver_to, branch_code, contact_person, contact_phone, created_at, company_id, void)
+                   VALUES ('PND-1', '2026-12-01', ?, 100, 100, 'PO-PND-77', 'Zed Branch, Road 9', 'B-77', 'Mr Zed', '0300-1', '2026-12-01', ?, 0)""", (cust, co))
+        for n, (d, pq, qy) in enumerate((("Pend item A", 10, 4), ("Pend item B", 6, 1))):
+            x("INSERT INTO invoice_lines (invoice_id, description, qty, po_qty, rate, amount, kind, sort) VALUES (?,?,?,?,100,100,'item',?)", (iid, d, qy, pq, n))
+        commit()
+    try:
+        r = admin.get(f"/invoices/new?pcust={cust}&ppo=PO-PND-77")
+        assert r.status_code == 200 and "Zed Branch, Road 9" in r.text and "B-77" in r.text and "Mr Zed" in r.text
+        assert "Pend item A" in r.text and "Pend item B" in r.text
+        key = "0|" + "|Pend item A"
+        r = admin.get(f"/invoices/new?pcust={cust}&ppo=PO-PND-77&pick={key}")
+        assert "Pend item A" in r.text and "Pend item B" not in r.text
+        assert "Make invoice for the ticked items" in admin.get("/pending-pos").text
+    finally:
+        with app.app_context():
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
+            x("DELETE FROM invoices WHERE id = ?", (iid,))
+            commit()

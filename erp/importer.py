@@ -34,7 +34,10 @@ def read_tables(file_storage):
     if name.endswith((".xlsx", ".xlsm")):
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
-        return [[["" if v is None else v for v in row] for row in ws.iter_rows(values_only=True)] for ws in wb.worksheets]
+        tables = [[["" if v is None else v for v in row] for row in ws.iter_rows(values_only=True)] for ws in wb.worksheets]
+        from . import cocheck
+        cocheck.check(wb.properties.title, tables[0] if tables else [])
+        return tables
     if name.endswith(".xls"):
         raise ValueError("Old .xls files aren't supported. In Excel choose File > Save As > Excel Workbook (.xlsx), "
                          "or export from QuickBooks as CSV.")
@@ -44,7 +47,10 @@ def read_tables(file_storage):
             break
         except UnicodeDecodeError:
             continue
-    return [[row for row in csv.reader(io.StringIO(text))]]
+    tbl = [row for row in csv.reader(io.StringIO(text))]
+    from . import cocheck
+    cocheck.check("", tbl)
+    return [tbl]
 
 
 def norm(h):

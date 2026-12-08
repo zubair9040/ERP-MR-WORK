@@ -113,6 +113,8 @@ def _xl(v, col, money, rates):
 def build(keys, cid, d1="", d2=""):
     wb = Workbook()
     wb.remove(wb.active)
+    from . import cocheck
+    cocheck.stamp(wb)
     cname = (q("SELECT name FROM companies WHERE id = ?", (cid,), one=True) or {"name": ""})["name"] if cid else "All companies"
     for key in keys:
         title, sql, money, rates = SETS[key]

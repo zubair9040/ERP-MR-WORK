@@ -337,6 +337,11 @@ def branch_import(cid):
             from openpyxl import load_workbook
             ws = load_workbook(io.BytesIO(fl.read()), read_only=True, data_only=True).active
             data = [["" if v is None else str(v).strip() for v in r] for r in ws.iter_rows(values_only=True)]
+        from . import cocheck
+        cocheck.check("", data)
+    except ValueError as e:
+        flash(str(e), "err")
+        return redirect(url_for("sales.customer_view", cid=cid, tab="branches"))
     except Exception:
         flash("Could not read that file. Save it as .xlsx or .csv and try again.", "err")
         return redirect(url_for("sales.customer_view", cid=cid, tab="branches"))

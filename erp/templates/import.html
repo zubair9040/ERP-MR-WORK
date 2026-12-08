@@ -11,6 +11,7 @@
         <b>{{ cur_company().name if cur_company() else all_companies()[0].name }}</b>.{% if not cur_company() %} Pick the right company in the bar at the top first.{% endif %}</span></p>{% endif %}
       <label>What are you importing?<select name="kind" id="kind">{% for k, t in kinds.items() %}<option value="{{ k }}" {{ 'selected' if k == pre }}>{{ t }}</option>{% endfor %}</select></label>
       <label>File (Excel .xlsx or .csv)<input type="file" name="file" accept=".xlsx,.xlsm,.csv" required></label>
+      <label style="flex-direction:row;gap:8px;align-items:center;font-weight:400"><input type="checkbox" name="any_company" value="1" style="width:auto"> Import here even if the file says it is for another company</label>
       <div id="priceopts" style="display:none;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:6px 0">
         <b>Items only: whose prices are these?</b>
         <label>Put the prices in this company's price list<select name="company_id"><option value="">— no: they are the normal (catalogue) prices —</option>{% for c_ in comps %}<option value="{{ c_.id }}">{{ c_.name }}</option>{% endfor %}</select></label>

@@ -7,16 +7,19 @@
 </div>
 {% for r in rows %}
 <div class="card" style="margin-top:12px">
+  <form method="get" action="{{ url_for('sales.invoice_new') }}">
+  <input type="hidden" name="pcust" value="{{ r.p.customer_id }}"><input type="hidden" name="ppo" value="{{ r.p.po_no }}">
   <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
-    <div><b>{{ r.p.customer }}</b> · PO <b>{{ r.p.po_no }}</b> <span class="muted">· {{ r.p.dcs }} DC{{ 's' if r.p.dcs != 1 }} so far · pending {{ r.days }} days</span></div>
-    <div style="display:flex;gap:8px">
-      <a class="btn" href="{{ url_for('sales.invoice_new', pcust=r.p.customer_id, ppo=r.p.po_no) }}">Make DC for the pending</a>
-      <form method="post" action="{{ url_for('sales.pending_po_close') }}" onsubmit="return confirm('Close this PO? The pending items will be cancelled.')">{{ csrf_field() }}
-        <input type="hidden" name="customer_id" value="{{ r.p.customer_id }}"><input type="hidden" name="po_no" value="{{ r.p.po_no }}"><button class="btn light">Close PO</button></form>
-    </div>
+    <div><b>{{ r.p.customer }}</b> · PO <b>{{ r.p.po_no }}</b> <span class="muted">· {{ r.p.dcs }} invoice{{ 's' if r.p.dcs != 1 }} so far · pending {{ r.days }} days</span></div>
+    <div style="display:flex;gap:8px"><button class="btn">Make invoice for the ticked items</button>
+      <button class="btn light" type="submit" form="close{{ loop.index }}">Close PO</button></div>
   </div>
-  <div class="tablewrap"><table><tr><th>Item</th><th class="n">Ordered</th><th class="n">Delivered</th><th class="n">Pending</th></tr>
-    {% for it in r["lines"] %}<tr><td>{{ it.description }}{% if it.code %} <span class="muted">({{ it.code }})</span>{% endif %}</td><td class="n">{{ '%g'|format(it.ordered) }}</td><td class="n">{{ '%g'|format(it.delivered) }}</td><td class="n"><b>{{ '%g'|format(it.pending) }}</b></td></tr>{% endfor %}</table></div>
+  <p class="muted" style="margin:6px 0 0">The new invoice has the same PO, delivery address, branch code and contact as the last one of this PO: nothing to type again. Untick what you are not sending now; it stays pending.</p>
+  <div class="tablewrap"><table><tr><th style="width:34px"></th><th>Item</th><th class="n">Ordered</th><th class="n">Delivered</th><th class="n">Pending</th></tr>
+    {% for it in r["lines"] %}<tr><td><input type="checkbox" name="pick" value="{{ it.key }}" checked style="width:auto"></td><td>{{ it.description }}{% if it.code %} <span class="muted">({{ it.code }})</span>{% endif %}</td><td class="n">{{ '%g'|format(it.ordered) }}</td><td class="n">{{ '%g'|format(it.delivered) }}</td><td class="n"><b>{{ '%g'|format(it.pending) }}</b></td></tr>{% endfor %}</table></div>
+  </form>
+  <form id="close{{ loop.index }}" method="post" action="{{ url_for('sales.pending_po_close') }}" onsubmit="return confirm('Close this PO? The pending items will be cancelled.')">{{ csrf_field() }}
+    <input type="hidden" name="customer_id" value="{{ r.p.customer_id }}"><input type="hidden" name="po_no" value="{{ r.p.po_no }}"></form>
 </div>
 {% else %}<div class="card" style="margin-top:12px"><p class="muted">No pending POs.</p></div>{% endfor %}
 {% endblock %}
