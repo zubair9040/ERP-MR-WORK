@@ -137,6 +137,7 @@
           <label class="inline">SALES TAX %<input name="tax_rate" id="taxrate" value="{{ f.tax_rate if f and f.tax_rate else ('%g'|format(inv.tax_rate) if inv else s.default_tax_rate) }}" size="4"></label>
         </div>
         <table class="qb-totals">
+          <tr id="exrow"><td><b>TOTAL WITHOUT GST</b></td><td>{{ cur }}</td><td class="n" id="t_ex"><b>0.00</b></td></tr>
           <tr id="taxrow"><td>SALES TAX</td><td>{{ cur }}</td><td class="n" id="t_tax">0.00</td></tr>
           <tr><td>TOTAL</td><td>{{ cur }}</td><td class="n" id="t_total">0.00</td></tr>
           <tr><td>PAYMENTS APPLIED</td><td>{{ cur }}</td><td class="n" id="t_paid">0.00</td></tr>

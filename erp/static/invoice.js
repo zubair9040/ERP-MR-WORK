@@ -114,6 +114,7 @@
     });
     const paid = Math.round((inv.paid || 0) * 100);
     document.getElementById('taxrow').style.display = res.tax ? '' : 'none';
+    document.getElementById('t_ex').innerHTML = '<b>' + fmt((res.grand - res.tax) / 100) + '</b>';
     document.getElementById('t_tax').textContent = fmt(res.tax / 100);
     document.getElementById('t_total').textContent = fmt(res.grand / 100);
     document.getElementById('t_paid').textContent = fmt(paid / 100);
