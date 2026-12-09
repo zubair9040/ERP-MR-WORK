@@ -20,6 +20,10 @@ def create_app(test_config=None):
         if not os.path.exists(key_file):
             with open(key_file, "w") as f:
                 f.write(secrets.token_hex(32))
+            try:
+                os.chmod(key_file, 0o600)         # the signing key is readable by the ERP's own user only
+            except OSError:
+                pass
         secret = open(key_file).read().strip()
 
     app.config.update(
@@ -126,6 +130,8 @@ def create_app(test_config=None):
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), payment=(), usb=()")
+        resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'")      # no outside site may frame the ERP or receive its forms
         if request.endpoint != "static":
             resp.headers.setdefault("Cache-Control", "no-store")
         if app.config.get("SESSION_COOKIE_SECURE"):
