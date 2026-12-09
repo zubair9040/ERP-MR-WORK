@@ -1862,6 +1862,17 @@ def summaries_export():
     return _xlsx_response(_summaries_workbook(sids), f"summaries {today()}.xlsx")
 
 
+def _safe_sheet(sheet):
+    """Excel refuses control characters (a stray bell / escape character from an old import or a PDF); strip them so one bad cell cannot break the whole export."""
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    plain = sheet.append
+
+    def append(row):
+        plain([ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in row])
+    sheet.append = append
+    return sheet
+
+
 def _summaries_workbook(sids):
     """The Excel of one or more summaries, three tabs holding only what the printed PDFs show: Branch summary, Item summary, Item wise.
     The last column of every tab is the summary number."""
@@ -1878,7 +1889,7 @@ def _summaries_workbook(sids):
         ids = [r["invoice_id"] for r in q(f"SELECT l.invoice_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = :sid {cw}", dict(ca, sid=sid))]
         per.append((s, batchpdf.collect(ids) if ids else []))
     wb = openpyxl.Workbook()
-    ws = wb.active
+    ws = _safe_sheet(wb.active)
     ws.title = "Branch summary"
 
     def head(sheet, cols, widths):
@@ -1906,7 +1917,7 @@ def _summaries_workbook(sids):
         if rows:
             ws.append(["", "", "", "", "", "", "GRAND TOTAL", sum(m(r[7]) for r in rows), sum(m(r[8]) for r in rows), sum(m(r[9]) for r in rows), sum(m(r[10]) for r in rows), s["number"]])
             bold(ws)
-    it = wb.create_sheet("Item summary")
+    it = _safe_sheet(wb.create_sheet("Item summary"))
     head(it, ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT EXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL AMOUNT INCLS TAX", "COST CODE", "SUMMARY NO"], [9, 56, 9, 11, 16, 8, 13, 18, 14, 12])
     for s, items in per:
         ex = tax_ = 0
@@ -1920,7 +1931,7 @@ def _summaries_workbook(sids):
         if items:
             it.append(["", "", "", "TOTAL", m(ex), "", m(tax_), m(ex + tax_), "", s["number"]])
             bold(it)
-    iw = wb.create_sheet("Item wise")                    # every item line of every invoice, grouped by item
+    iw = _safe_sheet(wb.create_sheet("Item wise"))                    # every item line of every invoice, grouped by item
     head(iw, ["Item code", "Description", "Invoice no", "Branch code", "Branch", "PO no", "Unit", "Qty", "Rate", "Amount", "SUMMARY NO"], [14, 46, 11, 12, 34, 16, 8, 10, 12, 16, 12])
     for s, items in per:
         lines = [(d, l) for d in items for l in d["lines"] if l["kind"] == "item" and l["percent"] is None]

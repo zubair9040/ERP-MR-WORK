@@ -566,7 +566,8 @@ def item_pages(doc, items, ref=""):
         doc.rect(LM, 43, 112, 16, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
         doc.text(LM + 3.5, 45, "ITEM SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
         doc.text(LM + 3.5, 50, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
-        doc.keybox(43, [("ITEM SUMMARY #", ref), ("PO #", ", ".join(sorted({d["po"] for d in items if d["po"]}))[:30]), ("INVOICES", len(items))], width=70, height=16)
+        pos = sorted({d["po"] for d in items if d["po"]})
+        doc.keybox(43, [("ITEM SUMMARY #", ref)] + ([("PO #", pos[0])] if len(pos) == 1 else []) + [("INVOICES", len(items))], width=70, height=16)   # a PO number only when the summary has one PO
         y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
         if pn == len(pages):
             cx = centers(widths)

@@ -2123,3 +2123,11 @@ def test_summary_print_uses_the_summary_date_not_the_invoice_date(app):
         finally:
             x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
             commit()
+
+
+def test_summary_excel_survives_control_characters_in_text(app):
+    import openpyxl
+    from erp.sales import _safe_sheet
+    ws = _safe_sheet(openpyxl.Workbook().active)
+    ws.append(["Pen\x07 blue\x1b", 5, None])
+    assert ws["A1"].value == "Pen blue" and ws["B1"].value == 5
