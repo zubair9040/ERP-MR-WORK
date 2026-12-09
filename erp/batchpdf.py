@@ -535,7 +535,7 @@ def summary_pages(doc, items, title_no=""):
         doc.rect(LM, 43, 112, 14, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
         doc.text(LM + 3.5, 45, "SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
         doc.text(LM + 3.5, 49.5, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
-        doc.keybox(43, [("SUMMARY NO", title_no)] + ([("TYPE", kinds[0].upper() if len(kinds) == 1 else "MIXED")] if kinds else []) + [("INVOICES", len(items))], width=70 if not kinds else 88, height=14)
+        doc.keybox(43, [("SUMMARY NO", title_no)] + ([("TYPE", kinds[0].upper() if len(kinds) == 1 else "MIXED")] if kinds else []) + [("INVOICES", len(items))], width=70, height=14)
         y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], aligns, fonts=(6.5, 8), bold_rows={k for k, i in enumerate(idx) if i in bold})
         if pn == len(pages):
             cx = centers(widths)
