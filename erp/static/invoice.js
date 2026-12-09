@@ -4,7 +4,8 @@
   const inv = JSON.parse(document.getElementById('invdata').textContent);
   const byCode = {};
   let ownItems = null, custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
-  items.forEach(i => { byCode[i.code.toUpperCase()] = i; });
+  const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();      // stray double / trailing spaces in an item code never stop it matching
+  items.forEach(i => { byCode[norm(i.code)] = i; });
   const body = document.querySelector('#grid tbody');
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isNaN(n) ? 0 : n; };
   const fmt = n => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -26,7 +27,7 @@
       `<input type="hidden" name="item_id" value="${esc(d.item_id)}"><input type="hidden" name="kind" value="${esc(d.kind || 'item')}"></td>`;
     const code = tr.querySelector('[name=code]');
     code.addEventListener('change', () => {
-      code.value = code.value.trim().toUpperCase();
+      code.value = norm(code.value);
       const it = byCode[code.value];
       tr.querySelector('[name=item_id]').value = it ? it.id : '';
       tr.querySelector('[name=kind]').value = it ? it.kind : 'item';
@@ -217,7 +218,7 @@
     items.forEach(it => {
       if (ownItems && it.kind === 'item' && !ownItems.has(it.id)) return;      // a customer with its own item list (Bank Islami ...) sees only its own items
       const p = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price, o = document.createElement('option');
-      o.value = it.code;
+      o.value = norm(it.code);
       o.textContent = it.name + (p && !/^0*\.?0*$/.test(String(p)) ? ' · price ' + p : '');
       dl.appendChild(o);
     });
@@ -307,7 +308,7 @@
 // the PO QTY of an item is filled in by itself when this PO (same customer, same PO number) already has it on an earlier DC
 let poMap = {};
 function fillPoQty(tr) {
-  const key = (tr.querySelector('[name=code]').value || tr.querySelector('[name=description]').value || '').trim().toUpperCase();
+  const key = norm(tr.querySelector('[name=code]').value || tr.querySelector('[name=description]').value || '');
   const f = tr.querySelector('[name=po_qty]');
   if (key && f && !f.value.trim() && poMap[key]) f.value = poMap[key];
 }

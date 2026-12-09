@@ -884,10 +884,10 @@ def _form_lines(f):
 
 
 def _read_lines(f):
-    items_by_code = {r["code"].upper(): r for r in q("SELECT * FROM items WHERE code != ''")}
+    items_by_code = {" ".join(r["code"].upper().split()): r for r in q("SELECT * FROM items WHERE code != ''")}
     lines = []
     for n, row in enumerate(_form_lines(f), start=1):
-        code = row["code"].strip().upper()
+        code = " ".join(row["code"].upper().split())
         it = items_by_code.get(code) if code else None
         kind = it["kind"] if it else "item"
         try:

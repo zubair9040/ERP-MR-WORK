@@ -1747,3 +1747,12 @@ def test_dc_prints_the_items_dc_name(app):
             x("DELETE FROM invoices WHERE id = ?", (iid,))
             x("DELETE FROM items WHERE id = ?", (it,))
             commit()
+
+
+def test_item_import_collapses_stray_spaces_in_codes_and_names(app):
+    from erp import importer
+    rows = [["Item code", "Item", "DC name (printed on the DC)", "Rates GST exclusive"],
+            ["COUNTER PEN WITH SPRING  (RED) ", "COUNTER PEN WITH SPRING  (RED)", "COUNTER  PEN  (RED)", 45]]
+    with app.app_context():
+        it = importer.parse_items(rows)[0]
+    assert it["code"] == "COUNTER PEN WITH SPRING (RED)" and it["name"] == "COUNTER PEN WITH SPRING (RED)" and it["dc_name"] == "COUNTER PEN (RED)"

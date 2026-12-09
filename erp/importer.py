@@ -180,11 +180,12 @@ def parse_items_excl(rows):
             "note binding": "Note binding", "paper": "Paper"}
     out, seen = [], set()
     for row in rows[h + 1:]:
-        name = str(cell(row, c_item) or "").strip()
+        name = " ".join(str(cell(row, c_item) or "").split())
         code = cell(row, c_code)
         if not name or code in ("", None):
             continue
         code = (str(int(code)) if isinstance(code, float) and code == int(code) else str(code)).strip().upper()
+        code = " ".join(code.split())
         cust = str(cell(row, c_cust) or "").strip() if c_cust is not None else ""
         if (code, cust.upper()) in seen:
             continue
@@ -203,7 +204,7 @@ def parse_items_excl(rows):
         if c_grp is not None:
             item["grp"] = str(cell(row, c_grp) or "").strip()
         if c_dc is not None:
-            item["dc_name"] = str(cell(row, c_dc) or "").strip()
+            item["dc_name"] = " ".join(str(cell(row, c_dc) or "").split())
         if c_unit is not None:
             item["unit"] = str(cell(row, c_unit) or "").strip()
         for cid_, k in comp_cols.items():
