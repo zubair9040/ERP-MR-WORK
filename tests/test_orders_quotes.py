@@ -1756,3 +1756,20 @@ def test_item_import_collapses_stray_spaces_in_codes_and_names(app):
     with app.app_context():
         it = importer.parse_items(rows)[0]
     assert it["code"] == "COUNTER PEN WITH SPRING (RED)" and it["name"] == "COUNTER PEN WITH SPRING (RED)" and it["dc_name"] == "COUNTER PEN (RED)"
+
+
+def test_reimporting_items_fills_dc_name_of_existing_items(app):
+    from erp import importer
+    from erp.db import x, commit
+    with app.app_context():
+        cust = q("SELECT name FROM customers WHERE active = 1 ORDER BY id LIMIT 1", one=True)["name"]
+        base = {"kind": "item", "percent": 0, "price": 5000, "description": "", "brand": None, "cost_code": None, "category": None, "grp": None, "unit": "Each", "company_prices": {}, "customer": cust}
+        importer.do_import("items", [{**base, "code": "ZZDCN1", "name": "Zdcn Item"}], {})
+        iid = q("SELECT id FROM items WHERE code = 'ZZDCN1'", one=True)["id"]
+        assert q("SELECT dc_name FROM items WHERE id = ?", (iid,), one=True)["dc_name"] in ("", None)
+        importer.do_import("items", [{**base, "code": "ZZDCN1", "name": "Zdcn Item", "dc_name": "SHORT DC NAME", "description": "Long invoice spec"}], {})
+        row = q("SELECT dc_name, description FROM items WHERE id = ?", (iid,), one=True)
+        assert row["dc_name"] == "SHORT DC NAME" and row["description"] == "Long invoice spec"
+        x("DELETE FROM customer_prices WHERE item_id = ?", (iid,))
+        x("DELETE FROM items WHERE id = ?", (iid,))
+        commit()

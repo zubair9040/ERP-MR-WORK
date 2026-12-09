@@ -347,6 +347,15 @@ def _customer_id(name, create=True):
     return x("INSERT INTO customers (name, company_id, created_at) VALUES (?, ?, ?)", (name, default_company_id(), now())), True
 
 
+def _fill_item(item_id, r, force):
+    """An item that already exists gets the texts of the file: the DC name always (it is only a print text), the others when empty or when 'update' is ticked."""
+    if r.get("dc_name"):
+        x("UPDATE items SET dc_name = ? WHERE id = ?", (r["dc_name"], item_id))
+    for col_, key in (("description", "description"), ("brand", "brand"), ("hbl_code", "cost_code"), ("category", "category"), ("grp", "grp")):
+        if r.get(key):
+            x(f"UPDATE items SET {col_} = ? WHERE id = ?" + ("" if force else f" AND COALESCE({col_}, '') = ''"), (r[key], item_id))
+
+
 def do_import(kind, rows, opts):
     stats = {"added": 0, "updated": 0, "skipped": 0, "customers_created": 0, "notes": []}
     if kind == "customers":
@@ -391,6 +400,10 @@ def do_import(kind, rows, opts):
                                                            r.get("brand") or "", r.get("cost_code") or ""))
                 if not existing:
                     stats["added"] += 1
+                    if r.get("dc_name"):
+                        x("UPDATE items SET dc_name = ? WHERE id = ?", (r["dc_name"], item_id))
+                else:
+                    _fill_item(item_id, r, bool(opts.get("update")))
                 if r["price"]:
                     x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
                          ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cu["id"], item_id, r["price"], now()))
@@ -412,6 +425,8 @@ def do_import(kind, rows, opts):
                     stats["updated"] += 1
                 elif not (co_id or cu_id):
                     stats["skipped"] += 1
+                else:
+                    _fill_item(existing["id"], r, bool(opts.get("update")))
             else:
                 item_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category, brand, hbl_code) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                             (r["code"], r["name"], r.get("description") or "", r["unit"], 0 if (cu_id or co_id) else r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
