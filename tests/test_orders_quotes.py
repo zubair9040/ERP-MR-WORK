@@ -1920,7 +1920,8 @@ def test_summaries_can_be_exported_to_excel(app):
     try:
         assert "Export ticked summaries to Excel" in c.get("/summaries").text
         wb = openpyxl.load_workbook(io.BytesIO(c.get("/summaries/export").data))
-        assert any(row[0] == 987377 for row in wb.worksheets[0].iter_rows(min_row=2, values_only=True))
+        assert wb.sheetnames == ["Branch summary", "Item summary", "Item wise"]
+        assert any(row[-1] == 987377 for row in wb.worksheets[0].iter_rows(min_row=2, values_only=True))
         wb = openpyxl.load_workbook(io.BytesIO(c.get(f"/summaries/{sid}/excel").data))
         assert wb.sheetnames == ["Branch summary", "Item summary", "Item wise"]
         assert any(row[3] == inv["number"] for row in wb["Branch summary"].iter_rows(values_only=True)) and "GRAND TOTAL" in [row[6] for row in wb["Branch summary"].iter_rows(values_only=True)]

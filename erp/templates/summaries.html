@@ -10,7 +10,7 @@
 <form method="post" id="xlform" action="{{ url_for('sales.summaries_excel') }}">{{ csrf_field() }}</form>
 <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn small" form="xlform">{{ icon('excel', 14) }} Export ticked summaries to Excel (3 tabs)</button>
   <label style="display:flex;gap:4px;align-items:center;width:auto"><input type="checkbox" onclick="document.querySelectorAll('.sxl').forEach(c=>c.checked=this.checked)" style="width:auto"> tick all</label>
-  <a class="btn light small" href="{{ url_for('sales.summaries_export') }}">{{ icon('excel', 14) }} List of summaries (one sheet)</a></p>
+  <a class="btn light small" href="{{ url_for('sales.summaries_export') }}">{{ icon('excel', 14) }} Export all listed (3 tabs)</a></p>
 <div class="tablewrap"><table>
 <tr><th></th><th>Summary no</th><th>Date</th><th>Company</th><th>Customer</th><th class="n">Invoices</th><th>Invoice numbers</th><th class="n">Total</th><th>Sales tax invoice</th><th></th></tr>
 {% for s in rows %}<tr><td><input type="checkbox" class="sxl" name="sid" value="{{ s.id }}" form="xlform" style="width:auto"></td><td><a href="{{ url_for('sales.summary_view', sid=s.id) }}" title="Open: see its invoices, edit them or take one out"><b>{{ s.number }}</b></a></td><td>{{ s.date|d }}</td><td>{{ s.cocode }}</td><td>{{ s.custs or '' }}</td><td class="n">{{ s.n }}</td><td>{{ s.nums }}{% if s.n > 6 %} <span class="muted">… +{{ s.n - 6 }}</span>{% endif %}</td>

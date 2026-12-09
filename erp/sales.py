@@ -1850,25 +1850,16 @@ def _style_head(ws, row=1):
 
 @bp.route("/summaries/export")
 def summaries_export():
-    """The list of summaries (number, date, company, invoices, total, sales tax invoice) in Excel."""
-    import openpyxl
+    """Every summary of the list (same company / search filter as the page) in one Excel with the 3 tabs: Branch summary, Item summary, Item wise."""
     from .auth import co_in
     cw, ca = co_in("s.company_id")
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Summaries"
-    ws.append(["Summary no", "Date", "Company", "Customer", "Invoices", "Invoice numbers", "Total", "Sales tax invoice"])
-    for s in q(f"""SELECT s.id, s.number, s.date, co.code AS cocode, (SELECT COUNT(*) FROM bill_summary_invoices l WHERE l.summary_id = s.id) AS n,
-                     (SELECT group_concat(number, ', ') FROM (SELECT i.number FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id ORDER BY i.number)) AS nums,
-                     (SELECT group_concat(name, ', ') FROM (SELECT DISTINCT c.name FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id WHERE l.summary_id = s.id ORDER BY c.name)) AS custs,
-                     (SELECT SUM(i.total) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id) AS total,
-                     (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id) AS gst_no
-                   FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE 1 = 1 {cw} ORDER BY s.number DESC""", ca):
-        ws.append([s["number"], s["date"], s["cocode"], s["custs"] or "", s["n"], s["nums"], round((s["total"] or 0) / 100, 2), s["gst_no"] or ""])
-    _style_head(ws)
-    for col, w in zip("ABCDEFGH", (12, 12, 10, 34, 10, 60, 16, 18)):
-        ws.column_dimensions[col].width = w
-    return _xlsx_response(wb, f"summaries {today()}.xlsx")
+    sq = (request.args.get("q") or "").strip()
+    sq_w, sq_a = " ", {}
+    if sq.isdigit():
+        sq_w = " AND s.number = :sq "
+        sq_a = {"sq": int(sq)}
+    sids = [r["id"] for r in q(f"SELECT s.id FROM bill_summaries s WHERE 1 = 1 {cw} {sq_w} ORDER BY s.number LIMIT 300", dict(ca, **sq_a))]
+    return _xlsx_response(_summaries_workbook(sids), f"summaries {today()}.xlsx")
 
 
 def _summaries_workbook(sids):
