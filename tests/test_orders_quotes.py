@@ -1190,7 +1190,7 @@ def test_item_form_has_company_and_dc_name_and_dc_prints_dc_name(app):
     from erp.docdata import dc_names
     admin = _client(app, "admin", "admin12345")
     page = admin.get("/items/new").text
-    assert "Where does this item go?" in page and "Name printed on the DC" in page
+    assert "Who is this item for?" in page and "Name printed on the DC" in page
     with app.app_context():
         it = q("SELECT id FROM items LIMIT 1", one=True)["id"]
     assert admin.get(f"/items/{it}/edit").status_code == 200
@@ -2054,7 +2054,7 @@ def test_new_item_for_a_customer_keeps_price_for_that_customer_and_reuses_same_c
     assert len(cs) == 2
     a, b = cs[0], cs[1]
     try:
-        assert "This item is for customer" in c.get("/items/new").text
+        assert "Who is this item for?" in c.get("/items/new").text
         def post(cust, price, cost=""):
             t = _tok(c, "/items/new")
             return c.post("/items/new", data={"_csrf": t, "kind": "item", "code": "ZZSAME", "name": "Same code item", "price": price, "hbl_code": cost,

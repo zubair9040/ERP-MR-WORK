@@ -2,34 +2,45 @@
 {% block title %}{{ 'Edit item' if it else 'New item' }}{% endblock %}
 {% macro v(k, d='') %}{{ request.form[k] if request.form and k in request.form else (it[k] if it else d) }}{% endmacro %}
 {% block content %}
-<form method="post" class="card">
+<form method="post" class="card itemform">
   {{ csrf_field() }}
-  <div class="form2">
-    {% if not it %}<div class="wide optbox" style="border:2px solid #2563eb;border-radius:8px;padding:10px 12px;background:#eff6ff">
-      <div class="optbox-label">Where does this item go?</div>
-      <div class="form2" style="margin-top:6px">
-        <label>Company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (cur_co or '')) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>
-        <label>This item is for customer<input name="for_cust" id="for_cust" list="custlist0" value="{{ request.form.for_cust if request.form else '' }}" placeholder="Leave empty = normal catalog item for everyone"></label>
-      </div>
-      <datalist id="custlist0">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist>
-      <p class="muted" id="forhelp" style="margin:6px 0 0"></p></div>{% endif %}
-    <label>Type<select name="kind" id="kind">{% for k, t in kinds.items() %}<option value="{{ k }}" {{ 'selected' if v('kind', 'item') == k }}>{{ t }}</option>{% endfor %}</select></label>
-    <div></div>
-    <label>Item code (typed on invoices)<input name="code" value="{{ v('code') }}" required style="text-transform:uppercase"></label>
-    <label>Name<input name="name" value="{{ v('name') }}" required></label>
-    <label title="The code HBL gives this item (the expense code printed on HBL delivery challans). Leave blank if HBL has none.">Cost code (the code printed as "EXP CODE" on HBL memos)<input name="hbl_code" value="{{ request.form.hbl_code if request.form else (it.hbl_code if it else '') }}" placeholder="e.g. SE00000228" style="text-transform:uppercase"></label>
-    <label>Category<select name="category"><option value="">—</option>{% for c_ in cats %}<option {{ 'selected' if (request.form.category if request.form else (it.category if it else '')) == c_ }}>{{ c_ }}</option>{% endfor %}</select></label>
-    <label>Group (e.g. Staplers, Glue sticks)<input name="grp" value="{{ v('grp') }}" list="grplist" placeholder="Type a new group or pick one"></label>
-    <datalist id="grplist">{% for g_ in groups %}<option value="{{ g_ }}">{% endfor %}</datalist>
-    {% if it %}<label>Belongs to company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (it.company_id if it else (cur_co or ''))) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>{% endif %}
-    <label title="Printed on the delivery challan instead of the description. Leave empty to print the invoice description.">Name printed on the DC (item name only)<input name="dc_name" value="{{ v('dc_name') }}" placeholder="e.g. Binder Clip 19mm"></label>
-    <label class="wide">Description (printed on invoices)<input name="description" value="{{ v('description') }}"></label>
-    <label class="wide">Brand (for your record only: never printed on invoices or DCs)<input name="brand" value="{{ v('brand') }}"></label>
-    <label class="for-item">U/M (Box, Doz, Pcs…)<input name="unit" value="{{ v('unit') }}"></label>
-    <label class="for-item"><span id="pricelbl">Sale price per piece (Rates GST exclusive)</span><input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}"></label>
-    {% if comps|length > 1 %}<div class="wide for-item optbox-label" style="margin-top:6px">Price for each company <span class="muted" style="font-weight:400">(leave blank to use the sale price above; a customer's own price, if set, comes first)</span></div>
-    {% for co_ in comps %}<label class="for-item">{{ co_.name }} <span class="muted">{{ co_.code }}</span><input name="cp_{{ co_.id }}" value="{{ request.form['cp_' ~ co_.id] if request.form and ('cp_' ~ co_.id) in request.form else (cp.get(co_.id)|rate_plain if cp.get(co_.id) else '') }}" inputmode="decimal"></label>{% endfor %}{% endif %}
-    {% if it %}<div class="wide for-item" style="margin-top:6px"><div class="optbox-label">Customers' own prices <span class="muted" style="font-weight:400">(the Customer / Cost code / Price columns of the Excel file; a customer's price is used on that customer's invoices)</span></div>
+  <style>
+    .itemform .step{border:1px solid var(--line,#e2e5f0);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+    .itemform .step h4{margin:0 0 8px;font-size:15px}
+    .itemform .step.go{border:2px solid #2563eb;background:#eff6ff}
+    .itemform details summary{cursor:pointer;font-weight:600;padding:2px 0}
+    .itemform .hint{margin:6px 0 0;font-size:13px}
+  </style>
+  {% if not it %}
+  <div class="step go">
+    <h4>1. Who is this item for?</h4>
+    <div class="form2">
+      <label>Customer<input name="for_cust" id="for_cust" list="custlist0" value="{{ request.form.for_cust if request.form else '' }}" placeholder="Type a customer name, or leave empty for everyone" autocomplete="off"></label>
+      <label>Company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (cur_co or '')) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>
+    </div>
+    <datalist id="custlist0">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist>
+    <p class="muted hint" id="forhelp"></p>
+  </div>
+  {% endif %}
+  <div class="step">
+    <h4>{{ '' if it else '2. ' }}The item</h4>
+    <div class="form2">
+      <label>Item code (typed on invoices)<input name="code" value="{{ v('code') }}" required style="text-transform:uppercase"></label>
+      <label>Name<input name="name" value="{{ v('name') }}" required></label>
+      <label class="for-item">U/M (Box, Doz, Pcs…)<input name="unit" value="{{ v('unit') }}"></label>
+      <label class="for-item"><span id="pricelbl">Catalog sale price per piece (Rates GST exclusive)</span><input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}" inputmode="decimal"></label>
+      <label title="The code HBL gives this item (printed as EXP CODE on HBL delivery challans). Leave blank if none.">Cost code (EXP CODE on HBL memos)<input name="hbl_code" value="{{ request.form.hbl_code if request.form else (it.hbl_code if it else '') }}" placeholder="e.g. SE00000228" style="text-transform:uppercase"></label>
+      <label>Type<select name="kind" id="kind">{% for k, t in kinds.items() %}<option value="{{ k }}" {{ 'selected' if v('kind', 'item') == k }}>{{ t }}</option>{% endfor %}</select></label>
+      <label>Category<select name="category"><option value="">—</option>{% for c_ in cats %}<option {{ 'selected' if (request.form.category if request.form else (it.category if it else '')) == c_ }}>{{ c_ }}</option>{% endfor %}</select></label>
+      <label>Group (e.g. Staplers, Glue sticks)<input name="grp" value="{{ v('grp') }}" list="grplist" placeholder="Type a new group or pick one"></label>
+      <datalist id="grplist">{% for g_ in groups %}<option value="{{ g_ }}">{% endfor %}</datalist>
+      <label title="Printed on the delivery challan instead of the description.">Name printed on the DC<input name="dc_name" value="{{ v('dc_name') }}" placeholder="e.g. Binder Clip 19mm"></label>
+      <label class="wide">Description (printed on invoices)<input name="description" value="{{ v('description') }}"></label>
+      <label class="wide">Brand (your record only: never printed)<input name="brand" value="{{ v('brand') }}"></label>
+      <label class="for-disc">Discount percent (e.g. 5 for 5% off)<input name="percent" value="{{ request.form.percent if request.form else ('%g'|format(-it.percent) if it and it.percent else '') }}"></label>
+    </div>
+  </div>
+  {% if it %}<div class="step for-item"><h4>Customers' own prices <span class="muted" style="font-weight:400">(a customer's price is used on that customer's invoices only)</span></h4>
       <table style="margin-top:6px"><tr><th>Customer</th><th>Cost code</th><th class="n">Price</th><th>Remove</th></tr>
       {% for r in cust_prices %}<tr><td>{{ r.name }}</td><td><input name="cu_cost_{{ r.customer_id }}" value="{{ r.cost_code }}" style="text-transform:uppercase;width:150px"></td>
         <td><input name="cu_price_{{ r.customer_id }}" value="{{ r.price|rate_plain }}" inputmode="decimal" style="width:120px;text-align:right"></td>
@@ -38,16 +49,19 @@
       <tr><td><input name="new_cust" list="custlist" placeholder="Add a customer: type its name" style="min-width:220px"></td><td><input name="new_cost" placeholder="Cost code" style="text-transform:uppercase;width:150px"></td>
         <td><input name="new_price" inputmode="decimal" placeholder="Price" style="width:120px;text-align:right"></td><td></td></tr></table>
       <datalist id="custlist">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist></div>{% endif %}
-    <div class="wide for-stock optbox-label" style="margin-top:6px">Warehouse</div>
-    <label class="for-stock">Usual pieces per carton (can be changed on each warehouse line)<input name="pcs_per_ctn" value="{{ request.form.pcs_per_ctn if request.form else ('%g'|format(it.pcs_per_ctn) if it and it.pcs_per_ctn else '') }}" inputmode="decimal" placeholder="e.g. 24"></label>
-    <label class="for-stock">Barcode (for scanning)<input name="barcode" value="{{ v('barcode') }}"></label>
-    <label class="for-stock">Location / shelf<input name="location" value="{{ v('location') }}" placeholder="e.g. Rack A-3"></label>
-    <label class="for-stock">Minimum stock in pieces (low-stock alert)<input name="reorder_level" value="{{ request.form.reorder_level if request.form else ('%g'|format(it.reorder_level) if it and it.reorder_level else '') }}" inputmode="decimal"></label>
-    <label class="for-stock">Standard cost per piece (used for stock value until goods receipts have a cost)<input name="opening_cost" value="{{ request.form.opening_cost if request.form else (it.opening_cost|plain if it and it.opening_cost else '') }}" inputmode="decimal"></label>
-    <p class="wide for-stock muted" style="margin-top:-4px">Stock quantities are entered in the Warehouse as cartons + loose pieces (Opening stock, Goods receipt, Goods issue…), not here.</p>
-    <label class="for-disc">Discount percent (e.g. 5 for 5% off)<input name="percent" value="{{ request.form.percent if request.form else ('%g'|format(-it.percent) if it and it.percent else '') }}"></label>
-    <label class="check"><input type="checkbox" name="active" {{ 'checked' if not it or it.active }}> Active</label>
-  </div>
+  <div class="step"><details {{ 'open' if it }}><summary>More options (optional): price per company, warehouse</summary>
+    <div class="form2" style="margin-top:10px">
+      {% if it %}<label>Belongs to company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (it.company_id or '')) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>{% endif %}
+      {% if comps|length > 1 %}<div class="wide for-item optbox-label" style="margin-top:6px">Price for each company <span class="muted" style="font-weight:400">(blank = the sale price above)</span></div>
+      {% for co_ in comps %}<label class="for-item">{{ co_.name }} <span class="muted">{{ co_.code }}</span><input name="cp_{{ co_.id }}" value="{{ request.form['cp_' ~ co_.id] if request.form and ('cp_' ~ co_.id) in request.form else (cp.get(co_.id)|rate_plain if cp.get(co_.id) else '') }}" inputmode="decimal"></label>{% endfor %}{% endif %}
+      <div class="wide for-stock optbox-label" style="margin-top:6px">Warehouse</div>
+      <label class="for-stock">Usual pieces per carton<input name="pcs_per_ctn" value="{{ request.form.pcs_per_ctn if request.form else ('%g'|format(it.pcs_per_ctn) if it and it.pcs_per_ctn else '') }}" inputmode="decimal" placeholder="e.g. 24"></label>
+      <label class="for-stock">Barcode (for scanning)<input name="barcode" value="{{ v('barcode') }}"></label>
+      <label class="for-stock">Location / shelf<input name="location" value="{{ v('location') }}" placeholder="e.g. Rack A-3"></label>
+      <label class="for-stock">Minimum stock in pieces (low-stock alert)<input name="reorder_level" value="{{ request.form.reorder_level if request.form else ('%g'|format(it.reorder_level) if it and it.reorder_level else '') }}" inputmode="decimal"></label>
+      <label class="for-stock">Standard cost per piece<input name="opening_cost" value="{{ request.form.opening_cost if request.form else (it.opening_cost|plain if it and it.opening_cost else '') }}" inputmode="decimal"></label>
+      <label class="check"><input type="checkbox" name="active" {{ 'checked' if not it or it.active }}> Active</label>
+    </div></details></div>
   <button class="btn">Save item</button> <a href="{{ url_for('sales.items') }}">Cancel</a>
 </form>
 {% endblock %}
