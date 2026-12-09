@@ -612,7 +612,7 @@ def make():
             if it and dsc and _clean(dsc):                            # remember: this customer's PO text = this item
                 x("INSERT INTO po_aliases (customer_id, text_key, item_id, updated_at) VALUES (?,?,?,datetime('now')) "
                   "ON CONFLICT(customer_id, text_key) DO UPDATE SET item_id = excluded.item_id, updated_at = excluded.updated_at", (cid, _clean(dsc), it["id"]))
-            lines.append({"item_id": it["id"] if it else None, "code": code if it else "", "description": (it["name"] if it else f.get(f"desc_{gi}_{li}", "").strip()),
+            lines.append({"item_id": it["id"] if it else None, "code": code if it else "", "description": ((it["description"] or it["name"]) if it else f.get(f"desc_{gi}_{li}", "").strip()),
                           "unit": f.get(f"unit_{gi}_{li}", "").strip(), "qty": qty, "rate": rate, "amount": round(qty * rate), "ctn_qty": ""})
         if not lines:
             continue

@@ -1722,3 +1722,28 @@ def test_branch_sample_file_downloads_and_imports_back(app):
         assert b and b["code"] == "1001" and b["city"] == "Karachi" and b["region"] == "South" and b["branch_type"] == "Conventional"
         x("DELETE FROM customer_branches WHERE customer_id = ? AND name LIKE 'Example Branch%'", (cid,))
         commit()
+
+
+def test_dc_prints_the_items_dc_name(app):
+    import pymupdf
+    from erp import batchpdf
+    from erp.companies import co_images, co_settings
+    from erp.db import x, commit
+    with app.app_context():
+        cust = q("SELECT id FROM customers ORDER BY id LIMIT 1", one=True)["id"]
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        it = x("INSERT INTO items (code, name, description, kind, price, active, dc_name) VALUES ('ZZDC1', 'Zdc Item', 'Zdc invoice text', 'item', 1, 1, 'ZDC NAME ON DC')")
+        iid = x("INSERT INTO invoices (number, date, customer_id, subtotal, total, created_at, company_id, void) VALUES ('DCT-1', '2026-12-01', ?, 1, 1, '2026-12-01', ?, 0)", (cust, co))
+        x("INSERT INTO invoice_lines (invoice_id, item_id, code, description, qty, rate, amount, kind, sort) VALUES (?, ?, 'ZZDC1', 'Zdc invoice text', 2, 1, 2, 'item', 1)", (iid, it))
+        commit()
+        try:
+            pdf = batchpdf.build(batchpdf.collect([iid]), "dcs", co_settings(co), co_images(co))
+            text = "".join(p.get_text() for p in pymupdf.open(stream=pdf, filetype="pdf"))
+            assert "ZDC NAME ON DC" in text
+            inv_pdf = batchpdf.build(batchpdf.collect([iid]), "invoices", co_settings(co), co_images(co))
+            assert "Zdc invoice text" in "".join(p.get_text() for p in pymupdf.open(stream=inv_pdf, filetype="pdf"))
+        finally:
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
+            x("DELETE FROM invoices WHERE id = ?", (iid,))
+            x("DELETE FROM items WHERE id = ?", (it,))
+            commit()

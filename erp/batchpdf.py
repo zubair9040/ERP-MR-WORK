@@ -79,7 +79,7 @@ def collect(ids):
                  LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE i.id IN ({marks}) ORDER BY i.date, i.number""", list(ids))
     out = []
     for r in rows:
-        lines = q("""SELECT l.*, COALESCE(it.hbl_code, '') AS hcode FROM invoice_lines l LEFT JOIN items it ON it.id = l.item_id
+        lines = q("""SELECT l.*, COALESCE(it.hbl_code, '') AS hcode, COALESCE(it.dc_name, '') AS dcname FROM invoice_lines l LEFT JOIN items it ON it.id = l.item_id
                      WHERE l.invoice_id = ? AND l.kind != 'subtotal' ORDER BY l.sort""", (r["id"],))
         rate = r["tax_rate"] or 0
         addr = (r["deliver_to"] or "").strip() or r["hbl_loc"] or " ".join(v for v in (r["bname"], r["baddress"]) if v) or r["caddress"] or ""
@@ -441,7 +441,7 @@ def bill_pages(doc, d):
 
 def dc_pages(doc, d):
     inv = d["inv"]
-    rows = [[f"{l['qty']:g}" if l["qty"] is not None else "", l["unit"] or "", l["description"] or "", l["hcode"] or ""] for l in d["lines"] if l["percent"] is None]
+    rows = [[f"{l['qty']:g}" if l["qty"] is not None else "", l["unit"] or "", (l["dcname"] or l["description"] or ""), l["hcode"] or ""] for l in d["lines"] if l["percent"] is None]       # the DC name typed for the item (Items > DC name) wins
     widths, head = [9, 9, 60, 22], ["DENO", "UNIT", "NAME OF ITEMS", "EXP CODE"]
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 4)
     top = 76
