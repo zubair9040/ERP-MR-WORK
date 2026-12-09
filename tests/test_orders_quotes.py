@@ -2035,3 +2035,11 @@ def test_bipl_combine_billing_import_dates_from_dc_and_addresses(app):
         with app.app_context():
             x("UPDATE customers SET active = 0 WHERE id = ?", (cid,))
             commit()
+
+
+def test_summary_shows_branch_name_when_the_branch_record_only_has_the_customer_name(app):
+    from erp import batchpdf
+    r = {"bname": "Bank Islami Ltd", "cname": "BANK ISLAMI LTD", "deliver_to": "Akbar Chowk Branch\nPlot 5, Lahore"}
+    assert batchpdf._branch_label(r) == "Akbar Chowk Branch"
+    assert batchpdf._branch_label({**r, "bname": "Gilgit Branch"}) == "Gilgit Branch"
+    assert batchpdf._branch_label({**r, "bname": "", "deliver_to": "Only one line"}) == ""
