@@ -973,7 +973,7 @@ def _render_invoice_form(inv, grid, f):
                "ORDER BY kind != 'item', code")
     from .stock import levels
     from .auth import current_company, is_locked
-    if is_locked():  # a distributor must not see our catalogue or prices: only its own HBL rates
+    if is_locked() and q("SELECT 1 FROM hbl_company_items WHERE company_id = ? LIMIT 1", (current_company(),), one=True):  # a real HBL distributor must not see our catalogue or prices: only its own HBL rates (a user merely limited to a company sees every item)
         mine = {r["code"]: r for r in q("SELECT * FROM hbl_company_items WHERE company_id = ? AND active = 1", (current_company(),))}
         items_ = [dict(i, price=to_rate(repr(mine[i["code"]]["price"])) if i["kind"] == "item" else i["price"]) for i in items_ if i["kind"] != "item" or i["code"] in mine]
         lv = {}

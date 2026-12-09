@@ -1821,3 +1821,15 @@ def test_cost_code_belongs_to_the_customer_not_the_shared_item(app):
             x("DELETE FROM customer_prices WHERE item_id = ?", (iid["id"],))
             x("DELETE FROM items WHERE id = ?", (iid["id"],))
             commit()
+
+
+def test_user_limited_to_a_company_still_sees_every_item_in_the_picker(app, monkeypatch):
+    from erp import sales
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies WHERE id NOT IN (SELECT company_id FROM hbl_company_items) ORDER BY id LIMIT 1", one=True)["id"]
+        n = q("SELECT COUNT(*) AS n FROM items WHERE active = 1", one=True)["n"]
+    monkeypatch.setattr("erp.auth.is_locked", lambda: True)
+    monkeypatch.setattr("erp.auth.current_company", lambda: co)
+    html = c.get("/invoices/new").text
+    assert html.count("<option value=") >= n
