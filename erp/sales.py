@@ -654,8 +654,28 @@ def item_form(item_id=None):
         if vals[-4] and q("SELECT 1 FROM items WHERE barcode = ? AND id != ?", (vals[-4], item_id or -1)):
             flash(f"Barcode {vals[-4]} is already used by another item.", "err")
             return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "", **_item_form_extra(item_id))
+        cname = " ".join((f.get("for_cust") or "").split()) if not it else ""
+        cust = None
+        if cname:
+            cust = q("SELECT id, name FROM customers WHERE LOWER(TRIM(name)) = LOWER(?) ORDER BY active DESC LIMIT 1", (cname,), one=True)
+            if not cust:
+                flash(f"Customer '{cname}' was not found. Pick a name from the list, or leave the customer empty for a catalog item.", "err")
+                return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}), **_item_form_extra(item_id))
+        if dup and cust and kind in ("item", "service"):
+            # same code already exists (maybe made for another customer): reuse it and give THIS customer its own price
+            dup_co = q("SELECT company_id FROM items WHERE id = ?", (dup["id"],), one=True)["company_id"]
+            if dup_co is not None and dup_co != _item_company(f):
+                x("UPDATE items SET company_id = NULL WHERE id = ?", (dup["id"],))
+            x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code) VALUES (?,?,?,?,?)
+                 ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, cost_code = excluded.cost_code, updated_at = excluded.updated_at""",
+              (cust["id"], dup["id"], vals[4], now(), (f.get("hbl_code") or "").strip().upper()))
+            commit()
+            flash(f"Item code {vals[0]} already existed, so it was kept and {cust['name']} now has its own price for it. Other customers are not changed.", "ok")
+            return redirect(url_for("sales.items"))
         if dup:
-            flash(f"Item code {vals[0]} is already used by another item.", "err")
+            users = [r["name"] for r in q("SELECT c.name FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id WHERE cp.item_id = ? ORDER BY c.name LIMIT 5", (dup["id"],))]
+            flash(f"Item code {vals[0]} is already used by another item" + (f" (own price for: {', '.join(users)})" if users else "")
+                  + ". To give it to one more customer, choose that customer in 'This item is for' and save again, or open the existing item and add the customer there.", "err")
             return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "", **_item_form_extra(item_id))
         if it:
             x("""UPDATE items SET code=?, name=?, description=?, unit=?, price=?, kind=?, percent=?, active=?, reorder_level=?,
@@ -664,9 +684,13 @@ def item_form(item_id=None):
                                                                                    f.get("brand", "").strip(), item_id))
             x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (_item_company(f), f.get("dc_name", "").strip(), item_id))
         else:
+            cust_only = bool(cust) and kind in ("item", "service")
             new_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, active, reorder_level,
-                 opening_cost, barcode, location, pcs_per_ctn, grp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
-            x("UPDATE items SET hbl_code = ?, category = ?, brand = ? WHERE id = ?", (f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "",
+                 opening_cost, barcode, location, pcs_per_ctn, grp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals[:4] + (0 if cust_only else vals[4],) + vals[5:])
+            if cust_only:                                  # the typed price + cost code belong to this customer only
+                x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code) VALUES (?,?,?,?,?)""",
+                  (cust["id"], new_id, vals[4], now(), (f.get("hbl_code") or "").strip().upper()))
+            x("UPDATE items SET hbl_code = ?, category = ?, brand = ? WHERE id = ?", ("" if cust_only else f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "",
                                                                                    f.get("brand", "").strip(), new_id))
             x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (_item_company(f), f.get("dc_name", "").strip(), new_id))
         iid_now = item_id or new_id

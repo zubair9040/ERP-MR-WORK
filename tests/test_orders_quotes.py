@@ -1190,7 +1190,7 @@ def test_item_form_has_company_and_dc_name_and_dc_prints_dc_name(app):
     from erp.docdata import dc_names
     admin = _client(app, "admin", "admin12345")
     page = admin.get("/items/new").text
-    assert "Belongs to company" in page and "Name printed on the DC" in page
+    assert "Where does this item go?" in page and "Name printed on the DC" in page
     with app.app_context():
         it = q("SELECT id FROM items LIMIT 1", one=True)["id"]
     assert admin.get(f"/items/{it}/edit").status_code == 200
@@ -2044,3 +2044,38 @@ def test_summary_shows_branch_name_when_the_branch_record_only_has_the_customer_
     assert batchpdf._branch_label({**r, "bname": "Gilgit Branch"}) == "Gilgit Branch"
     assert batchpdf._branch_label({**r, "bname": "", "deliver_to": "Only one line"}) == "Only one line"
     assert batchpdf._branch_label({**r, "deliver_to": "Akbar Chowk Branch"}) == "Akbar Chowk Branch"
+
+
+def test_new_item_for_a_customer_keeps_price_for_that_customer_and_reuses_same_code(app):
+    from erp.db import x, commit
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cs = q("SELECT id, name FROM customers WHERE active = 1 ORDER BY id LIMIT 2")
+    assert len(cs) == 2
+    a, b = cs[0], cs[1]
+    try:
+        assert "This item is for customer" in c.get("/items/new").text
+        def post(cust, price, cost=""):
+            t = _tok(c, "/items/new")
+            return c.post("/items/new", data={"_csrf": t, "kind": "item", "code": "ZZSAME", "name": "Same code item", "price": price, "hbl_code": cost,
+                                              "active": "on", "item_company": "", "for_cust": cust})
+        assert post(a["name"], "10", "cc1").status_code == 302
+        with app.app_context():
+            it = q("SELECT * FROM items WHERE code = 'ZZSAME'", one=True)
+            assert it["price"] == 0 and (it["hbl_code"] or "") == ""
+            r = q("SELECT price, cost_code FROM customer_prices WHERE item_id = ? AND customer_id = ?", (it["id"], a["id"]), one=True)
+            assert r["price"] == 100000 or r["price"] > 0
+            assert r["cost_code"] == "CC1"
+        assert post(b["name"], "20", "cc2").status_code == 302          # same code, other customer: reused, no "cannot be saved"
+        with app.app_context():
+            assert q("SELECT COUNT(*) n FROM items WHERE code = 'ZZSAME'", one=True)["n"] == 1
+            rows = q("SELECT customer_id, price FROM customer_prices WHERE item_id = ?", (it["id"],))
+            assert len(rows) == 2 and len({r["price"] for r in rows}) == 2
+        t = _tok(c, "/items/new")                                      # same code, no customer: clear message
+        r = c.post("/items/new", data={"_csrf": t, "kind": "item", "code": "ZZSAME", "name": "x", "price": "1", "active": "on"})
+        assert r.status_code == 200 and "already used" in r.text and "choose that customer" in r.text
+    finally:
+        with app.app_context():
+            x("DELETE FROM customer_prices WHERE item_id IN (SELECT id FROM items WHERE code = 'ZZSAME')")
+            x("DELETE FROM items WHERE code = 'ZZSAME'")
+            commit()

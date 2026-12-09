@@ -5,6 +5,14 @@
 <form method="post" class="card">
   {{ csrf_field() }}
   <div class="form2">
+    {% if not it %}<div class="wide optbox" style="border:2px solid #2563eb;border-radius:8px;padding:10px 12px;background:#eff6ff">
+      <div class="optbox-label">Where does this item go?</div>
+      <div class="form2" style="margin-top:6px">
+        <label>Company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (cur_co or '')) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>
+        <label>This item is for customer<input name="for_cust" id="for_cust" list="custlist0" value="{{ request.form.for_cust if request.form else '' }}" placeholder="Leave empty = normal catalog item for everyone"></label>
+      </div>
+      <datalist id="custlist0">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist>
+      <p class="muted" id="forhelp" style="margin:6px 0 0"></p></div>{% endif %}
     <label>Type<select name="kind" id="kind">{% for k, t in kinds.items() %}<option value="{{ k }}" {{ 'selected' if v('kind', 'item') == k }}>{{ t }}</option>{% endfor %}</select></label>
     <div></div>
     <label>Item code (typed on invoices)<input name="code" value="{{ v('code') }}" required style="text-transform:uppercase"></label>
@@ -13,12 +21,12 @@
     <label>Category<select name="category"><option value="">—</option>{% for c_ in cats %}<option {{ 'selected' if (request.form.category if request.form else (it.category if it else '')) == c_ }}>{{ c_ }}</option>{% endfor %}</select></label>
     <label>Group (e.g. Staplers, Glue sticks)<input name="grp" value="{{ v('grp') }}" list="grplist" placeholder="Type a new group or pick one"></label>
     <datalist id="grplist">{% for g_ in groups %}<option value="{{ g_ }}">{% endfor %}</datalist>
-    <label>Belongs to company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (it.company_id if it else (cur_co or ''))) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>
+    {% if it %}<label>Belongs to company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (it.company_id if it else (cur_co or ''))) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>{% endif %}
     <label title="Printed on the delivery challan instead of the description. Leave empty to print the invoice description.">Name printed on the DC (item name only)<input name="dc_name" value="{{ v('dc_name') }}" placeholder="e.g. Binder Clip 19mm"></label>
     <label class="wide">Description (printed on invoices)<input name="description" value="{{ v('description') }}"></label>
     <label class="wide">Brand (for your record only: never printed on invoices or DCs)<input name="brand" value="{{ v('brand') }}"></label>
     <label class="for-item">U/M (Box, Doz, Pcs…)<input name="unit" value="{{ v('unit') }}"></label>
-    <label class="for-item">Sale price per piece (Rates GST exclusive)<input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}"></label>
+    <label class="for-item"><span id="pricelbl">Sale price per piece (Rates GST exclusive)</span><input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}"></label>
     {% if comps|length > 1 %}<div class="wide for-item optbox-label" style="margin-top:6px">Price for each company <span class="muted" style="font-weight:400">(leave blank to use the sale price above; a customer's own price, if set, comes first)</span></div>
     {% for co_ in comps %}<label class="for-item">{{ co_.name }} <span class="muted">{{ co_.code }}</span><input name="cp_{{ co_.id }}" value="{{ request.form['cp_' ~ co_.id] if request.form and ('cp_' ~ co_.id) in request.form else (cp.get(co_.id)|rate_plain if cp.get(co_.id) else '') }}" inputmode="decimal"></label>{% endfor %}{% endif %}
     {% if it %}<div class="wide for-item" style="margin-top:6px"><div class="optbox-label">Customers' own prices <span class="muted" style="font-weight:400">(the Customer / Cost code / Price columns of the Excel file; a customer's price is used on that customer's invoices)</span></div>
@@ -53,6 +61,15 @@
     document.querySelectorAll('.for-disc').forEach(e => e.style.display = k.value === 'discount' ? '' : 'none');
   }
   k.addEventListener('change', show); show();
+  const fc = document.getElementById('for_cust'), help = document.getElementById('forhelp'), pl = document.getElementById('pricelbl');
+  function cust() {
+    if (!fc) return;
+    const n = fc.value.trim();
+    help.textContent = n ? 'The price and cost code below are saved for ' + n + ' ONLY. The catalog price stays empty, and no other customer is affected. If this item code already exists it is reused for this customer.'
+                         : 'No customer chosen: this is a normal catalog item with one price for everyone. For a quoted price of one customer, pick the customer above.';
+    if (pl) pl.textContent = n ? 'Price for ' + n + ' only, per piece (Rates GST exclusive)' : 'Catalog sale price per piece (Rates GST exclusive)';
+  }
+  if (fc) { fc.addEventListener('input', cust); cust(); }
 })();
 </script>
 {% endblock %}
