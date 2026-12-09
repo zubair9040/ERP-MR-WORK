@@ -1918,18 +1918,18 @@ def _summaries_workbook(sids):
             ws.append(["", "", "", "", "", "", "GRAND TOTAL", sum(m(r[7]) for r in rows), sum(m(r[8]) for r in rows), sum(m(r[9]) for r in rows), sum(m(r[10]) for r in rows), s["number"]])
             bold(ws)
     it = _safe_sheet(wb.create_sheet("Item summary"))
-    head(it, ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT EXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL AMOUNT INCLS TAX", "COST CODE", "SUMMARY NO"], [9, 56, 9, 11, 16, 8, 13, 18, 14, 12])
+    head(it, ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT EXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL AMOUNT INCLS TAX", "SUMMARY NO"], [9, 60, 9, 11, 16, 8, 13, 18, 12])
     for s, items in per:
         ex = tax_ = 0
         for a in batchpdf.merged_items(items):
             t = batchpdf.rnd(a["amt"] * a["rate"] / 100)
-            it.append([a["qty"] or "", a["name"], a["unit"], round((a["price"] or 0) / 100, 4) if a["price"] else "", m(a["amt"]), a["rate"], m(t), m(a["amt"] + t), a["code"], s["number"]])
+            it.append([a["qty"] or "", a["name"], a["unit"], round((a["price"] or 0) / 100, 4) if a["price"] else "", m(a["amt"]), a["rate"], m(t), m(a["amt"] + t), s["number"]])
             for c in it[it.max_row]:
                 c.border = box
             ex += a["amt"]
             tax_ += t
         if items:
-            it.append(["", "", "", "TOTAL", m(ex), "", m(tax_), m(ex + tax_), "", s["number"]])
+            it.append(["", "", "", "TOTAL", m(ex), "", m(tax_), m(ex + tax_), s["number"]])
             bold(it)
     iw = _safe_sheet(wb.create_sheet("Item wise"))                    # every item line of every invoice, grouped by item
     head(iw, ["Item code", "Description", "Invoice no", "Branch code", "Branch", "PO no", "Unit", "Qty", "Rate", "Amount", "SUMMARY NO"], [14, 46, 11, 12, 34, 16, 8, 10, 12, 16, 12])

@@ -1929,7 +1929,7 @@ def test_summaries_can_be_exported_to_excel(app):
         t = _tok(c, "/summaries")
         r = c.post("/summaries/excel", data={"_csrf": t, "sid": [str(sid)]})
         wb2 = openpyxl.load_workbook(io.BytesIO(r.data))
-        assert wb2.sheetnames == ["Branch summary", "Item summary", "Item wise"] and wb2["Item summary"]["J1"].value == "SUMMARY NO"
+        assert wb2.sheetnames == ["Branch summary", "Item summary", "Item wise"] and wb2["Item summary"]["I1"].value == "SUMMARY NO"
     finally:
         with app.app_context():
             x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))

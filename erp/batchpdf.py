@@ -555,10 +555,10 @@ def item_pages(doc, items, ref=""):
     for a in its:
         t = rnd(a["amt"] * a["rate"] / 100)
         rows.append([f"{a['qty']:g}" if a["qty"] else "", a["name"] + (f"\n{a['code']}" if a["code"] else ""), a["unit"], f"{a['price'] / 100:.2f}" if a["price"] else "",
-                     money(a["amt"]), f"{a['rate']:g}%", money(t), money(a["amt"] + t), a["code"]])
-    widths = [7, 38, 7, 9, 11, 7, 10, 12, 12]
-    head = ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT\nEXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL\nAMOUNT INCLS\nTAX", "COST CODE"]
-    hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 9)
+                     money(a["amt"]), f"{a['rate']:g}%", money(t), money(a["amt"] + t)])
+    widths = [7, 50, 8, 10, 12, 8, 11, 14]
+    head = ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT\nEXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL\nAMOUNT INCLS\nTAX"]
+    hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 8)
     pages = _pack(rh, 232 - 68 - hh, 280 - 44 - hh, 8)
     names = _names(items)
     for pn, idx in enumerate(pages, 1):
@@ -568,7 +568,7 @@ def item_pages(doc, items, ref=""):
         doc.text(LM + 3.5, 50, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
         pos = {d["po"] for d in items}                                        # one PO shared by every invoice shows that PO; different POs show MULTIPLE
         doc.keybox(43, [("ITEM SUMMARY #", ref)] + ([("PO #", next(iter(pos)) if len(pos) == 1 else "MULTIPLE")] if len(pos) > 1 or next(iter(pos), "") else []) + [("INVOICES", len(items))], width=70, height=16)   # a PO number only when the summary has one PO
-        y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
+        y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
         if pn == len(pages):
             cx = centers(widths)
             doc.text(cx[3], y + 1.5, "TOTAL", "Helvetica-Bold", 8.5, "c", color=doc.accent)
