@@ -1923,7 +1923,7 @@ def test_summaries_can_be_exported_to_excel(app):
         assert any(row[0] == 987377 for row in wb.worksheets[0].iter_rows(min_row=2, values_only=True))
         wb = openpyxl.load_workbook(io.BytesIO(c.get(f"/summaries/{sid}/excel").data))
         assert wb.sheetnames == ["Branch summary", "Item summary", "Item wise"]
-        assert wb["Branch summary"]["A2"].value == inv["number"]
+        assert any(row[3] == inv["number"] for row in wb["Branch summary"].iter_rows(values_only=True)) and "GRAND TOTAL" in [row[6] for row in wb["Branch summary"].iter_rows(values_only=True)]
     finally:
         with app.app_context():
             x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))
@@ -2101,3 +2101,19 @@ def test_summary_and_gst_date_can_be_edited(app):
     finally:
         with app.app_context():
             x("DELETE FROM bill_summaries WHERE id = ?", (sid,)); x("DELETE FROM gst_invoices WHERE id = ?", (gid,)); commit()
+
+
+def test_summary_print_uses_the_summary_date_not_the_invoice_date(app):
+    from erp.db import x, commit
+    from erp import batchpdf
+    with app.app_context():
+        inv = q("SELECT id, company_id FROM invoices ORDER BY id LIMIT 1", one=True)
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 987779, '2031-03-04')", (inv["company_id"],))
+        commit()
+        items = batchpdf.collect([inv["id"]])
+        try:
+            assert batchpdf._doc_date(items, 987779) == "04-Mar-31" or "2031" in batchpdf._doc_date(items, 987779) or "31" in batchpdf._doc_date(items, 987779)
+            assert batchpdf._doc_date(items, 987779) != batchpdf._dmy(items[0]["inv"]["date"])
+        finally:
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
+            commit()

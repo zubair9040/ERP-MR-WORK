@@ -483,6 +483,40 @@ def _names(items):
     return sorted({d["inv"]["cname"] for d in items})
 
 
+def _doc_date(items, no=""):
+    """The date printed on a summary: the date saved on that summary (editable on the Summaries page), else the first invoice's date."""
+    try:
+        if str(no).strip().isdigit() and items:
+            r = q("SELECT date FROM bill_summaries WHERE company_id = ? AND number = ?", (items[0]["inv"]["company_id"], int(no)), one=True)
+            if r and r["date"]:
+                return _dmy(r["date"])
+    except Exception:  # noqa: BLE001
+        pass
+    return _dmy(items[0]["inv"]["date"])
+
+
+def summary_rows(items):
+    """The table of the Summary page, one row per invoice: [sr, cost code, dc, invoice, req, po, branch, exempt, excl, gst, net] as numbers/text (paisa as money())."""
+    return [[n, d["cc"], d["dc"], d["inv"]["number"], d["req"], d["po"], d["loc"] or d["inv"]["cname"], d["nontax"], d["inv"]["subtotal"], d["inv"]["tax"], d["inv"]["total"]]
+            for n, d in enumerate(items, 1)]
+
+
+def merged_items(items):
+    """The Item Summary page's lines: every item added up over the invoices (same item, unit and price together)."""
+    merged = OrderedDict()
+    for d in items:
+        rate = d["tax_rate"] if d["inv"]["tax"] else 0
+        for l in d["lines"]:
+            if l["percent"] is not None:
+                key = ("", "Discount", "", 0, rate)
+            else:
+                key = (l["hcode"] or "", l["description"] or "", l["unit"] or "", l["rate"], rate)
+            m = merged.setdefault(key, {"code": key[0], "name": key[1], "unit": key[2], "price": key[3], "rate": key[4], "qty": 0.0, "amt": 0})
+            m["qty"] += l["qty"] or 0
+            m["amt"] += l["amount"]
+    return sorted(merged.values(), key=lambda a: (a["name"] == "Discount", a["code"], a["name"]))
+
+
 def summary_pages(doc, items, title_no=""):
     rows = []
     typed = any(d.get("btype") for d in items)                      # Bank Alfalah style: a TYPE column (Conventional / Islamic)
@@ -506,7 +540,7 @@ def summary_pages(doc, items, title_no=""):
     kinds = sorted({d.get("btype") for d in items if d.get("btype")})
     pos = ", ".join(sorted({d["po"] for d in items if d["po"]}))
     for pn, idx in enumerate(pages, 1):
-        doc.header("SUMMARY", title_no, _dmy(items[0]["inv"]["date"]))
+        doc.header("SUMMARY", title_no, _doc_date(items, title_no))
         doc.rect(LM, 43, 112, 14, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
         doc.text(LM + 3.5, 45, "SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
         doc.text(LM + 3.5, 49.5, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
@@ -525,18 +559,7 @@ def summary_pages(doc, items, title_no=""):
 
 
 def item_pages(doc, items, ref=""):
-    merged = OrderedDict()
-    for d in items:
-        rate = d["tax_rate"] if d["inv"]["tax"] else 0
-        for l in d["lines"]:
-            if l["percent"] is not None:
-                key = ("", "Discount", "", 0, rate)
-            else:
-                key = (l["hcode"] or "", l["description"] or "", l["unit"] or "", l["rate"], rate)
-            m = merged.setdefault(key, {"code": key[0], "name": key[1], "unit": key[2], "price": key[3], "rate": key[4], "qty": 0.0, "amt": 0})
-            m["qty"] += l["qty"] or 0
-            m["amt"] += l["amount"]
-    its = sorted(merged.values(), key=lambda a: (a["name"] == "Discount", a["code"], a["name"]))
+    its = merged_items(items)
     rows = []
     tx, nt, gs = sum(d["taxable"] for d in items), sum(d["nontax"] for d in items), sum(d["inv"]["tax"] for d in items)       # exactly the invoices' own totals
     for a in its:
@@ -549,7 +572,7 @@ def item_pages(doc, items, ref=""):
     pages = _pack(rh, 232 - 68 - hh, 280 - 44 - hh, 8)
     names = _names(items)
     for pn, idx in enumerate(pages, 1):
-        doc.header("ITEM SUMMARY", ref, _dmy(items[0]["inv"]["date"]))
+        doc.header("ITEM SUMMARY", ref, _doc_date(items, ref))
         doc.rect(LM, 43, 112, 16, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
         doc.text(LM + 3.5, 45, "ITEM SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
         doc.text(LM + 3.5, 50, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
@@ -571,7 +594,7 @@ def undertaking_page(doc, items, summary_no, gst_label):
     """The HBL undertaking letter (no withholding tax: the tax was collected at import)."""
     total = sum(d["inv"]["total"] for d in items)
     s = doc.s
-    doc.header("UNDERTAKING", "", _dmy(items[0]["inv"]["date"]))
+    doc.header("UNDERTAKING", "", _doc_date(items, summary_no))
     y = 46
     for ln in ("To,", "Finance Department", "Habib Bank Limited,", "Pakistan."):
         doc.text(LM, y, ln, "Helvetica-Bold", 10)
