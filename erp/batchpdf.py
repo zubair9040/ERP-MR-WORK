@@ -73,6 +73,9 @@ def _branch_label(r):
     the first line of the invoice's Deliver-to (the real branch name) is better."""
     bname = (r["bname"] or "").strip()
     first = _first_line(r["deliver_to"])
+    one = " ".join((r["deliver_to"] or "").split())
+    if not first and one and len(one) <= 50:         # a Deliver-to that is just the branch name on one line
+        first = one
     cname = " ".join((r["cname"] or "").lower().split())
     if bname and " ".join(bname.lower().split()) != cname:
         return bname

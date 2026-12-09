@@ -2042,4 +2042,5 @@ def test_summary_shows_branch_name_when_the_branch_record_only_has_the_customer_
     r = {"bname": "Bank Islami Ltd", "cname": "BANK ISLAMI LTD", "deliver_to": "Akbar Chowk Branch\nPlot 5, Lahore"}
     assert batchpdf._branch_label(r) == "Akbar Chowk Branch"
     assert batchpdf._branch_label({**r, "bname": "Gilgit Branch"}) == "Gilgit Branch"
-    assert batchpdf._branch_label({**r, "bname": "", "deliver_to": "Only one line"}) == ""
+    assert batchpdf._branch_label({**r, "bname": "", "deliver_to": "Only one line"}) == "Only one line"
+    assert batchpdf._branch_label({**r, "deliver_to": "Akbar Chowk Branch"}) == "Akbar Chowk Branch"
