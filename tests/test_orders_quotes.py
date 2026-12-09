@@ -2152,3 +2152,23 @@ def test_item_summary_shows_po_or_multiple(app):
             tx = text(mixed)
             assert "PO #" in tx and "MULTIPLE" in tx and "411123" not in tx
         assert "PO #" not in text(["", ""])
+
+
+def test_summary_excel_failure_is_explained_not_a_blank_server_error(app, monkeypatch):
+    from erp import sales
+    from erp.db import x, commit
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 987781, '2026-12-01')", (co,))
+        commit()
+    def boom(_):
+        raise ValueError("bad cell")
+    monkeypatch.setattr(sales, "_summaries_workbook", boom)
+    try:
+        r = c.get(f"/summaries/{sid}/excel", follow_redirects=True)
+        assert r.status_code == 200 and "The Excel could not be made: ValueError: bad cell" in r.text
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
+            commit()

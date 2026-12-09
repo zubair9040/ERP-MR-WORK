@@ -1,9 +1,10 @@
 """Customers, items, invoices and payments."""
 import datetime
 import io
+import os
 from datetime import date, timedelta
 
-from flask import (Blueprint, abort, flash, g, jsonify, redirect, render_template, request,
+from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request,
                    send_file, url_for)
 
 from . import notify
@@ -1859,7 +1860,24 @@ def summaries_export():
         sq_w = " AND s.number = :sq "
         sq_a = {"sq": int(sq)}
     sids = [r["id"] for r in q(f"SELECT s.id FROM bill_summaries s WHERE 1 = 1 {cw} {sq_w} ORDER BY s.number LIMIT 300", dict(ca, **sq_a))]
-    return _xlsx_response(_summaries_workbook(sids), f"summaries {today()}.xlsx")
+    return _excel_or_message(lambda: _xlsx_response(_summaries_workbook(sids), f"summaries {today()}.xlsx"))
+
+
+def _excel_or_message(build):
+    """Make the Excel; if anything in the data breaks it, say exactly what (and where) on the Summaries page instead of a blank server error."""
+    import traceback
+    try:
+        return build()
+    except Exception as e:  # noqa: BLE001
+        tb = traceback.extract_tb(e.__traceback__)
+        where = f"{os.path.basename(tb[-1].filename)} line {tb[-1].lineno}" if tb else ""
+        try:
+            with open(os.path.join(current_app.config["DATA_DIR"], "excel_error.log"), "a") as fh:
+                fh.write(now() + "\n" + traceback.format_exc() + "\n")
+        except Exception:  # noqa: BLE001
+            pass
+        flash(f"The Excel could not be made: {type(e).__name__}: {str(e)[:200]} ({where}). Please send this message to support.", "err")
+        return redirect(url_for("sales.summaries"))
 
 
 def _safe_sheet(sheet):
@@ -1959,7 +1977,7 @@ def _summaries_workbook(sids):
 def summary_excel(sid):
     """One summary in Excel, the same as its printed PDF: tab 1 = Branch summary, tab 2 = Item summary, tab 3 = Item wise."""
     s = _summary_or_404(sid)
-    return _xlsx_response(_summaries_workbook([sid]), f"summary {s['number']}.xlsx")
+    return _excel_or_message(lambda: _xlsx_response(_summaries_workbook([sid]), f"summary {s['number']}.xlsx"))
 
 
 @bp.route("/summaries/excel", methods=["POST"])
@@ -1971,7 +1989,7 @@ def summaries_excel():
         return redirect(url_for("sales.summaries"))
     for sid in sids:
         _summary_or_404(sid)
-    return _xlsx_response(_summaries_workbook(sorted(sids)), "summaries " + ("_".join(str(q("SELECT number FROM bill_summaries WHERE id = ?", (i,), one=True)["number"]) for i in sorted(sids))[:60]) + ".xlsx")
+    return _excel_or_message(lambda: _xlsx_response(_summaries_workbook(sorted(sids)), "summaries " + ("_".join(str(q("SELECT number FROM bill_summaries WHERE id = ?", (i,), one=True)["number"]) for i in sorted(sids))[:60]) + ".xlsx"))
 
 
 def _summary_or_404(sid):
