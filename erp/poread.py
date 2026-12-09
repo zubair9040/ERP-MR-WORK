@@ -580,8 +580,8 @@ def _add_item(cid, text, unit, rate):
     custom = price_mode(co) == "customer"
     iid = x("INSERT INTO items (code, name, description, unit, price, kind, active, company_id, dc_name) VALUES (?,?,?,?,?,'item',1,?,?)",
             (code, name, text, unit or "Each", 0 if custom else rate, co["id"] if co else None, name))
-    if custom and rate:
-        x("INSERT OR REPLACE INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,datetime('now'))", (cid, iid, rate))
+    if custom:           # always part of this customer's own list (even with no price yet), so it shows in this customer's item list
+        x("INSERT OR REPLACE INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,datetime('now'))", (cid, iid, rate or 0))
     return q("SELECT * FROM items WHERE id = ?", (iid,), one=True)
 
 

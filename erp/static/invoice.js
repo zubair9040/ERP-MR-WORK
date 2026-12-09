@@ -3,7 +3,7 @@
   const grid = JSON.parse(document.getElementById('griddata').textContent);
   const inv = JSON.parse(document.getElementById('invdata').textContent);
   const byCode = {};
-  let custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
+  let ownItems = null, custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
   items.forEach(i => { byCode[i.code.toUpperCase()] = i; });
   const body = document.querySelector('#grid tbody');
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isNaN(n) ? 0 : n; };
@@ -215,6 +215,7 @@
     const dl = document.getElementById('itemcodes'); if (!dl) return;
     dl.innerHTML = '';
     items.forEach(it => {
+      if (ownItems && it.kind === 'item' && !ownItems.has(it.id)) return;      // a customer with its own item list (Bank Islami ...) sees only its own items
       const p = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price, o = document.createElement('option');
       o.value = it.code;
       o.textContent = it.name + (p && !/^0*\.?0*$/.test(String(p)) ? ' · price ' + p : '');
@@ -224,7 +225,7 @@
   function loadCustomer() {
     if (!cust.value) return;
     fetch('/api/customer/' + cust.value + (inv.id ? '?exclude_invoice=' + inv.id : '')).then(r => r.json()).then(c => {
-      custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
+      ownItems = (c.price_mode === 'customer' && c.own_items && c.own_items.length) ? new Set(c.own_items) : null; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
       setText('s_name', c.name);
       showLastDiscount(c.last_discount);
       setText('s_bal', fmt(num(c.balance)));
