@@ -79,7 +79,7 @@ def collect(ids):
                  LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE i.id IN ({marks}) ORDER BY i.date, i.number""", list(ids))
     out = []
     for r in rows:
-        lines = q("""SELECT l.*, COALESCE(it.hbl_code, '') AS hcode, COALESCE(it.dc_name, '') AS dcname FROM invoice_lines l LEFT JOIN items it ON it.id = l.item_id
+        lines = q("""SELECT l.*, COALESCE(it.hbl_code, '') AS hcode, COALESCE(NULLIF(it.dc_name, ''), (SELECT i2.dc_name FROM items i2 WHERE i2.dc_name != '' AND UPPER(TRIM(i2.code)) = UPPER(TRIM(l.code)) LIMIT 1), '') AS dcname FROM invoice_lines l LEFT JOIN items it ON it.id = l.item_id
                      WHERE l.invoice_id = ? AND l.kind != 'subtotal' ORDER BY l.sort""", (r["id"],))
         rate = r["tax_rate"] or 0
         addr = (r["deliver_to"] or "").strip() or r["hbl_loc"] or " ".join(v for v in (r["bname"], r["baddress"]) if v) or r["caddress"] or ""

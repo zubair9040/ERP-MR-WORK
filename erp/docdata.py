@@ -72,12 +72,31 @@ def _poq(l):
     return f"{v:g}" if v not in (None, "") and l["kind"] == "item" else ""
 
 
+def _code(l):
+    try:
+        return l["code"] or ""
+    except (KeyError, IndexError):
+        return ""
+
+
 def dc_names(lines):
     """{item id: the name to print on the delivery challan} for the items that have one (blank = the invoice description is printed)."""
+    out = {}
     ids = sorted({l["item_id"] for l in lines if _iid(l)})
-    if not ids:
-        return {}
-    return {r["id"]: r["dc_name"] for r in q(f"SELECT id, dc_name FROM items WHERE id IN ({','.join('?' * len(ids))}) AND dc_name != ''", ids)}
+    if ids:
+        out.update({r["id"]: r["dc_name"] for r in q(f"SELECT id, dc_name FROM items WHERE id IN ({','.join('?' * len(ids))}) AND dc_name != ''", ids)})
+    codes = sorted({" ".join((_code(l)).upper().split()) for l in lines if _code(l).strip()})      # items deleted and imported again get new ids: the code still finds them
+    if codes:
+        for r in q("SELECT code, dc_name FROM items WHERE dc_name != '' AND code != ''"):
+            k = " ".join(r["code"].upper().split())
+            if k in codes:
+                out["C:" + k] = r["dc_name"]
+    return out
+
+
+def dc_text(dcn, l):
+    """The name printed on the delivery challan for one invoice line: the item's DC name (by item, else by item code), else the invoice text."""
+    return dcn.get(_iid(l)) or dcn.get("C:" + " ".join(_code(l).upper().split())) or (l["description"] if "description" in (l.keys() if hasattr(l, "keys") else l) else "") or ""
 
 
 def _get(row, key):
@@ -183,7 +202,7 @@ def invoice_data(s, inv, lines, customer, rep, open_amt, images, doc="invoice"):
             n += 1
             qty_total += l["qty"] or 0
         items.append({"_kind": l["kind"], "sn": str(n) if l["kind"] == "item" else "", "qty": qty_text(l), "unit": l["unit"] or "",
-                      "ctn_qty": l["ctn_qty"] or "", "po_qty": _poq(l), "code": l["code"] or "", "description": dcn.get(_iid(l)) or l["description"] or "",
+                      "ctn_qty": l["ctn_qty"] or "", "po_qty": _poq(l), "code": l["code"] or "", "description": dc_text(dcn, l),
                       "price": price_text(l), "amount": fmt(l["amount"]) if l["kind"] != "subtotal" or l["amount"] else ""})
     f.update(qty_total=f"{qty_total:g}", line_count=str(n))
     paid = inv["total"] - open_amt if open_amt is not None else 0

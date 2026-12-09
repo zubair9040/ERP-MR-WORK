@@ -1773,3 +1773,30 @@ def test_reimporting_items_fills_dc_name_of_existing_items(app):
         x("DELETE FROM customer_prices WHERE item_id = ?", (iid,))
         x("DELETE FROM items WHERE id = ?", (iid,))
         commit()
+
+
+def test_old_invoice_dc_finds_dc_name_of_item_deleted_and_imported_again(app):
+    import pymupdf
+    from erp import batchpdf, docdata
+    from erp.companies import co_images, co_settings
+    from erp.db import x, commit
+    with app.app_context():
+        cust = q("SELECT id FROM customers ORDER BY id LIMIT 1", one=True)["id"]
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        old = x("INSERT INTO items (code, name, kind, price, active, dc_name) VALUES ('ZZRE1', 'Zre', 'item', 1, 1, '')")
+        iid = x("INSERT INTO invoices (number, date, customer_id, subtotal, total, created_at, company_id, void) VALUES ('DCT-2', '2026-12-01', ?, 1, 1, '2026-12-01', ?, 0)", (cust, co))
+        x("INSERT INTO invoice_lines (invoice_id, item_id, code, description, qty, rate, amount, kind, sort) VALUES (?, ?, 'ZZRE1', 'Long old invoice spec', 2, 1, 2, 'item', 1)", (iid, old))
+        x("UPDATE invoice_lines SET item_id = NULL WHERE item_id = ?", (old,))          # what deleting an item does to the old bills
+        x("DELETE FROM items WHERE id = ?", (old,))
+        new = x("INSERT INTO items (code, name, kind, price, active, dc_name) VALUES ('ZZRE1', 'Zre', 'item', 1, 1, 'FRESH DC NAME')")
+        commit()
+        try:
+            pdf = batchpdf.build(batchpdf.collect([iid]), "dcs", co_settings(co), co_images(co))
+            assert "FRESH DC NAME" in "".join(p.get_text() for p in pymupdf.open(stream=pdf, filetype="pdf"))
+            lines = q("SELECT * FROM invoice_lines WHERE invoice_id = ?", (iid,))
+            assert docdata.dc_text(docdata.dc_names(lines), lines[0]) == "FRESH DC NAME"
+        finally:
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
+            x("DELETE FROM invoices WHERE id = ?", (iid,))
+            x("DELETE FROM items WHERE id = ?", (new,))
+            commit()

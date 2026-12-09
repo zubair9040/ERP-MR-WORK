@@ -349,6 +349,7 @@ def _customer_id(name, create=True):
 
 def _fill_item(item_id, r, force):
     """An item that already exists gets the texts of the file: the DC name always (it is only a print text), the others when empty or when 'update' is ticked."""
+    x("UPDATE items SET active = 1 WHERE id = ? AND active = 0", (item_id,))           # an item that is in the file is in use again (deleting a used item only made it inactive)
     if r.get("dc_name"):
         x("UPDATE items SET dc_name = ? WHERE id = ?", (r["dc_name"], item_id))
     for col_, key in (("description", "description"), ("brand", "brand"), ("hbl_code", "cost_code"), ("category", "category"), ("grp", "grp")):

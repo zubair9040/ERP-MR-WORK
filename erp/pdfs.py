@@ -416,7 +416,7 @@ def delivery_challan(path, s, inv, lines, customer, images=None):
     story += [tb, Spacer(1, 5 * mm)]
     rows = [["#", "Description", "Qty", "U/M", "CTN qty"]]
     total_qty, n = 0.0, 0
-    from .docdata import dc_names
+    from .docdata import dc_names, dc_text
     dcn = dc_names(lines)
     for l in lines:
         if l["kind"] not in ("item", None) or not (l["code"] or l["description"]):
@@ -424,7 +424,7 @@ def delivery_challan(path, s, inv, lines, customer, images=None):
         n += 1
         q_ = l["qty"] or 0
         total_qty += q_
-        rows.append([str(n), P(dcn.get(l["item_id"] if "item_id" in l.keys() else None) or l["description"]), f"{q_:g}" if q_ else "", P(l["unit"])])
+        rows.append([str(n), P(dc_text(dcn, l)), f"{q_:g}" if q_ else "", P(l["unit"])])
     rows.append(["", f"{n} items", f"{total_qty:g}", ""])
     story.append(_grid(rows, [9 * mm, 131 * mm, 20 * mm, 20 * mm], [2], 1))
     story += [Spacer(1, 6 * mm), P("Received the above goods in good condition.", N), Spacer(1, 16 * mm),
