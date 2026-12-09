@@ -38,6 +38,12 @@ def read_tables(file_storage):
         from . import cocheck
         cocheck.check(wb.properties.title, tables[0] if tables else [])
         return tables
+    if name.endswith(".ods"):
+        from .ods import read_ods
+        tables = read_ods(raw)
+        from . import cocheck
+        cocheck.check("", tables[0] if tables else [])
+        return tables
     if name.endswith(".xls"):
         raise ValueError("Old .xls files aren't supported. In Excel choose File > Save As > Excel Workbook (.xlsx), "
                          "or export from QuickBooks as CSV.")
@@ -239,9 +245,14 @@ def parse_items(rows):
             pct = -abs(float(m.group(0))) if m else 0
         elif "service" in typ or "other charge" in typ:
             kind = "service"
-        out.append({"code": code.split(":")[-1].strip().upper(), "name": code, "kind": kind, "percent": pct,
+        unit = " ".join(str(cell(row, col(cells, "u/m", "unit", "u m")) or "").split())
+        if re.fullmatch(r"\d+(\.\d+)?", unit):         # a bank's list sometimes has a quantity under UNIT: that is not a unit of measure
+            unit = ""
+        nm = " ".join(code.split())
+        out.append({"code": " ".join(nm.split(":")[-1].strip().upper().split()), "name": nm, "kind": kind, "percent": pct,
                     "description": str(cell(row, col(cells, "description", "sales description")) or ""),
-                    "unit": str(cell(row, col(cells, "u/m", "unit", "u m")) or ""),
+                    "brand": str(cell(row, col(cells, "brand", "brand name")) or "").strip() or None,
+                    "unit": unit,
                     "price": 0 if kind in ("subtotal", "discount") else money(price_raw)})
     return out
 

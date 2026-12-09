@@ -118,7 +118,7 @@ def read_pdf_islami(data):
             for w in body:
                 yc = (w[1] + w[3]) / 2
                 if cuts[i] <= yc < cuts[i + 1]:
-                    cell[col_of(w)].append(w)
+                    cell["desc" if col_of(w) == "unit" and w[4] in ("x", "X", "\u00d7", "*") else col_of(w)].append(w)     # the "x" in "Size 100 x 18mm" is part of the description
 
             def txt(k):
                 lines = {}
@@ -132,6 +132,12 @@ def read_pdf_islami(data):
             if txt("desc") and qty is not None:
                 out["rows"].append({"desc": txt("desc"), "unit": txt("unit").lstrip("- "), "req": txt("req"), "branch": txt("branch"), "location": txt("loc"),
                                     "ship_to": txt("ship"), "qty": qty, "price": price or 0})
+    # an item cut by the page break has its Req.# / branch split over two pages ("PR-BI-" + "03628"): it belongs to the same request as the item above, never a new invoice
+    prev = None
+    for r in out["rows"]:
+        if prev and not re.search(r"\d{3,}\s*$", r["req"] or ""):
+            r["req"], r["branch"], r["location"], r["ship_to"] = prev["req"], prev["branch"], prev["location"] or r["location"], prev["ship_to"]
+        prev = r
     return out
 
 
@@ -204,11 +210,14 @@ def read_pdf_alfalah(doc, text):
 
 def read_xlsx(data):
     """An order sheet with columns Item Description / UOM / Price / Order Quantity (rows with no quantity are skipped)."""
-    import openpyxl
-    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=False)
     out = {"po_no": "", "date": "", "note": "", "incl_tax": True, "rows": []}
-    for ws in wb:
-        rows = list(ws.iter_rows(values_only=True))
+    if data[:2] == b"PK" and b"mimetypeapplication/vnd.oasis.opendocument.spreadsheet" in data[:200]:        # an .ods (LibreOffice) order sheet
+        from .ods import read_ods
+        sheets = read_ods(data)
+    else:
+        import openpyxl
+        sheets = [list(ws.iter_rows(values_only=True)) for ws in openpyxl.load_workbook(io.BytesIO(data), data_only=False)]
+    for rows in sheets:
         hdr = None
         for n, r in enumerate(rows[:15]):
             cells = [_norm(str(c)) if c is not None else "" for c in r]

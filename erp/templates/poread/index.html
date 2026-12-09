@@ -7,7 +7,7 @@
     If a PDF has <b>more than one request (REQ) number</b>, you get <b>one invoice for each REQ number</b>, all with the same PO number.</p>
   <form method="post" enctype="multipart/form-data">{{ csrf_field() }}
     <label>Customer<select name="customer_id" required><option value="">— choose —</option>{% for c in custs %}<option value="{{ c.id }}" {{ 'selected' if cid == c.id }}>{{ c.name }}</option>{% endfor %}</select></label>
-    <label style="margin-top:10px">PO files (PDF and Excel, as many as you like at once)<input type="file" name="files" accept=".pdf,.xlsx,.xlsm" multiple required></label>
+    <label style="margin-top:10px">PO files (PDF and Excel, as many as you like at once)<input type="file" name="files" accept=".pdf,.xlsx,.xlsm,.ods" multiple required></label>
     <p><button class="btn">{{ icon('upload', 16) }} Read the PO</button></p>
   </form>
 </div>

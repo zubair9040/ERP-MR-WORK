@@ -1833,3 +1833,29 @@ def test_user_limited_to_a_company_still_sees_every_item_in_the_picker(app, monk
     monkeypatch.setattr("erp.auth.current_company", lambda: co)
     html = c.get("/invoices/new").text
     assert html.count("<option value=") >= n
+
+
+def test_islami_item_cut_by_page_break_stays_in_one_request():
+    from erp import poread
+    r = poread.read_pdf_islami(open("tests/data/islami_row_cut_by_page_po.pdf", "rb").read())
+    assert len(r["rows"]) == 16
+    assert {x["req"] for x in r["rows"]} == {"PR-BI-03628"}              # one request = one invoice, not two
+    assert sum(x["qty"] * x["price"] for x in r["rows"]) == 13811
+    cutter = next(x for x in r["rows"] if x["desc"].startswith("Paper Cutter"))
+    assert "100 x 18mm" in cutter["desc"] and cutter["unit"] == "Each"
+    assert next(x for x in r["rows"] if "Pin Remover" in x["desc"])["desc"].endswith("(DL)")
+
+
+def test_ods_files_are_read():
+    import io, zipfile
+    from erp.ods import read_ods
+    body = ('<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+            'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table>'
+            '<table:table-row><table:table-cell office:value-type="string"><text:p>NAME OF ITEMS</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>QTY</text:p></table:table-cell></table:table-row>'
+            '<table:table-row><table:table-cell office:value-type="string"><text:p>Pen</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="4"><text:p>4</text:p></table:table-cell></table:table-row>'
+            '</table:table></office:spreadsheet></office:body></office:document-content>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+        z.writestr("content.xml", body)
+    assert read_ods(buf.getvalue()) == [[["NAME OF ITEMS", "QTY"], ["Pen", 4]]]
