@@ -27,13 +27,19 @@
         <label>Date for the unpaid bills that have no date<input type="date" name="unpaid_date" value="2026-11-03"></label>
         <label>Date of the payment that marks the old bills paid<input type="date" name="pay_date" value="2026-10-31"></label>
         <p class="muted" style="margin:4px 0 0;font-size:12.5px">The customer is taken from the file (MEEZAN BANK LIMITED) unless you choose one in the customer box below. The bill prices are the prices in the file: the price with tax is split into price + 18% GST.</p></div>
+      <div id="biplopts" style="display:none;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:6px 0">
+        <b>Bank Islami working sheet:</b>
+        <p class="muted" style="margin:2px 0 6px;font-size:12.5px">Reads only the tab <b>COMBINE BILLING</b>. Every bill comes in <b>unpaid</b> and <b>bill not done</b>, so you make the summary in the ERP. The bill date is the date of its DC (tab FROM DC); the branch address comes from the tab Address.</p>
+        <label style="flex-direction:row;gap:6px"><input type="checkbox" name="resync" value="1" checked> <b>Replace the bills of an earlier import</b> (so you can upload the file again after a fix)</label>
+        <label style="flex-direction:row;gap:6px"><input type="checkbox" name="delivered" value="1" checked> Mark the bills as <b>delivered</b> (on their DC date)</label>
+        <label>Date for a bill whose DC has no date in the sheet<input type="date" name="bill_date" value=""></label></div>
       <label>Cut-over date (the day you stop entering in QuickBooks)<input type="date" name="cutover" value="{{ today }}"></label>
       <label class="check"><input type="checkbox" name="update" value="1"> Update records that already exist (otherwise they're skipped)</label>
       <label>Open invoices only: put every row on this customer (leave blank to use the names in the file)<select name="force_customer"><option value="">— use the names in the file —</option>{% for c in custs %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
       <label class="check" id="ubal"><input type="checkbox" name="use_balance" value="1"> Use the customer's total balance as a single opening balance
         <span class="muted">(only if you are NOT importing Open Invoices; for bill-wise payments import Open Invoices instead)</span></label>
       <button class="btn">Upload and preview</button>
-      <script>(function(){const k=document.getElementById('kind'),b=document.getElementById('priceopts');const bo=document.getElementById('billopts');const f=()=>{b.style.display=k.value==='items'?'':'none';bo.style.display=k.value==='old_bills'?'':'none'};k.addEventListener('change',f);f();})();</script>
+      <script>(function(){const k=document.getElementById('kind'),b=document.getElementById('priceopts');const bo=document.getElementById('billopts');const f=()=>{b.style.display=k.value==='items'?'':'none';bo.style.display=k.value==='old_bills'?'':'none';const bb=document.getElementById('biplopts');bb.style.display=k.value==='bipl_bills'?'':'none';bb.querySelectorAll('input').forEach(i=>i.disabled=k.value!=='bipl_bills');bo.querySelectorAll('input').forEach(i=>{if(k.value==='bipl_bills')i.disabled=true;else i.disabled=false})};k.addEventListener('change',f);f();})();</script>
       <p class="muted">Nothing is saved until you check the preview and press Import.</p>
     </form>
   </div>
@@ -56,11 +62,11 @@
     <tr><th>Customer</th><th>Contact</th><th>Mobile / WhatsApp</th><th>Phone</th><th>Address</th><th>Rep</th><th>Terms</th><th class="n">Balance</th></tr>
     {% for r in preview %}<tr><td>{{ r.name }}</td><td>{{ r.contact }}</td><td>{{ r.whatsapp }}</td><td>{{ r.phone }}</td>
       <td style="white-space:pre-line">{{ r.address }}</td><td>{{ r.rep }}</td><td>{{ r.terms or '' }}</td><td class="n">{{ r.balance|money }}</td></tr>{% endfor %}
-  {% elif kind == 'old_bills' %}
+  {% elif kind == 'old_bills' or kind == 'bipl_bills' %}
     {% set paid_tot = namespace(v=0) %}{% set unp_tot = namespace(v=0) %}{% for r in rows_all %}{% if r.number in unpaid_ids %}{% set unp_tot.v = unp_tot.v + r.total_incl %}{% else %}{% set paid_tot.v = paid_tot.v + r.total_incl %}{% endif %}{% endfor %}
     <tr><td colspan="7"><b>{{ count }} invoices</b> · marked <b>paid</b>: {{ '{:,.2f}'.format(paid_tot.v) }} · stay <b>unpaid</b>: {{ '{:,.2f}'.format(unp_tot.v) }}</td></tr>
-    <tr><th>Invoice no</th><th>DC</th><th>Date</th><th>PO / REQ</th><th class="n">Items</th><th class="n">Total (with GST)</th><th>Will be</th></tr>
-    {% for r in preview %}<tr><td><b>{{ r.number }}</b></td><td>{{ r.dc }}</td><td>{{ r.date or '(set by the form)' }}</td><td>{{ r.po }} {{ r.req }}</td><td class="n">{{ r.lines|length }}</td><td class="n">{{ '{:,.2f}'.format(r.total_incl) }}</td>
+    <tr><th>Invoice no</th><th>DC</th><th>Date</th>{% if kind == 'bipl_bills' %}<th>Branch</th>{% endif %}<th>PO / REQ</th><th class="n">Items</th><th class="n">Total (with GST)</th><th>Will be</th></tr>
+    {% for r in preview %}<tr><td><b>{{ r.number }}</b></td><td>{{ r.dc }}</td><td>{{ r.date or '(set by the form)' }}{% if kind == 'bipl_bills' and not r.date_from_dc %} <span class="tag open" title="No date on its DC in the sheet">no DC date</span>{% endif %}</td>{% if kind == 'bipl_bills' %}<td>{{ r.cc }} {{ r.branch }}<div class="muted" style="font-size:12px">{{ r.address }}</div></td>{% endif %}<td>{{ r.po }} {{ r.req }}</td><td class="n">{{ r.lines|length }}</td><td class="n">{{ '{:,.2f}'.format(r.total_incl) }}</td>
       <td>{% if r.number in unpaid_ids %}<span class="tag open">Unpaid</span>{% else %}<span class="tag paid">Paid</span>{% endif %}</td></tr>{% endfor %}
   {% elif kind == 'items' %}
     <tr><th>Item code</th><th>Item</th><th>Description (printed)</th><th>Brand (record)</th><th>Cost code</th><th>Category</th><th>Customer</th><th>U/M</th><th class="n">Price</th></tr>

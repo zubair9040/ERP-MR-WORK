@@ -57,6 +57,8 @@ def create_app(test_config=None):
 
     @app.before_request
     def before():
+        if request.path.startswith("/import"):
+            request.max_content_length = 250 * 1024 * 1024         # a working sheet with a huge unused range can be 60+ MB (everything else stays at 25 MB)
         load_user()
         check_csrf()
         if request.endpoint in open_endpoints or request.endpoint is None:

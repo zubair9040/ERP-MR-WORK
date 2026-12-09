@@ -1975,3 +1975,63 @@ def test_summary_opens_edit_take_out_and_undo_buttons(app):
             x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
             x("UPDATE invoices SET billed_on = '', submitted_on = '', delivered_on = '' WHERE id IN (?, ?)", (invs[0]["id"], invs[1]["id"]))
             commit()
+
+
+def _bipl_workbook():
+    import io, datetime, openpyxl
+    wb = openpyxl.Workbook()
+    ad = wb.active
+    ad.title = "Address"
+    ad.append(["SR", "Branch Code", "BM Name", "BM Number", "Branch Name", "Branch Address"])
+    ad.append([1, 2011, "X", "1", "Akbar Chowk Branch", "Plot 5, Akbar Chowk, Lahore"])
+    ad.append([2, 3116, "Y", "2", "NLI Gilgit", "Main Road, Gilgit"])
+    dc = wb.create_sheet("FROM DC ")
+    dc.append(["DELIVERY CHALLAN"])
+    dc.append(["DENO", "UNIT", "NAME OF ITEMS", "EXP CODE ", "MR CODE ", "DC No#", "Requisition", "  PNO", "Deliver-To", "COST CODE", "PERSON ", "CONTACT", "LINE  NO ", "DATE"])
+    dc.append([2, "Piece", "Pen", None, "PENB", 45001, 0, 0, "Akbar Chowk Branch", 2011, "SAQIB", "Ph 1", None, datetime.datetime(2026, 10, 19)])
+    dc.append([1, "Piece", "Pen", None, "PENB", 45001, 0, 0, "Akbar Chowk Branch", 2011, "SAQIB", "Ph 1", None, datetime.datetime(2026, 10, 22)])
+    dc.append([1, "Piece", "Pen", None, "PENB", 45002, 0, 0, "NLI Gilgit", 3116, "SIDRA", "Ph 2", None, "-"])
+    cb = wb.create_sheet("COMBINE BILLING")
+    cb.append(["INVOICE"])
+    cb.append(["M/S BANK ISLAMI LTD."])
+    cb.append(["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT EXCL S.Tax", "COST CODE ", "DC NO#", "INVOICE#", "Requisition", "PONO", "Deliver-To", "COST CODE", "", "", "DATE"])
+    cb.append([3, "Pen blue", "Piece", 100.0, 300.0, "PENB", 45001, 46001, 0, 0, "Akbar Chowk Branch", 2011, "SAQIB", "Ph 1", datetime.datetime(2026, 12, 9)])
+    cb.append([2, "Pen red", "Piece", 50.0, 100.0, "PENR", 45001, 46001, 0, 0, "Akbar Chowk Branch", 2011, "SAQIB", "Ph 1", datetime.datetime(2026, 12, 9)])
+    cb.append([4, "Pen blue", "Piece", 100.0, 400.0, "PENB", 45002, 46002, 0, 0, "NLI Gilgit", 3116, "SIDRA", "Ph 2", datetime.datetime(2026, 12, 9)])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_bipl_combine_billing_import_dates_from_dc_and_addresses(app):
+    import io
+    from erp.db import x, commit
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = x("INSERT INTO customers (name, company_id, created_at, terms_days) VALUES ('ZZ BANK ISLAMI LTD.', 1, '2026-01-01', 30)")
+        commit()
+    try:
+        t = _tok(c, "/import/")
+        r = c.post("/import/", data={"_csrf": t, "kind": "bipl_bills", "resync": "1", "delivered": "1", "bill_date": "2026-12-08", "force_customer": str(cid), "any_company": "1",
+                                     "file": (io.BytesIO(_bipl_workbook()), "oct.xlsx")}, content_type="multipart/form-data")
+        assert r.status_code == 200 and "Gilgit" in r.text and "no DC date" in r.text
+        tok = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+        c.post("/import/", data={"_csrf": re.search(r'name="_csrf" value="([^"]+)"', r.text).group(1), "step": "confirm", "token": tok})
+        with app.app_context():
+            a = q("SELECT * FROM invoices WHERE number = 46001 AND customer_id = ?", (cid,), one=True)
+            b = q("SELECT * FROM invoices WHERE number = 46002 AND customer_id = ?", (cid,), one=True)
+            assert a["date"] == "2026-10-22"                                   # the latest date of its DC lines
+            assert b["date"] == "2026-12-08"                                   # the DC has no date: the date typed in the form
+            assert a["total"] == round(400 * 100 * 1.18) and a["subtotal"] == 40000
+            assert a["branch_code"] == "2011" and "Plot 5, Akbar Chowk, Lahore" in a["deliver_to"] and a["deliver_to"].startswith("Akbar Chowk Branch")
+            assert a["delivered_on"] == "2026-10-22" and not a["billed_on"] and not a["submitted_on"]
+            assert "DC 45001" in a["notes"]
+            assert not q("SELECT 1 FROM payment_allocations WHERE invoice_id = ?", (a["id"],), one=True)       # unpaid
+            for n in (46001, 46002):
+                iid = q("SELECT id FROM invoices WHERE number = ? AND customer_id = ?", (n, cid), one=True)["id"]
+                x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
+                x("DELETE FROM invoices WHERE id = ?", (iid,))
+    finally:
+        with app.app_context():
+            x("UPDATE customers SET active = 0 WHERE id = ?", (cid,))
+            commit()

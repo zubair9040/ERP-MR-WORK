@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
 
 from .auth import roles
-from .db import commit, next_number, now, q, to_paisa, x
+from .db import commit, next_number, now, q, to_paisa, today, x
 
 bp = Blueprint("importer", __name__, url_prefix="/import")
 
@@ -18,6 +18,7 @@ KINDS = {
     "customers": "Customers (QuickBooks: Reports > List > Customer Contact List)",
     "items": "Items (an Excel price list, or QuickBooks: Reports > List > Item Price List). A column 'Rates GST exclusive' is used as the price",
     "open_invoices": "Open invoices / bill-wise balances (QuickBooks: Reports > Customers & Receivables > Open Invoices)",
+    "bipl_bills": "Bank Islami working sheet: the UNPAID bills of the tab COMBINE BILLING (bill date = its DC date from the tab FROM DC, address from the tab Address)",
     "old_bills": "Old bills with their items (the Excel working sheet, tab BILLS: one row per item, with INVO# and DC no). Each invoice number becomes an invoice; you choose which stay unpaid",
 }
 
@@ -27,6 +28,41 @@ def read_table(file_storage):
     return read_tables(file_storage)[0]
 
 
+def _sheet_rows(ws, max_blank=300):
+    """The rows of a sheet up to its last filled row: a working sheet whose 'used range' runs to the millionth row is cut after a long run of empty rows."""
+    rows, blank = [], 0
+    for row in ws.iter_rows(values_only=True):
+        r = ["" if v is None else v for v in row]
+        if any(v != "" for v in r):
+            rows.append(r)
+            blank = 0
+        else:
+            blank += 1
+            if blank > max_blank:
+                break
+            rows.append(r)
+    while rows and not any(v != "" for v in rows[-1]):
+        rows.pop()
+    return rows
+
+
+def read_named_tables(file_storage):
+    """[(sheet name, rows)] of an Excel file: used by the imports that need more than one tab (e.g. the Bank Islami working sheet)."""
+    name = (file_storage.filename or "").lower()
+    raw = file_storage.read()
+    if name.endswith((".xlsx", ".xlsm")):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
+        named = [(ws.title, _sheet_rows(ws)) for ws in wb.worksheets]
+        from . import cocheck
+        cocheck.check(wb.properties.title, named[0][1] if named else [])
+        return named
+    if name.endswith(".ods"):
+        from .ods import read_ods
+        return [(f"Sheet{n + 1}", t) for n, t in enumerate(read_ods(raw))]
+    raise ValueError("This import needs the Excel working sheet (.xlsx) with all its tabs.")
+
+
 def read_tables(file_storage):
     """Every sheet of an Excel file (or the one table of a CSV), each as a list of rows: the importer uses the first sheet that has the right headings."""
     name = (file_storage.filename or "").lower()
@@ -34,7 +70,7 @@ def read_tables(file_storage):
     if name.endswith((".xlsx", ".xlsm")):
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
-        tables = [[["" if v is None else v for v in row] for row in ws.iter_rows(values_only=True)] for ws in wb.worksheets]
+        tables = [_sheet_rows(ws) for ws in wb.worksheets]
         from . import cocheck
         cocheck.check(wb.properties.title, tables[0] if tables else [])
         return tables
@@ -332,6 +368,87 @@ def parse_old_bills(rows):
     return sorted(out.values(), key=lambda d: d["number"])
 
 
+def parse_bipl_combine(named):
+    """The Bank Islami working sheet. Tab COMBINE BILLING: one row per item (DENO = quantity, NAME OF ITEMS, UNIT, PRICE without tax, COST CODE = our item code, DC NO#,
+    INVOICE#, Requisition, PONO, Deliver-To, branch COST CODE, person, contact). The date of each bill is the date of its DC (tab FROM DC) and the branch address comes from
+    the tab Address (by branch code). Returns one dict per invoice number, in the shape of parse_old_bills."""
+    comb = next((rows for n, rows in named if n.strip().upper() == "COMBINE BILLING"), None)
+    if comb is None:
+        raise ValueError("The tab COMBINE BILLING was not found in this file.")
+    hdr = None
+    for n, row in enumerate(comb[:80]):
+        cells = [norm(c) for c in row]
+        if "deno" in cells and any(c.startswith("invoice") for c in cells) and "name of items" in cells:
+            hdr = (n, cells)
+            break
+    if not hdr:
+        raise ValueError("The tab COMBINE BILLING needs the columns DENO, NAME OF ITEMS, PRICE and INVOICE#.")
+    h, cells = hdr
+    c_qty, c_item, c_unit = cells.index("deno"), cells.index("name of items"), col(cells, "unit")
+    c_price = next(k for k, c in enumerate(cells) if c == "price")
+    c_dc = next((k for k, c in enumerate(cells) if c.startswith("dc")), None)
+    c_inv = next(k for k, c in enumerate(cells) if c.startswith("invoice"))
+    c_req, c_po, c_loc = col(cells, "requisition"), col(cells, "pono"), col(cells, "deliver")
+    cc_cols = [k for k, c in enumerate(cells) if c == "cost code"]
+    c_code, c_bcode = (cc_cols[0], cc_cols[1]) if len(cc_cols) > 1 else (None, cc_cols[0] if cc_cols else None)
+    c_person, c_phone = (c_bcode + 1, c_bcode + 2) if c_bcode is not None else (None, None)
+    customer = ""
+    for row in comb[:h]:
+        for v in row:
+            if isinstance(v, str) and v.strip().upper().startswith("M/S "):
+                customer = v.strip()[4:].strip()
+    # the date of every DC (tab FROM DC): the latest date on its lines
+    dc_date = {}
+    fd = next((rows for n, rows in named if n.strip().upper() == "FROM DC"), [])
+    fh = next((n for n, row in enumerate(fd[:80]) if "deno" in [norm(c) for c in row] and any(norm(c).startswith("dc no") for c in row)), None)
+    if fh is not None:
+        fc = [norm(c) for c in fd[fh]]
+        k_dc, k_date = next(k for k, c in enumerate(fc) if c.startswith("dc no")), col(fc, "date")
+        for row in fd[fh + 1:]:
+            no, dt = cell(row, k_dc), to_date(cell(row, k_date)) if k_date is not None else None
+            if isinstance(no, (int, float)) and no and dt:
+                dc_date[int(no)] = max(dc_date.get(int(no), ""), dt)
+    # branch addresses (tab Address): by branch code
+    addr = {}
+    ad = next((rows for n, rows in named if n.strip().upper() == "ADDRESS"), [])
+    ah = next((n for n, row in enumerate(ad[:20]) if any(norm(c) == "branch code" for c in row)), None)
+    if ah is not None:
+        ac = [norm(c) for c in ad[ah]]
+        k_code, k_name, k_addr = col(ac, "branch code"), col(ac, "branch name"), col(ac, "branch address")
+        for row in ad[ah + 1:]:
+            code = str(cell(row, k_code) if cell(row, k_code) not in (None, "") else "").strip()
+            code = code[:-2] if code.endswith(".0") else code
+            if code:
+                addr[code.lstrip("0")] = (str(cell(row, k_name) or "").strip(), " ".join(str(cell(row, k_addr) or "").split()))
+    out = {}
+    for row in comb[h + 1:]:
+        qty, price, inv = cell(row, c_qty), cell(row, c_price), cell(row, c_inv)
+        name = " ".join(str(cell(row, c_item) or "").split())
+        if not isinstance(qty, (int, float)) or not isinstance(price, (int, float)) or not isinstance(inv, (int, float)) or not name or not qty or int(inv) < 1:
+            continue
+        d = out.setdefault(int(inv), {"number": int(inv), "dc": "", "date": "", "req": "", "po": "", "loc": "", "cc": "", "customer": customer, "lines": [], "person": "", "phone": "",
+                                      "branch": "", "address": "", "date_from_dc": False})
+        dcv = cell(row, c_dc) if c_dc is not None else None
+        if isinstance(dcv, (int, float)) and dcv and not d["dc"]:
+            d["dc"] = str(int(dcv))
+        for key, c_ in (("req", c_req), ("po", c_po), ("loc", c_loc), ("cc", c_bcode), ("person", c_person), ("phone", c_phone)):
+            v = cell(row, c_) if c_ is not None else None
+            v = str(int(v)) if isinstance(v, float) and v == int(v) else v
+            if v not in ("", None, "-", 0, "0") and not d[key]:
+                d[key] = " ".join(str(v).split())
+        code = cell(row, c_code) if c_code is not None else ""
+        d["lines"].append({"desc": name, "unit": str(cell(row, c_unit) or "").strip(), "qty": float(qty), "excl": float(price), "incl": round(float(price) * 1.18, 6),
+                           "code": " ".join(str(code or "").upper().split())})
+    for d in out.values():
+        d["total_incl"] = round(sum(l["qty"] * l["excl"] for l in d["lines"]) * 1.18, 2)
+        if d["dc"].isdigit() and int(d["dc"]) in dc_date:
+            d["date"], d["date_from_dc"] = dc_date[int(d["dc"])], True
+        nm, ad_ = addr.get(d["cc"].lstrip("0"), ("", ""))
+        d["branch"], d["address"] = nm or d["loc"], ad_
+        d["deliver_to"] = "\n".join(p for p in (d["branch"], ad_) if p)
+    return sorted(out.values(), key=lambda d: d["number"])
+
+
 def _unpaid_set(text):
     """'1141-1146, 1150' -> {1141, ..., 1146, 1150}"""
     s = set()
@@ -345,6 +462,7 @@ def _unpaid_set(text):
 
 
 PARSERS = {"customers": parse_customers, "items": parse_items, "open_invoices": parse_open_invoices, "old_bills": parse_old_bills}
+NAMED_PARSERS = {"bipl_bills": parse_bipl_combine}          # imports that read several tabs of the file
 
 
 # ---- importing ------------------------------------------------------------------------------
@@ -462,7 +580,8 @@ def do_import(kind, rows, opts):
                     x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
                          ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cu_id, item_id, r["price"], now()))
                     stats["updated"] += 1 if existing and not co_id else 0
-    elif kind == "old_bills":
+    elif kind in ("old_bills", "bipl_bills"):
+        bipl = kind == "bipl_bills"                    # the Bank Islami working sheet: every bill is unpaid, not yet billed; the summary is made in the ERP afterwards
         from .companies import customer_company, next_invoice_number
         from .db import pct_rnd, to_rate
         from .lines import compute
@@ -470,6 +589,8 @@ def do_import(kind, rows, opts):
         if not cust:
             name = rows[0].get("customer") or "MEEZAN BANK LIMITED"
             found = q("SELECT id FROM customers WHERE name LIKE ? COLLATE NOCASE ORDER BY active DESC, id LIMIT 2", (f"%{name.split()[0]}%",))
+            if bipl and len(found) != 1:
+                found = q("SELECT id FROM customers WHERE UPPER(name) LIKE '%ISLAMI%' ORDER BY active DESC, id LIMIT 2")
             if len(found) == 1:
                 cust = found[0]["id"]
             else:
@@ -477,7 +598,7 @@ def do_import(kind, rows, opts):
                 stats["customers_created"] += created
         co = customer_company(cust)
         rate_c = q("SELECT rep_id, terms_days FROM customers WHERE id = ?", (cust,), one=True)
-        unpaid = _unpaid_set(opts.get("unpaid"))
+        unpaid = {r["number"] for r in rows} if bipl else _unpaid_set(opts.get("unpaid"))
         d_paid, d_unpaid = opts.get("bill_date") or "2026-10-31", opts.get("unpaid_date") or opts.get("bill_date") or "2026-11-03"
         paid_ids = []
         if opts.get("resync"):              # an earlier import of these bills is thrown away and loaded again, so paid / unpaid is exactly as in this file
@@ -525,8 +646,13 @@ def do_import(kind, rows, opts):
                 continue
             lines = []
             for n, l in enumerate(r["lines"], start=1):
-                lines.append({"description": l["desc"], "unit": l["unit"], "ctn_qty": "", "code": "", "item_id": None, "qty": l["qty"], "rate": to_rate(f"{l['incl'] / 1.18:.4f}"),
-                              "percent": None, "kind": "item", "sort": n})
+                it_ = None
+                if bipl and l.get("code"):                   # our item code (COST CODE column): the line is linked to the ERP item, so the DC name / reports find it
+                    it_ = q("SELECT id, code FROM items WHERE UPPER(TRIM(code)) = ? ORDER BY active DESC, id LIMIT 1", (l["code"],), one=True)
+                    if not it_:
+                        stats["notes"].append(f"Invoice {r['number']}: item code {l['code']} is not in the item list (line kept as typed in the file).") if len(stats["notes"]) < 12 else None
+                lines.append({"description": l["desc"], "unit": l["unit"], "ctn_qty": "", "code": it_["code"] if it_ else "", "item_id": it_["id"] if it_ else None, "qty": l["qty"],
+                              "rate": to_rate(f"{l['excl']:.4f}") if bipl else to_rate(f"{l['incl'] / 1.18:.4f}"), "percent": None, "kind": "item", "sort": n})
             subtotal = compute(lines)
             tax = pct_rnd(subtotal, 18.0)
             target = int(round(r["total_incl"] * 100))
@@ -534,7 +660,7 @@ def do_import(kind, rows, opts):
                 tax = target - subtotal
             total = subtotal + tax
             is_unpaid = r["number"] in unpaid
-            day = r["date"] or (d_unpaid if is_unpaid else d_paid)
+            day = r["date"] or ((opts.get("bill_date") or today()) if bipl else (d_unpaid if is_unpaid else d_paid))
             iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, tax_rate, subtotal, discount, tax, total, ref_no, po_no, deliver_to, contact_person,
                        created_by, created_at, company_id, delivered_on, delivered_by, billed_on, billed_by, submitted_on, submitted_by)
                        VALUES (?,?,?,?,?,?,18,?,0,?,?,?,?,?,'',?,?,?,?,?,?,?,?,?)""",
@@ -542,7 +668,15 @@ def do_import(kind, rows, opts):
                      subtotal, tax, total, r["req"], r["po"], r["loc"], g.user["id"], now(), co, day, "Imported", day, "Imported", day, "Imported"))
             for l in lines:
                 x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent, amount, kind, sort)
-                     VALUES (?,NULL,'',?,?,'',?,?,NULL,?,'item',?)""", (iid, l["description"], l["unit"], l["qty"], l["rate"], l["amount"], l["sort"]))
+                     VALUES (?,?,?,?,?,'',?,?,NULL,?,'item',?)""", (iid, l["item_id"], l["code"], l["description"], l["unit"], l["qty"], l["rate"], l["amount"], l["sort"]))
+            if bipl:
+                br = q("SELECT id FROM customer_branches WHERE customer_id = ? AND LTRIM(code, '0') = ? ORDER BY id LIMIT 1", (cust, r["cc"].lstrip("0")), one=True) if r["cc"] else None
+                deliv = opts.get("delivered", True)
+                x("""UPDATE invoices SET branch_code = ?, branch_id = ?, deliver_to = ?, contact_person = ?, contact_phone = ?, due_date = ?,
+                     delivered_on = ?, delivered_by = ?, billed_on = '', billed_by = '', submitted_on = '', submitted_by = '' WHERE id = ?""",
+                  (r["cc"], br["id"] if br else None, r.get("deliver_to") or r["loc"], r.get("person") or "", r.get("phone") or "",
+                   (date.fromisoformat(day) + timedelta(days=rate_c["terms_days"] or 0)).isoformat() if day else day,
+                   day if deliv else "", "Imported" if deliv else "", iid))
             stats["added"] += 1
             if not is_unpaid:
                 paid_ids.append((iid, total))
@@ -639,7 +773,9 @@ def index():
             return redirect(url_for("importer.index"))
         try:
             rows, err = [], None
-            for table in read_tables(f):                         # the first sheet that has the right headings (the price list is often not the first tab)
+            if kind in NAMED_PARSERS:
+                rows = NAMED_PARSERS[kind](read_named_tables(f))
+            for table in ([] if kind in NAMED_PARSERS else read_tables(f)):                         # the first sheet that has the right headings (the price list is often not the first tab)
                 try:
                     rows = PARSERS[kind](table)
                 except ValueError as e:
@@ -662,6 +798,7 @@ def index():
                 "cutover": request.form.get("cutover") or date.today().isoformat(),
                 "force_customer": request.form.get("force_customer", type=int) or None,
                 "company_id": request.form.get("company_id", type=int) or None, "price_customer": request.form.get("price_customer", type=int) or None,
+                "delivered": bool(request.form.get("delivered")) if kind == "bipl_bills" else True,
                 "unpaid": request.form.get("unpaid", ""), "bill_date": request.form.get("bill_date") or "", "unpaid_date": request.form.get("unpaid_date") or "",
                 "pay_date": request.form.get("pay_date") or "",
                 "remove": request.form.get("remove", ""), "remove_extra": bool(request.form.get("remove_extra")), "resync": bool(request.form.get("resync"))}
@@ -669,7 +806,7 @@ def index():
         json.dump({"kind": kind, "rows": rows, "opts": opts}, open(_stash_path(token), "w"))
         total = sum(r.get("open", r.get("balance", 0)) or 0 for r in rows)
         return render_template("import.html", kinds=KINDS_, preview=rows[:400], count=len(rows), kind=kind, token=token,
-                               total=total, opts=opts, unpaid_ids=_unpaid_set(opts.get("unpaid")) if kind == "old_bills" else set(), rows_all=rows)
+                               total=total, opts=opts, unpaid_ids=({r["number"] for r in rows} if kind == "bipl_bills" else _unpaid_set(opts.get("unpaid"))) if kind in ("old_bills", "bipl_bills") else set(), rows_all=rows)
     counts = {k: q(f"SELECT COUNT(*) AS n FROM {t}", one=True)["n"] for k, t in
               (("customers", "customers"), ("items", "items"), ("invoices", "invoices"))}
     return render_template("import.html", kinds=KINDS_, preview=None, counts=counts, pre=request.args.get("kind", ""), comps=q("SELECT id, name FROM companies WHERE active = 1 ORDER BY sort, id"),
