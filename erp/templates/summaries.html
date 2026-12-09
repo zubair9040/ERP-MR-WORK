@@ -10,7 +10,7 @@
 <p><a class="btn light small" href="{{ url_for('sales.summaries_export') }}">{{ icon('excel', 14) }} Export this list to Excel</a></p>
 <div class="tablewrap"><table>
 <tr><th>Summary no</th><th>Date</th><th>Company</th><th class="n">Invoices</th><th>Invoice numbers</th><th class="n">Total</th><th>Sales tax invoice</th><th></th></tr>
-{% for s in rows %}<tr><td><b>{{ s.number }}</b></td><td>{{ s.date|d }}</td><td>{{ s.cocode }}</td><td class="n">{{ s.n }}</td><td>{{ s.nums }}{% if s.n > 6 %} <span class="muted">… +{{ s.n - 6 }}</span>{% endif %}</td>
+{% for s in rows %}<tr><td><a href="{{ url_for('sales.summary_view', sid=s.id) }}" title="Open: see its invoices, edit them or take one out"><b>{{ s.number }}</b></a></td><td>{{ s.date|d }}</td><td>{{ s.cocode }}</td><td class="n">{{ s.n }}</td><td>{{ s.nums }}{% if s.n > 6 %} <span class="muted">… +{{ s.n - 6 }}</span>{% endif %}</td>
   <td class="n">{{ (s.total or 0)|money }}</td><td>{{ s.gst_no or '' }}</td>
   <td><a href="{{ url_for('sales.summary_excel', sid=s.id) }}" title="This summary's invoices and item summary in Excel">Excel</a> {% if can('invoices.edit') %}<form method="post" action="{{ url_for('sales.summary_cancel', sid=s.id) }}" class="inl" onsubmit="return confirm('Undo summary {{ s.number }}? Its invoices become free again{{ ' and the sales tax invoice ' ~ s.gst_no ~ ' is voided' if s.gst_no }}.')">{{ csrf_field() }}<button class="btn light small">Undo</button></form>{% endif %}</td></tr>
 {% else %}<tr><td colspan="8" class="muted">No summaries made from the Invoices tab yet.</td></tr>{% endfor %}

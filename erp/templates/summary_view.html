@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Summary {{ s.number }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('sales.summaries') }}">← Summaries</a></p>
+<div class="card">
+  <h3>Summary {{ s.number }} <span class="muted" style="font-weight:400">· {{ s.cocode }} · {{ s.date|d }}{% if s.gst_no %} · sales tax invoice {{ s.gst_no }}{% endif %}</span></h3>
+  <p class="muted">These are the invoices on this summary. Click an invoice number to change its price or items, then print the summary again: it keeps the same number.
+    <b>Take out</b> removes one invoice from the summary and marks it <b>bill not done</b> again, so it can go on another summary.</p>
+</div>
+<form method="post" id="selform" action="{{ url_for('sales.invoices_print') }}" target="_blank">{{ csrf_field() }}
+{% for r in rows %}<input type="hidden" name="inv" value="{{ r.id }}">{% endfor %}
+<p style="display:flex;gap:8px;flex-wrap:wrap">
+  {% for w, t in [('summary', 'Branch summary'), ('items', 'Item summary'), ('billpack', 'BILL PACK'), ('invoices', 'Invoices'), ('dcs', 'DCs')] %}
+  <button class="btn light small" name="what" value="{{ w }}" {{ 'disabled' if not rows }}>{{ icon('print', 14) }} Print {{ t }}</button>{% endfor %}
+  <a class="btn light small" href="{{ url_for('sales.summary_excel', sid=s.id) }}">{{ icon('excel', 14) }} Excel (branch, item summary, item wise)</a></p>
+</form>
+<div class="tablewrap"><table>
+<tr><th>Invoice no</th><th>Date</th><th>Customer</th><th>Branch</th><th>PO no</th><th>Bill status</th><th class="n">Total</th><th></th></tr>
+{% for r in rows %}{% set st = stage_of(r) %}<tr class="{{ 'voided' if r.void }}"><td><a href="{{ url_for('sales.invoice_form', iid=r.id) }}"><b>{{ r.number }}</b></a></td><td>{{ r.date|d }}</td><td>{{ r.customer }}</td>
+  <td>{{ r.bcode or '' }} {{ r.branch or '' }}</td><td>{{ r.po_no or '' }}</td><td>{{ ['Bill not done', 'Bill done', 'Submitted'][st] }}</td><td class="n">{{ r.total|money }}</td>
+  <td style="white-space:nowrap"><a class="btn light small" href="{{ url_for('sales.invoice_form', iid=r.id) }}">Edit</a>
+    {% if can('invoices.edit') %}<form method="post" action="{{ url_for('sales.summary_remove', sid=s.id, iid=r.id) }}" class="inl" onsubmit="return confirm('Take invoice {{ r.number }} out of summary {{ s.number }}? It becomes bill not done again.')">{{ csrf_field() }}<button class="btn small" style="background:#c0392b;color:#fff">Take out</button></form>{% endif %}</td></tr>
+{% else %}<tr><td colspan="8" class="muted">No invoices on this summary.</td></tr>{% endfor %}
+<tr class="total"><td colspan="6">{{ rows|length }} invoices</td><td class="n">{{ total|money }}</td><td></td></tr>
+</table></div>
+{% endblock %}

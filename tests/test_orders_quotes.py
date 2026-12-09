@@ -1,6 +1,17 @@
 import re
 
+import pytest
+
 from erp.db import q
+
+
+def _fixture(name):
+    """A real bank PO PDF kept in tests/fixtures (a folder called data/ is git-ignored, so the old copies never reached the repository). The test is skipped if the file is missing."""
+    import os
+    path = os.path.join(os.path.dirname(__file__), "fixtures", name)
+    if not os.path.exists(path):
+        pytest.skip(f"fixture {name} is not in tests/fixtures")
+    return open(path, "rb").read()
 
 
 def _client(app, user, pw):
@@ -1545,7 +1556,7 @@ def test_mr2_summary_start_and_slip_code(app):
 def test_islami_po_table_continues_on_next_page():
     import os
     from erp import poread
-    data = open(os.path.join(os.path.dirname(__file__), "data", "islami_two_page_po.pdf"), "rb").read()
+    data = _fixture("islami_two_page_po.pdf")
     r = poread.read_pdf(data)
     assert len(r["rows"]) == 12
     assert {x["req"] for x in r["rows"]} == {"PR-BI-03213"}
@@ -1644,7 +1655,7 @@ def test_po_matching_uses_only_the_customers_own_items(app):
 def test_alfalah_item_cut_by_page_break_keeps_its_req():
     import os
     from erp import poread
-    r = poread.read_pdf(open(os.path.join(os.path.dirname(__file__), "data", "alfalah_two_page_po.pdf"), "rb").read())
+    r = poread.read_pdf(_fixture("alfalah_two_page_po.pdf"))
     assert len(r["rows"]) == 5 and {x["req"] for x in r["rows"]} == {"336968"}
     assert sum(x["qty"] * x["price"] for x in r["rows"]) == 3861
 
@@ -1837,7 +1848,7 @@ def test_user_limited_to_a_company_still_sees_every_item_in_the_picker(app, monk
 
 def test_islami_item_cut_by_page_break_stays_in_one_request():
     from erp import poread
-    r = poread.read_pdf_islami(open("tests/data/islami_row_cut_by_page_po.pdf", "rb").read())
+    r = poread.read_pdf_islami(_fixture("islami_row_cut_by_page_po.pdf"))
     assert len(r["rows"]) == 16
     assert {x["req"] for x in r["rows"]} == {"PR-BI-03628"}              # one request = one invoice, not two
     assert sum(x["qty"] * x["price"] for x in r["rows"]) == 13811
@@ -1911,10 +1922,56 @@ def test_summaries_can_be_exported_to_excel(app):
         wb = openpyxl.load_workbook(io.BytesIO(c.get("/summaries/export").data))
         assert any(row[0] == 987377 for row in wb.worksheets[0].iter_rows(min_row=2, values_only=True))
         wb = openpyxl.load_workbook(io.BytesIO(c.get(f"/summaries/{sid}/excel").data))
-        assert wb.sheetnames == ["Summary", "Item summary"]
-        assert wb["Summary"]["A2"].value == inv["number"]
+        assert wb.sheetnames == ["Branch summary", "Item summary", "Item wise"]
+        assert wb["Branch summary"]["A2"].value == inv["number"]
     finally:
         with app.app_context():
             x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))
             x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
+            commit()
+
+
+def test_summary_opens_edit_take_out_and_undo_buttons(app):
+    import io, openpyxl
+    from erp.db import x, commit
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        invs = q("SELECT id, number, company_id FROM invoices WHERE void = 0 ORDER BY id LIMIT 2")
+        sid = x("INSERT INTO bill_summaries (company_id, number, date, created_at) VALUES (?, 987378, '2026-12-01', '2026-12-01')", (invs[0]["company_id"],))
+        for i in invs:
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sid, i["id"]))
+        x("UPDATE invoices SET billed_on = '2026-12-01', submitted_on = '2026-12-02', delivered_on = '2026-12-02' WHERE id = ?", (invs[0]["id"],))
+        commit()
+    try:
+        page = c.get(f"/summaries/{sid}").text
+        assert f"/invoices/{invs[0]['id']}" in page and "Take out" in page and f"/summaries/{sid}/remove/{invs[1]['id']}" in page
+        assert f"/summaries/{sid}" in c.get("/summaries").text
+        wb = openpyxl.load_workbook(io.BytesIO(c.get(f"/summaries/{sid}/excel").data))
+        assert wb.sheetnames == ["Branch summary", "Item summary", "Item wise"]
+        # undo one step of the bill status: submitted -> done -> not done
+        t = _tok(c, "/invoices")
+        c.post(f"/invoices/{invs[0]['id']}/billstage", data={"_csrf": t, "undo": "1"})
+        with app.app_context():
+            r = q("SELECT billed_on, submitted_on FROM invoices WHERE id = ?", (invs[0]["id"],), one=True)
+            assert r["billed_on"] and not r["submitted_on"]
+        c.post(f"/invoices/{invs[0]['id']}/billstage", data={"_csrf": t, "undo": "1"})
+        with app.app_context():
+            assert not q("SELECT billed_on FROM invoices WHERE id = ?", (invs[0]["id"],), one=True)["billed_on"]
+        # delivered: one click undoes
+        assert "Click once to undo" in c.get("/invoices").text
+        # take one invoice out: it is free and bill not done
+        r = c.post(f"/summaries/{sid}/remove/{invs[1]['id']}", data={"_csrf": t})
+        assert r.status_code == 302
+        with app.app_context():
+            assert not q("SELECT 1 FROM bill_summary_invoices WHERE summary_id = ? AND invoice_id = ?", (sid, invs[1]["id"]), one=True)
+            assert q("SELECT 1 FROM bill_summary_invoices WHERE summary_id = ? AND invoice_id = ?", (sid, invs[0]["id"]), one=True)
+        # the last one out cancels the summary
+        c.post(f"/summaries/{sid}/remove/{invs[0]['id']}", data={"_csrf": t})
+        with app.app_context():
+            assert not q("SELECT 1 FROM bill_summaries WHERE id = ?", (sid,), one=True)
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
+            x("UPDATE invoices SET billed_on = '', submitted_on = '', delivered_on = '' WHERE id IN (?, ?)", (invs[0]["id"], invs[1]["id"]))
             commit()

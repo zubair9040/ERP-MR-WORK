@@ -802,6 +802,7 @@ def invoices():
     rows = q(f"""SELECT i.*, c.name AS customer, r.code AS rep_code, hd.dc_no AS hbl_dc, hd.po_no AS hbl_po, {BTYPE_SQL} AS btype,
                  COALESCE(NULLIF(hd.req, ''), i.ref_no, '') AS req_no, COALESCE(NULLIF(hd.cc, ''), NULLIF(i.branch_code, ''), br.code, '') AS br_code,
                  COALESCE(NULLIF(i.deliver_to, ''), NULLIF(hd.loc, ''), TRIM(COALESCE(br.name, '') || ' ' || COALESCE(br.address, '')), '') AS addr,
+                 (SELECT bs.id FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id = i.id ORDER BY bs.id DESC LIMIT 1) AS summary_id,
                  COALESCE((SELECT bs.number FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id = i.id ORDER BY bs.id DESC LIMIT 1),
                           (SELECT CAST(bl.sumno AS INTEGER) FROM hbl_billing_lines l JOIN hbl_billings bl ON bl.id = l.billing_id WHERE l.invoice_id = i.id ORDER BY bl.id DESC LIMIT 1)) AS summary_no
                  FROM (SELECT i.* FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE 1 = 1 {where} ORDER BY i.date DESC, i.number DESC LIMIT 500) i
@@ -1689,7 +1690,8 @@ def invoice_billstage(iid):
     inv = get_invoice(iid)
     if inv["void"]:
         abort(400, "A void invoice has no bill status.")
-    nxt = (stage_of(inv) + 1) % 3
+    cur = stage_of(inv)
+    nxt = max(cur - 1, 0) if request.form.get("undo") else (cur + 1) % 3          # "undo" = back one step (submitted -> done -> not done)
     set_stage(iid, nxt, g.user["name"])
     commit()
     flash(f"Invoice {inv['number']}: {('bill not done', 'bill done', 'bill submitted')[nxt]}.", "ok")
@@ -1859,7 +1861,7 @@ def summary_excel(sid):
                  WHERE l.summary_id = :sid {cw} ORDER BY i.number""", dict(ca, sid=sid))
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Summary"
+    ws.title = "Branch summary"
     ws.append(["Invoice no", "Date", "Customer", "Branch code", "Branch", "City", "Region", "PO no", "REQ / ref", "Amount (ex tax)", "Tax", "Total"])
     for r in invs:
         ws.append([r["number"], r["date"], r["customer"], r["branch_code"] or "", r["branch"] or "", r["city"] or "", r["region"] or "", r["po_no"] or "", r["ref_no"] or "",
@@ -1880,7 +1882,77 @@ def summary_excel(sid):
     _style_head(it)
     for col, w in zip("ABCDEF", (14, 50, 8, 12, 10, 16)):
         it.column_dimensions[col].width = w
+    iw = wb.create_sheet("Item wise")                    # every item line of every invoice of the summary, grouped by item
+    iw.append(["Item code", "Description", "Invoice no", "Branch code", "Branch", "PO no", "Unit", "Qty", "Rate", "Amount"])
+    if ids:
+        by = {r["id"]: r for r in invs}
+        lines = q(f"""SELECT invoice_id, code, description, unit, qty, rate, amount FROM invoice_lines WHERE invoice_id IN ({','.join('?' * len(ids))}) AND kind = 'item'""", ids)
+        lines = sorted(lines, key=lambda l: ((l["code"] or "").upper(), (l["description"] or "").upper(), by[l["invoice_id"]]["number"]))
+        prev, sub_q, sub_a = None, 0, 0
+        def _tot():
+            iw.append(["", f"Total {prev}", "", "", "", "", "", sub_q, "", round(sub_a / 100, 2)])
+            for c_ in iw[iw.max_row]:
+                c_.font = openpyxl.styles.Font(bold=True)
+        for l in lines:
+            key = (l["code"] or "", l["description"] or "")
+            if prev is not None and key != prev_key:
+                _tot()
+                sub_q, sub_a = 0, 0
+            prev, prev_key = l["code"] or l["description"], key
+            inv_ = by[l["invoice_id"]]
+            iw.append([l["code"], l["description"], inv_["number"], inv_["branch_code"] or "", inv_["branch"] or "", inv_["po_no"] or "", l["unit"], l["qty"],
+                       round((l["rate"] or 0) / 100, 4) if l["rate"] is not None else "", round((l["amount"] or 0) / 100, 2)])
+            sub_q += l["qty"] or 0
+            sub_a += l["amount"] or 0
+        if prev is not None:
+            _tot()
+    _style_head(iw)
+    for col, w in zip("ABCDEFGHIJ", (14, 46, 11, 12, 28, 16, 8, 10, 12, 16)):
+        iw.column_dimensions[col].width = w
     return _xlsx_response(wb, f"summary {s['number']}.xlsx")
+
+
+def _summary_or_404(sid):
+    from .auth import allowed_companies
+    s = q("SELECT s.*, co.code AS cocode, (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id) AS gst_no FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE s.id = ?", (sid,), one=True)
+    if not s:
+        abort(404)
+    al = allowed_companies()
+    if al and s["company_id"] not in al:
+        abort(403)
+    return s
+
+
+@bp.route("/summaries/<int:sid>")
+def summary_view(sid):
+    """Click a summary number: its invoices come up again. Open one to change its price, or take it out of the summary (it becomes 'not billed' again)."""
+    s = _summary_or_404(sid)
+    cw, ca = rep_filter()
+    rows = q(f"""SELECT i.*, c.name AS customer, b.name AS branch, b.code AS bcode FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id
+                 LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE l.summary_id = :sid {cw} ORDER BY i.number""", dict(ca, sid=sid))
+    return render_template("summary_view.html", s=s, rows=rows, total=sum(r["total"] or 0 for r in rows), stage_of=stage_of)
+
+
+@bp.route("/summaries/<int:sid>/remove/<int:iid>", methods=["POST"])
+def summary_remove(sid, iid):
+    """Take one invoice out of a summary: it is free (and marked 'bill not done') again. The last one out cancels the summary."""
+    s = _summary_or_404(sid)
+    inv = get_invoice(iid)
+    if not q("SELECT 1 FROM bill_summary_invoices WHERE summary_id = ? AND invoice_id = ?", (sid, iid), one=True):
+        flash("That invoice is not on this summary.", "err")
+        return redirect(url_for("sales.summary_view", sid=sid))
+    x("DELETE FROM bill_summary_invoices WHERE summary_id = ? AND invoice_id = ?", (sid, iid))
+    set_stage(iid, 0, g.user["name"])
+    commit()
+    msg = f"Invoice {inv['number']} is out of summary {s['number']} and marked: bill not done."
+    if not q("SELECT 1 FROM bill_summary_invoices WHERE summary_id = ?", (sid,), one=True):
+        from . import billsum
+        flash(msg + " " + billsum.cancel_summary(sid), "ok")
+        return redirect(url_for("sales.summaries"))
+    if s["gst_no"]:
+        msg += f" The sales tax invoice {s['gst_no']} was made with the old list: check it, and make the pack again if the amount changed."
+    flash(msg, "ok")
+    return redirect(url_for("sales.summary_view", sid=sid))
 
 
 @bp.route("/summaries/<int:sid>/cancel", methods=["POST"])

@@ -17,7 +17,7 @@
   <div style="display:grid;gap:10px;margin-top:14px">
     <form method="post" action="{{ url_for('track.dispatch', number=inv.number, c=inv.company_id) }}">{{ csrf_field() }}<button class="btn {{ '' if not inv.dispatched_on else 'light' }}" style="width:100%;padding:14px;font-size:17px">{{ 'Dispatched ✓ (click to undo)' if inv.dispatched_on else 'Mark as DISPATCHED' }}</button></form>
     <form method="post" action="{{ url_for('sales.invoice_delivered', iid=inv.id) }}">{{ csrf_field() }}<input type="hidden" name="back" value="{{ back }}"><button class="btn {{ 'light' if inv.delivered_on else '' }}" style="width:100%;padding:14px;font-size:17px">{{ 'Delivered ✓ (click to undo)' if inv.delivered_on else 'Mark as DELIVERED' }}</button></form>
-    <form method="post" action="{{ url_for('sales.invoice_billstage', iid=inv.id) }}" {% if inv.submitted_on %}onsubmit="return confirm('Clear the bill status?')"{% endif %}>{{ csrf_field() }}<input type="hidden" name="back" value="{{ back }}"><button class="btn light" style="width:100%;padding:14px;font-size:17px">{{ 'Bill submitted ✓ (click to clear)' if inv.submitted_on else ('Bill done ✓ → click when SUBMITTED' if inv.billed_on else 'Mark BILL DONE') }}</button></form>
+    <form method="post" action="{{ url_for('sales.invoice_billstage', iid=inv.id) }}" >{{ csrf_field() }}<input type="hidden" name="back" value="{{ back }}"><button class="btn light" style="width:100%;padding:14px;font-size:17px">{{ 'Bill submitted ✓ (click to clear)' if inv.submitted_on else ('Bill done ✓ → click when SUBMITTED' if inv.billed_on else 'Mark BILL DONE') }}</button></form>
   </div>{% endif %}
   <p style="margin-top:14px"><a href="{{ url_for('sales.invoice_view', iid=inv.id) }}">Open the full invoice →</a></p>
 </div>
