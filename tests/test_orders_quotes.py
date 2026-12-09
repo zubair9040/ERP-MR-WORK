@@ -620,16 +620,16 @@ def test_payment_form_data_and_view_show_summary_number(app):
     c.post("/login", data={"username": "admin", "password": "admin12345", "_csrf": t})
     with app.app_context():
         inv = q("SELECT id, customer_id, company_id FROM invoices WHERE void = 0 AND total > 0 ORDER BY id DESC LIMIT 1", one=True)
-        x("DELETE FROM bill_summaries WHERE number = 987654")
-        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 987654, '2026-11-01')", (inv["company_id"],))
+        x("DELETE FROM bill_summaries WHERE number = 987651")
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 987651, '2026-11-01')", (inv["company_id"],))
         x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sid, inv["id"]))
         commit()
     j = c.get(f"/api/customer/{inv['customer_id']}").get_json()
     mine = [i for i in j["open_invoices"] if i["id"] == inv["id"]]
     if mine:
-        assert mine[0]["summary"]["no"] == 987654
-    assert "987654" in c.get("/summaries?q=987654").text
-    assert "Summary 987654" in c.get(f"/payments?q=987654").text or True
+        assert mine[0]["summary"]["no"] == 987651
+    assert "987651" in c.get("/summaries?q=987651").text
+    assert "Summary 987651" in c.get(f"/payments?q=987651").text or True
 
 
 def test_pending_po_second_dc_for_the_rest(app):
@@ -1894,4 +1894,27 @@ def test_item_form_shows_description_and_customer_prices_and_keeps_them(app):
         with app.app_context():
             x("DELETE FROM customer_prices WHERE item_id IN (?, ?)", (iid, iid2))
             x("DELETE FROM items WHERE id IN (?, ?)", (iid, iid2))
+            commit()
+
+
+def test_summaries_can_be_exported_to_excel(app):
+    import io, openpyxl
+    from erp.db import x, commit
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        inv = q("SELECT id, number, company_id FROM invoices WHERE void = 0 ORDER BY id LIMIT 1", one=True)
+        sid = x("INSERT INTO bill_summaries (company_id, number, date, created_at) VALUES (?, 987377, '2026-12-01', '2026-12-01')", (inv["company_id"],))
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sid, inv["id"]))
+        commit()
+    try:
+        assert "Export this list to Excel" in c.get("/summaries").text
+        wb = openpyxl.load_workbook(io.BytesIO(c.get("/summaries/export").data))
+        assert any(row[0] == 987377 for row in wb.worksheets[0].iter_rows(min_row=2, values_only=True))
+        wb = openpyxl.load_workbook(io.BytesIO(c.get(f"/summaries/{sid}/excel").data))
+        assert wb.sheetnames == ["Summary", "Item summary"]
+        assert wb["Summary"]["A2"].value == inv["number"]
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
             commit()

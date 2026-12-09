@@ -1807,6 +1807,82 @@ def summaries():
     return render_template("summaries.html", rows=rows, hbl=hbl)
 
 
+def _xlsx_response(wb, name):
+    buf = io.BytesIO()
+    wb.save(buf)
+    return send_file(io.BytesIO(buf.getvalue()), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name=name)
+
+
+def _style_head(ws, row=1):
+    from openpyxl.styles import Font, PatternFill
+    for c in ws[row]:
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
+    ws.freeze_panes = ws.cell(row=row + 1, column=1)
+
+
+@bp.route("/summaries/export")
+def summaries_export():
+    """The list of summaries (number, date, company, invoices, total, sales tax invoice) in Excel."""
+    import openpyxl
+    from .auth import co_in
+    cw, ca = co_in("s.company_id")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Summaries"
+    ws.append(["Summary no", "Date", "Company", "Invoices", "Invoice numbers", "Total", "Sales tax invoice"])
+    for s in q(f"""SELECT s.id, s.number, s.date, co.code AS cocode, (SELECT COUNT(*) FROM bill_summary_invoices l WHERE l.summary_id = s.id) AS n,
+                     (SELECT group_concat(number, ', ') FROM (SELECT i.number FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id ORDER BY i.number)) AS nums,
+                     (SELECT SUM(i.total) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id) AS total,
+                     (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id) AS gst_no
+                   FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE 1 = 1 {cw} ORDER BY s.number DESC""", ca):
+        ws.append([s["number"], s["date"], s["cocode"], s["n"], s["nums"], round((s["total"] or 0) / 100, 2), s["gst_no"] or ""])
+    _style_head(ws)
+    for col, w in zip("ABCDEFG", (12, 12, 10, 10, 60, 16, 18)):
+        ws.column_dimensions[col].width = w
+    return _xlsx_response(wb, f"summaries {today()}.xlsx")
+
+
+@bp.route("/summaries/<int:sid>/excel")
+def summary_excel(sid):
+    """One summary in Excel: sheet 1 = one row per invoice (branch, DC, PO, amounts), sheet 2 = the item summary (every item added up)."""
+    import openpyxl
+    from .auth import allowed_companies
+    s = q("SELECT * FROM bill_summaries WHERE id = ?", (sid,), one=True)
+    if not s:
+        abort(404)
+    al = allowed_companies()
+    if al and s["company_id"] not in al:
+        abort(403)
+    cw, ca = rep_filter()
+    invs = q(f"""SELECT i.id, i.number, i.date, i.po_no, i.ref_no, i.subtotal, i.tax, i.total, i.branch_code, c.name AS customer, b.name AS branch, b.city, b.region
+                 FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id LEFT JOIN customer_branches b ON b.id = i.branch_id
+                 WHERE l.summary_id = :sid {cw} ORDER BY i.number""", dict(ca, sid=sid))
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Summary"
+    ws.append(["Invoice no", "Date", "Customer", "Branch code", "Branch", "City", "Region", "PO no", "REQ / ref", "Amount (ex tax)", "Tax", "Total"])
+    for r in invs:
+        ws.append([r["number"], r["date"], r["customer"], r["branch_code"] or "", r["branch"] or "", r["city"] or "", r["region"] or "", r["po_no"] or "", r["ref_no"] or "",
+                   round((r["subtotal"] or 0) / 100, 2), round((r["tax"] or 0) / 100, 2), round((r["total"] or 0) / 100, 2)])
+    ws.append([])
+    ws.append(["TOTAL", "", "", "", "", "", "", "", "", sum(round((r["subtotal"] or 0) / 100, 2) for r in invs), sum(round((r["tax"] or 0) / 100, 2) for r in invs),
+               sum(round((r["total"] or 0) / 100, 2) for r in invs)])
+    _style_head(ws)
+    for col, w in zip("ABCDEFGHIJKL", (11, 12, 30, 12, 28, 14, 14, 16, 16, 16, 12, 16)):
+        ws.column_dimensions[col].width = w
+    it = wb.create_sheet("Item summary")
+    it.append(["Item code", "Description", "Unit", "Rate", "Qty", "Amount"])
+    ids = [r["id"] for r in invs]
+    if ids:
+        for l in q(f"""SELECT code, description, unit, rate, SUM(qty) AS qty, SUM(amount) AS amount FROM invoice_lines WHERE invoice_id IN ({','.join('?' * len(ids))}) AND kind = 'item'
+                       GROUP BY code, description, unit, rate ORDER BY code, description""", ids):
+            it.append([l["code"], l["description"], l["unit"], round((l["rate"] or 0) / 100, 4) if l["rate"] is not None else "", l["qty"], round((l["amount"] or 0) / 100, 2)])
+    _style_head(it)
+    for col, w in zip("ABCDEF", (14, 50, 8, 12, 10, 16)):
+        it.column_dimensions[col].width = w
+    return _xlsx_response(wb, f"summary {s['number']}.xlsx")
+
+
 @bp.route("/summaries/<int:sid>/cancel", methods=["POST"])
 def summary_cancel(sid):
     from . import billsum
