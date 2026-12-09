@@ -518,28 +518,9 @@ def merged_items(items):
 
 
 def summary_pages(doc, items, title_no=""):
-    typed = any(d.get("btype") for d in items)                      # Bank Alfalah style: Conventional / Islamic are shown as separate groups (no TYPE column)
-    if typed:
-        items = sorted(items, key=lambda d: (d.get("btype") or "", d["inv"]["date"], d["inv"]["number"]))
-    rows, bold = [], set()
-    n = 0
-    groups = []
-    for d in items:
-        if not groups or groups[-1][0] != ((d.get("btype") or "") if typed else ""):
-            groups.append([(d.get("btype") or "") if typed else "", []])
-        groups[-1][1].append(d)
-    for kind, ds in groups:
-        if typed:
-            bold.add(len(rows))
-            rows.append(["", "", "", "", "", "", (kind or "OTHER").upper(), "", "", "", ""])
-        for d in ds:
-            n += 1
-            inv = d["inv"]
-            rows.append([n, d["cc"], d["dc"], inv["number"], d["req"], d["po"], d["loc"] or inv["cname"], money(d["nontax"]), money(inv["subtotal"]), money(inv["tax"]), money(inv["total"])])
-        if typed:
-            bold.add(len(rows))
-            rows.append(["", "", "", "", "", "", "TOTAL " + (kind or "OTHER").upper(), money(sum(d["nontax"] for d in ds)), money(sum(d["inv"]["subtotal"] for d in ds)),
-                         money(sum(d["inv"]["tax"] for d in ds)), money(sum(d["inv"]["total"] for d in ds))])
+    rows = [[n, d["cc"], d["dc"], d["inv"]["number"], d["req"], d["po"], d["loc"] or d["inv"]["cname"], money(d["nontax"]), money(d["inv"]["subtotal"]), money(d["inv"]["tax"]), money(d["inv"]["total"])]
+            for n, d in enumerate(items, 1)]
+    bold = set()
     g = [sum(d["inv"]["subtotal"] for d in items), sum(d["inv"]["tax"] for d in items), sum(d["inv"]["total"] for d in items), sum(d["nontax"] for d in items)]
     widths = [4, 6, 6.5, 8, 7, 10, 24, 9, 9, 8.5, 9.5]
     head = ["SR.\nNO.", "BR. /\nCOST\nCODE", "DC NO.", "INVOICE\nNO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED\nAMOUNT", "AMOUNT\nWITHOUT\nGST", "GST\nAMOUNT", "NET\nAMOUNT"]

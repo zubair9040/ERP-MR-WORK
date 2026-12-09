@@ -1884,7 +1884,6 @@ def _summaries_workbook(sids):
         s = _summary_or_404(sid)
         ids = [r["invoice_id"] for r in q(f"SELECT l.invoice_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = :sid {cw}", dict(ca, sid=sid))]
         per.append((s, batchpdf.collect(ids) if ids else []))
-    typed = any(d.get("btype") for _, its in per for d in its)
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Branch summary"
@@ -1906,31 +1905,13 @@ def _summaries_workbook(sids):
     head(ws, ["SR. NO.", "BR. / COST CODE", "DC NO.", "INVOICE NO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED AMOUNT", "AMOUNT WITHOUT GST", "GST AMOUNT", "NET AMOUNT",
               "SUMMARY NO"], [7, 12, 10, 12, 12, 16, 40, 14, 16, 13, 14, 12])
     for s, items in per:
-        if typed:                                          # Conventional / Islamic: grouped, each group with its own total (no TYPE column)
-            items = sorted(items, key=lambda d: (d.get("btype") or "", d["inv"]["date"], d["inv"]["number"]))
-        groups = []
-        for d in items:
-            k = (d.get("btype") or "") if typed else ""
-            if not groups or groups[-1][0] != k:
-                groups.append([k, []])
-            groups[-1][1].append(d)
-        n = 0
-        for kind, ds in groups:
-            if typed:
-                ws.append(["", "", "", "", "", "", (kind or "OTHER").upper(), "", "", "", "", s["number"]])
-                bold(ws)
-            rows = batchpdf.summary_rows(ds)
-            for r in rows:
-                n += 1
-                ws.append([n] + r[1:7] + [m(r[7]), m(r[8]), m(r[9]), m(r[10]), s["number"]])
-                for c in ws[ws.max_row]:
-                    c.border = box
-            if typed and rows:
-                ws.append(["", "", "", "", "", "", "TOTAL " + (kind or "OTHER").upper(), sum(m(r[7]) for r in rows), sum(m(r[8]) for r in rows), sum(m(r[9]) for r in rows), sum(m(r[10]) for r in rows), s["number"]])
-                bold(ws)
-        allrows = batchpdf.summary_rows(items)
-        if allrows:
-            ws.append(["", "", "", "", "", "", "GRAND TOTAL", sum(m(r[7]) for r in allrows), sum(m(r[8]) for r in allrows), sum(m(r[9]) for r in allrows), sum(m(r[10]) for r in allrows), s["number"]])
+        rows = batchpdf.summary_rows(items)
+        for r in rows:
+            ws.append(r[:7] + [m(r[7]), m(r[8]), m(r[9]), m(r[10]), s["number"]])
+            for c in ws[ws.max_row]:
+                c.border = box
+        if rows:
+            ws.append(["", "", "", "", "", "", "GRAND TOTAL", sum(m(r[7]) for r in rows), sum(m(r[8]) for r in rows), sum(m(r[9]) for r in rows), sum(m(r[10]) for r in rows), s["number"]])
             bold(ws)
     it = wb.create_sheet("Item summary")
     head(it, ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT EXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL AMOUNT INCLS TAX", "COST CODE", "SUMMARY NO"], [9, 56, 9, 11, 16, 8, 13, 18, 14, 12])
