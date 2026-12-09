@@ -524,16 +524,16 @@ def summary_pages(doc, items, title_no=""):
         inv = d["inv"]
         row = [n, d["cc"], d["dc"], inv["number"], d["req"], d["po"], d["loc"] or inv["cname"], money(d["nontax"]), money(inv["subtotal"]), money(inv["tax"]), money(inv["total"])]
         if typed:
-            row.insert(7, d.get("btype") or "")
+            row.append(d.get("btype") or "")                           # the TYPE column is the last one
         rows.append(row)
     g = [sum(d["inv"]["subtotal"] for d in items), sum(d["inv"]["tax"] for d in items), sum(d["inv"]["total"] for d in items), sum(d["nontax"] for d in items)]
     widths = [4, 6, 6.5, 8, 7, 10, 24, 9, 9, 8.5, 9.5]
     head = ["SR.\nNO.", "BR. /\nCOST\nCODE", "DC NO.", "INVOICE\nNO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED\nAMOUNT", "AMOUNT\nWITHOUT\nGST", "GST\nAMOUNT", "NET\nAMOUNT"]
     aligns = ["c", "c", "c", "c", "c", "c", "l", "c", "c", "c", "c"]
     if typed:
-        widths = [4, 6, 6.5, 8, 7, 10, 19, 6.5, 9, 9, 8.5, 9.5]
-        head.insert(7, "TYPE")
-        aligns.insert(7, "c")
+        widths = [4, 6, 6.5, 8, 7, 9, 15, 9, 9, 8.5, 9.5, 13.5]
+        head.append("TYPE")
+        aligns.append("c")
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * len(widths), fonts=(6.5, 8))
     pages = _pack(rh, 280 - 72 - hh, 280 - 44 - hh, 10)
     names = _names(items)
@@ -549,9 +549,8 @@ def summary_pages(doc, items, title_no=""):
         if pn == len(pages):
             cx = centers(widths)
             doc.rect(LM, y + 1.5, RM - LM, 6.5, fill=doc.tint, stroke=doc.accent, width=0.6)
-            doc.text(cx[6] + (10 if typed else 14), y + 3.0, "GRAND TOTAL", "Helvetica-Bold", 8.5, "c", color=doc.accent)
-            o = 1 if typed else 0
-            for k, v in ((7 + o, g[3]), (8 + o, g[0]), (9 + o, g[1]), (10 + o, g[2])):
+            doc.text(cx[6] + (0 if typed else 14), y + 3.0, "GRAND TOTAL", "Helvetica-Bold", 8.5, "c", color=doc.accent)
+            for k, v in ((7, g[3]), (8, g[0]), (9, g[1]), (10, g[2])):
                 doc.text(cx[k], y + 3.0, money(v), "Helvetica-Bold", 8.5, "c")
         doc.footer(pn, len(pages))
         doc.c.showPage()

@@ -7,13 +7,16 @@
   <p class="muted">Each summary number was given when you pressed Summary, Item summary or Bill pack on ticked invoices. If one was made wrongly, press <b>Undo</b>: its invoices become free,
     the sales tax invoice made with it is voided, and if it was the highest number the next summary takes that number again. Then tick the right invoices and make it again.</p>
 </div>
-<p><a class="btn light small" href="{{ url_for('sales.summaries_export') }}">{{ icon('excel', 14) }} Export this list to Excel</a></p>
+<form method="post" id="xlform" action="{{ url_for('sales.summaries_excel') }}">{{ csrf_field() }}</form>
+<p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn small" form="xlform">{{ icon('excel', 14) }} Export ticked summaries to Excel (3 tabs)</button>
+  <label style="display:flex;gap:4px;align-items:center;width:auto"><input type="checkbox" onclick="document.querySelectorAll('.sxl').forEach(c=>c.checked=this.checked)" style="width:auto"> tick all</label>
+  <a class="btn light small" href="{{ url_for('sales.summaries_export') }}">{{ icon('excel', 14) }} List of summaries (one sheet)</a></p>
 <div class="tablewrap"><table>
-<tr><th>Summary no</th><th>Date</th><th>Company</th><th class="n">Invoices</th><th>Invoice numbers</th><th class="n">Total</th><th>Sales tax invoice</th><th></th></tr>
-{% for s in rows %}<tr><td><a href="{{ url_for('sales.summary_view', sid=s.id) }}" title="Open: see its invoices, edit them or take one out"><b>{{ s.number }}</b></a></td><td>{{ s.date|d }}</td><td>{{ s.cocode }}</td><td class="n">{{ s.n }}</td><td>{{ s.nums }}{% if s.n > 6 %} <span class="muted">… +{{ s.n - 6 }}</span>{% endif %}</td>
+<tr><th></th><th>Summary no</th><th>Date</th><th>Company</th><th class="n">Invoices</th><th>Invoice numbers</th><th class="n">Total</th><th>Sales tax invoice</th><th></th></tr>
+{% for s in rows %}<tr><td><input type="checkbox" class="sxl" name="sid" value="{{ s.id }}" form="xlform" style="width:auto"></td><td><a href="{{ url_for('sales.summary_view', sid=s.id) }}" title="Open: see its invoices, edit them or take one out"><b>{{ s.number }}</b></a></td><td>{{ s.date|d }}</td><td>{{ s.cocode }}</td><td class="n">{{ s.n }}</td><td>{{ s.nums }}{% if s.n > 6 %} <span class="muted">… +{{ s.n - 6 }}</span>{% endif %}</td>
   <td class="n">{{ (s.total or 0)|money }}</td><td>{{ s.gst_no or '' }}</td>
   <td><a href="{{ url_for('sales.summary_excel', sid=s.id) }}" title="This summary's invoices and item summary in Excel">Excel</a> {% if can('invoices.edit') %}<form method="post" action="{{ url_for('sales.summary_cancel', sid=s.id) }}" class="inl" onsubmit="return confirm('Undo summary {{ s.number }}? Its invoices become free again{{ ' and the sales tax invoice ' ~ s.gst_no ~ ' is voided' if s.gst_no }}.')">{{ csrf_field() }}<button class="btn light small">Undo</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="8" class="muted">No summaries made from the Invoices tab yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="9" class="muted">No summaries made from the Invoices tab yet.</td></tr>{% endfor %}
 </table></div>
 {% if hbl %}<h3 style="margin-top:18px">Made in the HBL batch billing</h3>
 <div class="tablewrap"><table><tr><th>Summary no</th><th>Sales tax invoice</th><th>PO</th><th>Date</th></tr>

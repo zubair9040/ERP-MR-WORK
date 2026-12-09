@@ -1869,110 +1869,107 @@ def summaries_export():
     return _xlsx_response(wb, f"summaries {today()}.xlsx")
 
 
-@bp.route("/summaries/<int:sid>/excel")
-def summary_excel(sid):
-    """One summary in Excel, the same as its printed PDF: tab 1 = Branch summary, tab 2 = Item summary, tab 3 = All items (item by item)."""
+def _summaries_workbook(sids):
+    """The Excel of one or more summaries, three tabs holding only what the printed PDFs show: Branch summary, Item summary, Item wise.
+    The last column of every tab is the summary number."""
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from . import batchpdf
-    from .companies import co_settings
-    s = _summary_or_404(sid)
     cw, ca = rep_filter()
-    ids = [r["invoice_id"] for r in q(f"""SELECT l.invoice_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id
-                                           WHERE l.summary_id = :sid {cw}""", dict(ca, sid=sid))]
-    items = batchpdf.collect(ids) if ids else []
-    co = co_settings(s["company_id"])
-    names = sorted({d["inv"]["cname"] for d in items})
-    for_name = names[0] if len(names) == 1 else "ALL CUSTOMERS"
-    dated = batchpdf._doc_date(items, s["number"]) if items else nice_date(s["date"])
     m = lambda p: round((p or 0) / 100, 2)  # noqa: E731
     thin = Side(style="thin", color="999999")
     box = Border(left=thin, right=thin, top=thin, bottom=thin)
-    fill = PatternFill("solid", fgColor="1F4E79")
-
-    def block(ws, title, label, ncols):
-        ws.append([(co.get("company_name") or "").upper()])
-        ws["A1"].font = Font(bold=True, size=16)
-        ws.append([title])
-        ws["A2"].font = Font(bold=True, size=13, color="1F4E79")
-        ws.append([f"{co.get('company_address') or ''}   {co.get('company_phone') or ''}".strip()])
-        ws.append([f"Date: {dated}", "", f"{label} No: {s['number']}"])
-        ws.append([f"{'Summary for (M/S)' if title == 'SUMMARY' else 'Item summary for (M/S)'}: {for_name}", "", f"Invoices: {len(items)}"])
-        ws.append([])
-        return 7
-
-    def head(ws, row, cols):
-        ws.append(cols)
-        for c in ws[row]:
-            c.font, c.fill, c.border = Font(bold=True, color="FFFFFF"), fill, box
-            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        ws.row_dimensions[row].height = 32
-
-    def tot(ws, row):
-        for c in ws[row]:
-            c.font, c.border = Font(bold=True), box
-
-    ws = wb = openpyxl.Workbook()
+    per = []
+    for sid in sids:
+        s = _summary_or_404(sid)
+        ids = [r["invoice_id"] for r in q(f"SELECT l.invoice_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = :sid {cw}", dict(ca, sid=sid))]
+        per.append((s, batchpdf.collect(ids) if ids else []))
+    typed = any(d.get("btype") for _, its in per for d in its)
+    wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Branch summary"
-    r0 = block(ws, "SUMMARY", "Summary", 11)
-    head(ws, r0, ["SR. NO.", "BR. / COST CODE", "DC NO.", "INVOICE NO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED AMOUNT", "AMOUNT WITHOUT GST", "GST AMOUNT", "NET AMOUNT"])
-    rows = batchpdf.summary_rows(items)
-    for r in rows:
-        ws.append(r[:7] + [m(r[7]), m(r[8]), m(r[9]), m(r[10])])
-        for c in ws[ws.max_row]:
-            c.border = box
-    ws.append(["", "", "", "", "", "", "GRAND TOTAL", sum(m(r[7]) for r in rows), sum(m(r[8]) for r in rows), sum(m(r[9]) for r in rows), sum(m(r[10]) for r in rows)])
-    tot(ws, ws.max_row)
-    for col, w in zip("ABCDEFGHIJK", (7, 12, 10, 12, 12, 16, 40, 14, 16, 13, 14)):
-        ws.column_dimensions[col].width = w
-    ws.freeze_panes = ws.cell(row=r0 + 1, column=1)
 
+    def head(sheet, cols, widths):
+        sheet.append(cols)
+        for c in sheet[1]:
+            c.font, c.fill, c.border = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79"), box
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        sheet.row_dimensions[1].height = 32
+        sheet.freeze_panes = "A2"
+        for i, w in enumerate(widths):
+            sheet.column_dimensions[openpyxl.utils.get_column_letter(i + 1)].width = w
+
+    def bold(sheet):
+        for c in sheet[sheet.max_row]:
+            c.font, c.border = Font(bold=True), box
+
+    head(ws, ["SR. NO.", "BR. / COST CODE", "DC NO.", "INVOICE NO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED AMOUNT", "AMOUNT WITHOUT GST", "GST AMOUNT", "NET AMOUNT"]
+         + (["TYPE"] if typed else []) + ["SUMMARY NO"], [7, 12, 10, 12, 12, 16, 40, 14, 16, 13, 14] + ([14] if typed else []) + [12])
+    for s, items in per:
+        rows = batchpdf.summary_rows(items)
+        for r in rows:
+            ws.append(r[:7] + [m(r[7]), m(r[8]), m(r[9]), m(r[10])] + ([items[r[0] - 1].get("btype") or ""] if typed else []) + [s["number"]])
+            for c in ws[ws.max_row]:
+                c.border = box
+        if rows:
+            ws.append(["", "", "", "", "", "", "GRAND TOTAL", sum(m(r[7]) for r in rows), sum(m(r[8]) for r in rows), sum(m(r[9]) for r in rows), sum(m(r[10]) for r in rows)]
+                      + ([""] if typed else []) + [s["number"]])
+            bold(ws)
     it = wb.create_sheet("Item summary")
-    r0 = block(it, "ITEM SUMMARY", "Summary", 9)
-    head(it, r0, ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT EXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL AMOUNT INCLS TAX", "COST CODE"])
-    ex = tax_ = 0
-    for a in batchpdf.merged_items(items):
-        t = batchpdf.rnd(a["amt"] * a["rate"] / 100)
-        it.append([a["qty"] or "", a["name"], a["unit"], round((a["price"] or 0) / 100, 4) if a["price"] else "", m(a["amt"]), a["rate"], m(t), m(a["amt"] + t), a["code"]])
-        for c in it[it.max_row]:
-            c.border = box
-        ex += a["amt"]
-        tax_ += t
-    it.append(["", "", "", "TOTAL", m(ex), "", m(tax_), m(ex + tax_), ""])
-    tot(it, it.max_row)
-    for col, w in zip("ABCDEFGHI", (9, 56, 9, 11, 16, 8, 13, 18, 14)):
-        it.column_dimensions[col].width = w
-    it.freeze_panes = it.cell(row=r0 + 1, column=1)
+    head(it, ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT EXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL AMOUNT INCLS TAX", "COST CODE", "SUMMARY NO"], [9, 56, 9, 11, 16, 8, 13, 18, 14, 12])
+    for s, items in per:
+        ex = tax_ = 0
+        for a in batchpdf.merged_items(items):
+            t = batchpdf.rnd(a["amt"] * a["rate"] / 100)
+            it.append([a["qty"] or "", a["name"], a["unit"], round((a["price"] or 0) / 100, 4) if a["price"] else "", m(a["amt"]), a["rate"], m(t), m(a["amt"] + t), a["code"], s["number"]])
+            for c in it[it.max_row]:
+                c.border = box
+            ex += a["amt"]
+            tax_ += t
+        if items:
+            it.append(["", "", "", "TOTAL", m(ex), "", m(tax_), m(ex + tax_), "", s["number"]])
+            bold(it)
+    iw = wb.create_sheet("Item wise")                    # every item line of every invoice, grouped by item
+    head(iw, ["Item code", "Description", "Invoice no", "Branch code", "Branch", "PO no", "Unit", "Qty", "Rate", "Amount", "SUMMARY NO"], [14, 46, 11, 12, 34, 16, 8, 10, 12, 16, 12])
+    for s, items in per:
+        lines = [(d, l) for d in items for l in d["lines"] if l["kind"] == "item" and l["percent"] is None]
+        lines.sort(key=lambda t: ((t[1]["hcode"] or t[1]["code"] or "").upper(), (t[1]["description"] or "").upper(), t[0]["inv"]["number"]))
+        prev = prev_key = None
+        sub_q = sub_a = 0
+        for d, l in lines + [(None, None)]:
+            code = (l["hcode"] or l["code"] or "") if l else ""
+            key = (code, (l["description"] or "") if l else "")
+            if prev is not None and key != prev_key:
+                iw.append(["", f"Total {prev}", "", "", "", "", "", sub_q, "", m(sub_a), s["number"]])
+                for c_ in iw[iw.max_row]:
+                    c_.font = Font(bold=True)
+                sub_q = sub_a = 0
+            if not l:
+                break
+            prev, prev_key = code or l["description"], key
+            iw.append([code, l["description"], d["inv"]["number"], d["cc"], d["loc"], d["po"], l["unit"], l["qty"], round((l["rate"] or 0) / 100, 4) if l["rate"] is not None else "", m(l["amount"]), s["number"]])
+            sub_q += l["qty"] or 0
+            sub_a += l["amount"] or 0
+    return wb
 
-    iw = wb.create_sheet("Item wise")                    # every item line of every invoice of the summary, grouped by item
-    iw.append(["Item code", "Description", "Invoice no", "Branch code", "Branch", "PO no", "Unit", "Qty", "Rate", "Amount"])
-    by = {d["inv"]["id"]: d for d in items}
-    lines = [(d, l) for d in items for l in d["lines"] if l["kind"] == "item" and l["percent"] is None]
-    lines.sort(key=lambda t: ((t[1]["hcode"] or t[1]["code"] or "").upper(), (t[1]["description"] or "").upper(), t[0]["inv"]["number"]))
-    prev = prev_key = None
-    sub_q = sub_a = 0
 
-    def _tot():
-        iw.append(["", f"Total {prev}", "", "", "", "", "", sub_q, "", m(sub_a)])
-        for c_ in iw[iw.max_row]:
-            c_.font = Font(bold=True)
-    for d, l in lines:
-        code = l["hcode"] or l["code"] or ""
-        key = (code, l["description"] or "")
-        if prev is not None and key != prev_key:
-            _tot()
-            sub_q = sub_a = 0
-        prev, prev_key = code or l["description"], key
-        iw.append([code, l["description"], d["inv"]["number"], d["cc"], d["loc"], d["po"], l["unit"], l["qty"], round((l["rate"] or 0) / 100, 4) if l["rate"] is not None else "", m(l["amount"])])
-        sub_q += l["qty"] or 0
-        sub_a += l["amount"] or 0
-    if prev is not None:
-        _tot()
-    _style_head(iw)
-    for col, w in zip("ABCDEFGHIJ", (14, 46, 11, 12, 34, 16, 8, 10, 12, 16)):
-        iw.column_dimensions[col].width = w
-    return _xlsx_response(wb, f"summary {s['number']}.xlsx")
+@bp.route("/summaries/<int:sid>/excel")
+def summary_excel(sid):
+    """One summary in Excel, the same as its printed PDF: tab 1 = Branch summary, tab 2 = Item summary, tab 3 = Item wise."""
+    s = _summary_or_404(sid)
+    return _xlsx_response(_summaries_workbook([sid]), f"summary {s['number']}.xlsx")
+
+
+@bp.route("/summaries/excel", methods=["POST"])
+def summaries_excel():
+    """The ticked summaries (one or more) in one Excel with the same 3 tabs; the last column says which summary each row belongs to."""
+    sids = [int(v) for v in request.form.getlist("sid") if v.isdigit()]
+    if not sids:
+        flash("Tick one or more summaries first.", "err")
+        return redirect(url_for("sales.summaries"))
+    for sid in sids:
+        _summary_or_404(sid)
+    return _xlsx_response(_summaries_workbook(sorted(sids)), "summaries " + ("_".join(str(q("SELECT number FROM bill_summaries WHERE id = ?", (i,), one=True)["number"]) for i in sorted(sids))[:60]) + ".xlsx")
 
 
 def _summary_or_404(sid):
