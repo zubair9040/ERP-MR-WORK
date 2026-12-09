@@ -6,6 +6,7 @@
   <h3>GST invoice {{ label }} {% if gi.void %}<span class="tag void">VOID</span>{% endif %}</h3>
   <dl class="kv"><dt>Made by</dt><dd>{{ company.name }}</dd><dt>Date</dt><dd>{{ gi.date|d }}</dd><dt>Customer</dt><dd>{{ gi.customer_name }}</dd>
     {% if gi.po_no %}<dt>PO</dt><dd>{{ gi.po_no }}</dd>{% endif %}<dt>Amount</dt><dd>{{ gi.subtotal|money }}</dd><dt>Sales tax {{ '%g'|format(gi.tax_rate) }}%</dt><dd>{{ gi.tax|money }}</dd><dt>Total</dt><dd><b>{{ gi.total|money }}</b></dd></dl>
+  {% if can('invoices.edit') %}<form method="post" action="{{ url_for('gst.set_date', gid=gi.id) }}" class="inl" style="display:flex;gap:6px;align-items:center;margin:6px 0">{{ csrf_field() }}<span class="muted">Change date:</span><input type="date" name="date" value="{{ gi.date }}" style="width:auto"><button class="btn light small">Save date</button></form>{% endif %}
   <p><a class="btn" target="_blank" href="{{ url_for('gst.pdf', gid=gi.id) }}">{{ icon('print', 16) }} Print / PDF</a>
     {% if can('invoices.void') %}<form method="post" action="{{ url_for('gst.void', gid=gi.id) }}" class="inl" onsubmit="return confirm('{{ 'Restore this GST invoice?' if gi.void else 'Void this GST invoice? Its invoices become free again.' }}')">{{ csrf_field() }}<button class="btn light">{{ 'Restore' if gi.void else 'Void' }}</button></form>{% endif %}</p>
 </div>

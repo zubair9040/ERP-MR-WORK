@@ -1,4 +1,5 @@
 """Customers, items, invoices and payments."""
+import datetime
 import io
 from datetime import date, timedelta
 
@@ -1955,6 +1956,24 @@ def summary_view(sid):
     rows = q(f"""SELECT i.*, c.name AS customer, b.name AS branch, b.code AS bcode FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id
                  LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE l.summary_id = :sid {cw} ORDER BY i.number""", dict(ca, sid=sid))
     return render_template("summary_view.html", s=s, rows=rows, total=sum(r["total"] or 0 for r in rows), stage_of=stage_of)
+
+
+@bp.route("/summaries/<int:sid>/date", methods=["POST"])
+def summary_date(sid):
+    """Change the date printed on a summary (and the sales tax invoice made from it, so both agree)."""
+    s = _summary_or_404(sid)
+    d = (request.form.get("date") or "").strip()
+    try:
+        datetime.date.fromisoformat(d)
+    except ValueError:
+        flash("Please pick a valid date.", "err")
+        return redirect(url_for("sales.summary_view", sid=sid))
+    x("UPDATE bill_summaries SET date = ? WHERE id = ?", (d, sid))
+    if s["gst_id"] and request.form.get("with_gst"):
+        x("UPDATE gst_invoices SET date = ? WHERE id = ?", (d, s["gst_id"]))
+    commit()
+    flash(f"Summary {s['number']} date is now {nice_date(d)}.", "ok")
+    return redirect(url_for("sales.summary_view", sid=sid))
 
 
 @bp.route("/summaries/<int:sid>/remove/<int:iid>", methods=["POST"])

@@ -2079,3 +2079,25 @@ def test_new_item_for_a_customer_keeps_price_for_that_customer_and_reuses_same_c
             x("DELETE FROM customer_prices WHERE item_id IN (SELECT id FROM items WHERE code = 'ZZSAME')")
             x("DELETE FROM items WHERE code = 'ZZSAME'")
             commit()
+
+
+def test_summary_and_gst_date_can_be_edited(app):
+    from erp.db import x, commit
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        gid = x("INSERT INTO gst_invoices (company_id, number, prefix, date, customer_name) VALUES (?, 987771, 'T', '2026-01-01', 'Zed')", (co,))
+        sid = x("INSERT INTO bill_summaries (company_id, number, date, gst_id) VALUES (?, 987772, '2026-01-01', ?)", (co, gid))
+        commit()
+    try:
+        assert "Summary date" in c.get(f"/summaries/{sid}").text and "Change date" in c.get(f"/gst-invoices/{gid}").text
+        t = _tok(c, f"/summaries/{sid}")
+        assert c.post(f"/summaries/{sid}/date", data={"_csrf": t, "date": "2026-12-05", "with_gst": "1"}).status_code == 302
+        t = _tok(c, f"/gst-invoices/{gid}")
+        assert c.post(f"/gst-invoices/{gid}/date", data={"_csrf": t, "date": "2026-12-07"}).status_code == 302
+        with app.app_context():
+            assert q("SELECT date FROM bill_summaries WHERE id = ?", (sid,), one=True)["date"] == "2026-12-05"
+            assert q("SELECT date FROM gst_invoices WHERE id = ?", (gid,), one=True)["date"] == "2026-12-07"
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,)); x("DELETE FROM gst_invoices WHERE id = ?", (gid,)); commit()

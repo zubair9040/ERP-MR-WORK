@@ -1,5 +1,6 @@
 """GST (sales tax) invoices: a tax document with its own number (MR-50001, MR-50002 ...) that is linked to the invoice(s) it covers.
 One invoice -> one GST invoice, or 30-35 HBL DC invoices -> ONE combined GST bill. It is a document only: it never changes balances."""
+import datetime
 import re
 from collections import OrderedDict
 
@@ -286,6 +287,21 @@ def view(gid):
     invs = q("""SELECT i.id, i.number, i.date, i.po_no, i.total, c.name AS customer FROM gst_invoice_links l JOIN invoices i ON i.id = l.invoice_id
                 JOIN customers c ON c.id = i.customer_id WHERE l.gst_id = ? ORDER BY i.number""", (gid,))
     return render_template("gst/view.html", gi=gi, label=label(gi), invs=invs, company=get_company(gi["company_id"]))
+
+
+@bp.route("/<int:gid>/date", methods=["POST"])
+def set_date(gid):
+    gi = _doc(gid)
+    d = (request.form.get("date") or "").strip()
+    try:
+        datetime.date.fromisoformat(d)
+    except ValueError:
+        flash("Please pick a valid date.", "err")
+        return redirect(url_for("gst.view", gid=gid))
+    x("UPDATE gst_invoices SET date = ? WHERE id = ?", (d, gid))
+    commit()
+    flash(f"GST invoice {label(gi)} date is now {d}.", "ok")
+    return redirect(url_for("gst.view", gid=gid))
 
 
 @bp.route("/<int:gid>/void", methods=["POST"])

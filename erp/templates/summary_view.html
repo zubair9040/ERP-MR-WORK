@@ -6,6 +6,8 @@
   <h3>Summary {{ s.number }} <span class="muted" style="font-weight:400">· {{ s.cocode }} · {{ s.date|d }}{% if s.gst_no %} · sales tax invoice {{ s.gst_no }}{% endif %}</span></h3>
   <p class="muted">These are the invoices on this summary. Click an invoice number to change its price or items, then print the summary again: it keeps the same number.
     <b>Take out</b> removes one invoice from the summary and marks it <b>bill not done</b> again, so it can go on another summary.</p>
+  {% if can('invoices.edit') %}<form method="post" action="{{ url_for('sales.summary_date', sid=s.id) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">{{ csrf_field() }}<span>Summary date:</span><input type="date" name="date" value="{{ s.date }}" style="width:auto"><button class="btn light small">Save date</button>
+    {% if s.gst_no %}<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" name="with_gst" value="1" checked style="width:auto"> also change the sales tax invoice {{ s.gst_no }} date</label>{% endif %}</form>{% endif %}
 </div>
 <form method="post" id="selform" action="{{ url_for('sales.invoices_print') }}" target="_blank">{{ csrf_field() }}
 {% for r in rows %}<input type="hidden" name="inv" value="{{ r.id }}">{% endfor %}
