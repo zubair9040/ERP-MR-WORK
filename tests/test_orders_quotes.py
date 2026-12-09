@@ -1859,3 +1859,39 @@ def test_ods_files_are_read():
         z.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
         z.writestr("content.xml", body)
     assert read_ods(buf.getvalue()) == [[["NAME OF ITEMS", "QTY"], ["Pen", 4]]]
+
+
+def test_item_form_shows_description_and_customer_prices_and_keeps_them(app):
+    import io, openpyxl
+    from erp.db import x, commit
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cust = q("SELECT id, name FROM customers WHERE active = 1 ORDER BY id LIMIT 1", one=True)
+        iid = x("INSERT INTO items (code, name, kind, price, active, description) VALUES ('ZZED1', 'Zed one', 'item', 1000, 1, 'Printed spec')")
+        iid2 = x("INSERT INTO items (code, name, kind, price, active, description) VALUES ('ZZED2', 'Zed two', 'item', 2000, 1, '')")
+        x("INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code) VALUES (?,?,?,?,?)", (cust["id"], iid, 1100, "2026-12-01", "CC1"))
+        commit()
+    try:
+        page = c.get(f"/items/{iid}/edit").text
+        assert 'name="description"' in page and "Printed spec" in page and f'name="cu_price_{cust["id"]}"' in page and "CC1" in page
+        t = _tok(c, f"/items/{iid}/edit")
+        r = c.post(f"/items/{iid}/edit", data={"_csrf": t, "kind": "item", "code": "ZZED1", "name": "Zed one", "description": "Printed spec", "price": "10", "active": "on",
+                                                f"cu_price_{cust['id']}": "12.5", f"cu_cost_{cust['id']}": "cc9"})
+        assert r.status_code == 302
+        with app.app_context():
+            assert q("SELECT description FROM items WHERE id = ?", (iid,), one=True)["description"] == "Printed spec"
+            row = q("SELECT price, cost_code FROM customer_prices WHERE item_id = ? AND customer_id = ?", (iid, cust["id"]), one=True)
+            assert row["cost_code"] == "CC9" and row["price"] > 1100
+        # export: only the ticked item comes out
+        t = _tok(c, "/items")
+        r = c.post("/items/export", data={"_csrf": t, "iid": str(iid)})
+        ws = openpyxl.load_workbook(io.BytesIO(r.data)).worksheets[0]
+        codes = {row[0] for row in ws.iter_rows(min_row=3, values_only=True) if row[0]}
+        assert codes == {"ZZED1"}
+        r = c.post("/items/export", data={"_csrf": t}, follow_redirects=False)
+        assert r.status_code == 302
+    finally:
+        with app.app_context():
+            x("DELETE FROM customer_prices WHERE item_id IN (?, ?)", (iid, iid2))
+            x("DELETE FROM items WHERE id IN (?, ?)", (iid, iid2))
+            commit()

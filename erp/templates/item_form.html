@@ -15,11 +15,21 @@
     <datalist id="grplist">{% for g_ in groups %}<option value="{{ g_ }}">{% endfor %}</datalist>
     <label>Belongs to company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (it.company_id if it else (cur_co or ''))) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>
     <label title="Printed on the delivery challan instead of the description. Leave empty to print the invoice description.">Name printed on the DC (item name only)<input name="dc_name" value="{{ v('dc_name') }}" placeholder="e.g. Binder Clip 19mm"></label>
+    <label class="wide">Description (printed on invoices)<input name="description" value="{{ v('description') }}"></label>
     <label class="wide">Brand (for your record only: never printed on invoices or DCs)<input name="brand" value="{{ v('brand') }}"></label>
     <label class="for-item">U/M (Box, Doz, Pcs…)<input name="unit" value="{{ v('unit') }}"></label>
-    <label class="for-item">Sale price per piece<input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}"></label>
+    <label class="for-item">Sale price per piece (Rates GST exclusive)<input name="price" value="{{ request.form.price if request.form else (it.price|rate_plain if it else '') }}"></label>
     {% if comps|length > 1 %}<div class="wide for-item optbox-label" style="margin-top:6px">Price for each company <span class="muted" style="font-weight:400">(leave blank to use the sale price above; a customer's own price, if set, comes first)</span></div>
     {% for co_ in comps %}<label class="for-item">{{ co_.name }} <span class="muted">{{ co_.code }}</span><input name="cp_{{ co_.id }}" value="{{ request.form['cp_' ~ co_.id] if request.form and ('cp_' ~ co_.id) in request.form else (cp.get(co_.id)|rate_plain if cp.get(co_.id) else '') }}" inputmode="decimal"></label>{% endfor %}{% endif %}
+    {% if it %}<div class="wide for-item" style="margin-top:6px"><div class="optbox-label">Customers' own prices <span class="muted" style="font-weight:400">(the Customer / Cost code / Price columns of the Excel file; a customer's price is used on that customer's invoices)</span></div>
+      <table style="margin-top:6px"><tr><th>Customer</th><th>Cost code</th><th class="n">Price</th><th>Remove</th></tr>
+      {% for r in cust_prices %}<tr><td>{{ r.name }}</td><td><input name="cu_cost_{{ r.customer_id }}" value="{{ r.cost_code }}" style="text-transform:uppercase;width:150px"></td>
+        <td><input name="cu_price_{{ r.customer_id }}" value="{{ r.price|rate_plain }}" inputmode="decimal" style="width:120px;text-align:right"></td>
+        <td><input type="checkbox" name="cu_del_{{ r.customer_id }}" style="width:auto"></td></tr>
+      {% else %}<tr><td colspan="4" class="muted">No customer has an own price for this item yet.</td></tr>{% endfor %}
+      <tr><td><input name="new_cust" list="custlist" placeholder="Add a customer: type its name" style="min-width:220px"></td><td><input name="new_cost" placeholder="Cost code" style="text-transform:uppercase;width:150px"></td>
+        <td><input name="new_price" inputmode="decimal" placeholder="Price" style="width:120px;text-align:right"></td><td></td></tr></table>
+      <datalist id="custlist">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist></div>{% endif %}
     <div class="wide for-stock optbox-label" style="margin-top:6px">Warehouse</div>
     <label class="for-stock">Usual pieces per carton (can be changed on each warehouse line)<input name="pcs_per_ctn" value="{{ request.form.pcs_per_ctn if request.form else ('%g'|format(it.pcs_per_ctn) if it and it.pcs_per_ctn else '') }}" inputmode="decimal" placeholder="e.g. 24"></label>
     <label class="for-stock">Barcode (for scanning)<input name="barcode" value="{{ v('barcode') }}"></label>

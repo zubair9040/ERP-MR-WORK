@@ -649,14 +649,14 @@ def item_form(item_id=None):
                     " ".join(f.get("grp", "").split())[:60])
         except ValueError as e:
             flash(str(e) if "valid" in str(e) else "Percent, reorder level and opening quantity must be numbers.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "")
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "", **_item_form_extra(item_id))
         dup = q("SELECT id FROM items WHERE code = ? AND code != '' AND id != ?", (vals[0], item_id or -1), one=True)
         if vals[-4] and q("SELECT 1 FROM items WHERE barcode = ? AND id != ?", (vals[-4], item_id or -1)):
             flash(f"Barcode {vals[-4]} is already used by another item.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "")
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "", **_item_form_extra(item_id))
         if dup:
             flash(f"Item code {vals[0]} is already used by another item.", "err")
-            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "")
+            return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cp={}, cur_co=_item_company({}) if not it else "", **_item_form_extra(item_id))
         if it:
             x("""UPDATE items SET code=?, name=?, description=?, unit=?, price=?, kind=?, percent=?, active=?, reorder_level=?,
                  opening_cost=?, barcode=?, location=?, pcs_per_ctn=?, grp=? WHERE id=?""", vals + (item_id,))
@@ -670,6 +670,7 @@ def item_form(item_id=None):
                                                                                    f.get("brand", "").strip(), new_id))
             x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (_item_company(f), f.get("dc_name", "").strip(), new_id))
         iid_now = item_id or new_id
+        _save_item_customer_prices(iid_now, f, kind)
         for co_ in companies():                        # this item's price for each company (blank = the normal price above)
             raw = (f.get(f"cp_{co_['id']}") or "").strip()
             try:
@@ -685,7 +686,47 @@ def item_form(item_id=None):
         flash("Item saved.", "ok")
         return redirect(url_for("sales.items"))
     return render_template("item_form.html", it=it, kinds=ITEM_KINDS, groups=item_groups(), cats=ITEM_CATEGORIES, comps=companies(), cur_co=_item_company({}) if not it else "",
-                           cp={r["company_id"]: r["price"] for r in q("SELECT company_id, price FROM item_company_prices WHERE item_id = ?", (item_id,))} if item_id else {})
+                           cp={r["company_id"]: r["price"] for r in q("SELECT company_id, price FROM item_company_prices WHERE item_id = ?", (item_id,))} if item_id else {},
+                           **_item_form_extra(item_id))
+
+
+def _save_item_customer_prices(item_id, f, kind):
+    """The 'Customers' own prices' table of the item form: change a customer's price / cost code, remove it, or add a customer (typed name) with a price."""
+    if kind not in ("item", "service"):
+        return
+    for r in q("SELECT customer_id FROM customer_prices WHERE item_id = ?", (item_id,)):
+        cid = r["customer_id"]
+        if f.get(f"cu_del_{cid}"):
+            x("DELETE FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, item_id))
+            continue
+        if f"cu_price_{cid}" not in f:
+            continue
+        raw = (f.get(f"cu_price_{cid}") or "").strip()
+        try:
+            rate = to_rate(raw) if raw else 0
+        except ValueError:
+            continue
+        x("UPDATE customer_prices SET price = ?, cost_code = ?, updated_at = ? WHERE customer_id = ? AND item_id = ?",
+          (rate, (f.get(f"cu_cost_{cid}") or "").strip().upper(), now(), cid, item_id))
+    name = " ".join((f.get("new_cust") or "").split())
+    if name:
+        cu = q("SELECT id FROM customers WHERE LOWER(TRIM(name)) = LOWER(?) ORDER BY active DESC LIMIT 1", (name,), one=True)
+        if not cu:
+            flash(f"Customer '{name}' was not found, so its own price was not added.", "err")
+            return
+        try:
+            rate = to_rate(f.get("new_price")) if (f.get("new_price") or "").strip() else 0
+        except ValueError:
+            rate = 0
+        x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code) VALUES (?,?,?,?,?)
+             ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, cost_code = excluded.cost_code, updated_at = excluded.updated_at""",
+          (cu["id"], item_id, rate, now(), (f.get("new_cost") or "").strip().upper()))
+
+
+def _item_form_extra(item_id):
+    rows = q("""SELECT cp.customer_id, cp.price, COALESCE(cp.cost_code, '') AS cost_code, c.name FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
+                WHERE cp.item_id = ? ORDER BY c.name COLLATE NOCASE""", (item_id,)) if item_id else []
+    return {"cust_prices": rows, "cust_names": [r["name"] for r in q("SELECT name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE LIMIT 2000")]}
 
 
 # ---- invoices ----------------------------------------------------------------------------
@@ -1508,13 +1549,13 @@ def _items_workbook(rows, cust_rows):
     for c in ws[2]:
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
 
-    def line(it, cust, price):
-        return [it["code"], it["name"], (it["dc_name"] if "dc_name" in it.keys() else "") or "", it["brand"] or "", it["hbl_code"] or "", it["category"] or "", it["grp"] or "", it["unit"] or "", cust,
+    def line(it, cust, price, cost=None):
+        return [it["code"], it["name"], (it["dc_name"] if "dc_name" in it.keys() else "") or "", it["brand"] or "", (it["hbl_code"] if cost is None else cost) or "", it["category"] or "", it["grp"] or "", it["unit"] or "", cust,
                 round((price or 0) / 100, 4)]
     for it in rows:
         ws.append(line(it, "", it["price"]))
-    for it, cust, price in cust_rows:
-        ws.append(line(it, cust, price))
+    for it, cust, price, *cost in cust_rows:                 # a customer's own row carries THAT customer's cost code
+        ws.append(line(it, cust, price, cost[0] if cost else None))
     for col, w in zip("ABCDEFGHIJ", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A3"
@@ -1545,14 +1586,29 @@ def items_import_sample():
     return send_file(io.BytesIO(data), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="items_import_sample.xlsx")
 
 
-@bp.route("/items/export")
+@bp.route("/items/export", methods=["GET", "POST"])
 def items_export():
-    """Every item and every customer's own price in one Excel sheet: edit in bulk and load it back (Import from Excel, tick Update)."""
+    """Every item and every customer's own price in one Excel sheet: edit in bulk and load it back (Import from Excel, tick Update).
+    Sent from the Items page with items ticked (POST), only those come out: a ticked normal row gives the item and all its customer prices, a ticked customer row just that price."""
     cw, ca = rep_filter()
-    rows = q("SELECT * FROM items WHERE kind IN ('item', 'service') AND active = 1 ORDER BY code")
+    ticked_items, ticked_cp = set(), set()
+    if request.method == "POST":
+        ticked_items = {int(v) for v in request.form.getlist("iid") if v.isdigit()}
+        for v in request.form.getlist("cp"):
+            c_, _, i_ = v.partition("-")
+            if c_.isdigit() and i_.isdigit():
+                ticked_cp.add((int(c_), int(i_)))
+        if not ticked_items and not ticked_cp:
+            flash("Tick the items you want to export first.", "err")
+            return redirect(url_for("sales.items"))
+    want = ticked_items | {i_ for _, i_ in ticked_cp}
+    rows = [r for r in q("SELECT * FROM items WHERE kind IN ('item', 'service') AND active = 1 ORDER BY code") if request.method == "GET" or r["id"] in want]
     by_id = {r["id"]: r for r in rows}
-    cust = [(by_id[r["item_id"]], r["cname"], r["price"]) for r in q(f"""SELECT cp.item_id, cp.price, c.name AS cname FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
-                                                                          WHERE 1 = 1 {cw} ORDER BY c.name COLLATE NOCASE""", ca) if r["item_id"] in by_id]
+    cust = [(by_id[r["item_id"]], r["cname"], r["price"], r["cost"] or "") for r in q(f"""SELECT cp.item_id, cp.customer_id, cp.price, cp.cost_code AS cost, c.name AS cname FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
+                                                                          WHERE 1 = 1 {cw} ORDER BY c.name COLLATE NOCASE""", ca)
+            if r["item_id"] in by_id and (request.method == "GET" or r["item_id"] in ticked_items or (r["customer_id"], r["item_id"]) in ticked_cp)]
+    if request.method == "POST":
+        rows = [r for r in rows if r["id"] in ticked_items]              # a ticked customer row is exported as that customer's row only, not as the normal price
     cust.sort(key=lambda t: ((t[0]["code"] or "").upper(), (t[1] or "").upper()))
     return send_file(io.BytesIO(_items_workbook(rows, cust)), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                      as_attachment=True, download_name=f"items {today()}.xlsx")

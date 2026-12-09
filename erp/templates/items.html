@@ -32,6 +32,7 @@
   <select name="mode" style="width:110px"><option value="percent">percent %</option><option value="amount">Rs amount</option></select>
   <button class="btn small light" formaction="{{ url_for('sales.items_change_price') }}" onclick="return confirm('Change the price of the ticked items?')">Change price</button>
   <button class="btn small light" formaction="{{ url_for('sales.items_activate') }}">Make ticked active</button>
+  <button class="btn small light" formaction="{{ url_for('sales.items_export') }}" title="Only the ticked items go into the Excel file">{{ icon('excel', 14) }} Export ticked to Excel</button>
   <button class="btn small" style="background:#c0392b;color:#fff" formaction="{{ url_for('sales.items_delete') }}" onclick="return confirm('Delete the ticked items? Items already used on bills are made inactive instead.')">Delete ticked</button></div>{% endif %}
 {% if can('items.edit') and n_inactive %}<div class="card" style="padding:10px 14px;margin-bottom:10px;border-left:4px solid #e0a800">
   <b>{{ n_inactive }} item(s) are inactive</b> (hidden from invoices).
@@ -43,7 +44,7 @@
   <td>{% if it.category %}<a class="cat-pill" href="?category={{ it.category|urlencode }}">{{ it.category }}</a>{% endif %}</td>
   <td>{{ it.description }}</td><td class="muted">{{ kinds.get(it.kind, it.kind) }}</td><td>{{ it.unit }}</td>
   <td class="n">{% if it.kind == 'discount' %}{{ '%g'|format(it.percent) }}%{% elif it.kind == 'subtotal' %}{% else %}<b>{{ it.shown_price|rate }}</b>{% endif %}</td>
-  <td class="n">{% if it.cust_id %}{% if can('customers.edit') %}<a href="{{ url_for('sales.customer_prices', cid=it.cust_id) }}">Edit price</a>{% endif %}{% elif can('items.edit') %}<a href="{{ url_for('sales.item_form', item_id=it.id) }}">Edit</a>{% endif %}</td></tr>
+  <td class="n">{% if it.cust_id %}{% if can('customers.edit') %}<a href="{{ url_for('sales.customer_prices', cid=it.cust_id) }}">Edit price</a>{% endif %}{% endif %}{% if can('items.edit') %} <a href="{{ url_for('sales.item_form', item_id=it.id) }}">Edit item</a>{% endif %}</td></tr>
 {% else %}<tr><td colspan="12" class="muted">No items found.</td></tr>{% endfor %}</table></div></form>
 {% if can('items.edit') %}<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Delete a whole list of items</summary>
   <form method="post" action="{{ url_for('sales.items_delete') }}" class="rowform" style="margin-top:8px" onsubmit="return confirm('Delete this whole list of items? This cannot be undone.')">{{ csrf_field() }}

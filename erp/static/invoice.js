@@ -26,20 +26,7 @@
       `<td style="white-space:nowrap"><button type="button" class="del cp" title="Copy this line (then Paste line)" tabindex="-1" style="margin-right:2px">⧉</button><button type="button" class="del rm" title="Delete line" tabindex="-1">✕</button>` +
       `<input type="hidden" name="item_id" value="${esc(d.item_id)}"><input type="hidden" name="kind" value="${esc(d.kind || 'item')}"></td>`;
     const code = tr.querySelector('[name=code]');
-    code.addEventListener('change', () => {
-      code.value = norm(code.value);
-      const it = byCode[code.value];
-      tr.querySelector('[name=item_id]').value = it ? it.id : '';
-      tr.querySelector('[name=kind]').value = it ? it.kind : 'item';
-      if (it) {
-        tr.querySelector('[name=description]').value = it.desc;
-        tr.querySelector('[name=price]').value = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price;
-        if (it.unit && !tr.querySelector('[name=unit]').value) tr.querySelector('[name=unit]').value = it.unit;
-        if (it.kind === 'subtotal') { tr.querySelector('[name=qty]').value = ''; tr.querySelector('[name=price]').value = ''; }
-      }
-      fillPoQty(tr);
-      recalc();
-    });
+    code.addEventListener('change', () => applyCode(tr));
     tr.querySelectorAll('input').forEach(i => {
       i.addEventListener('input', () => { recalc(); ensureBlank(); });
       i.addEventListener('keydown', e => {
@@ -62,6 +49,42 @@
     if (before) body.insertBefore(tr, before); else body.appendChild(tr);
     return tr;
   }
+
+  // the item typed in a line's code box: its name, price and unit are put into the line (also when an item is REPLACED), then the totals are worked out again
+  function findItem(v) {
+    let it = byCode[v];
+    if (it || !v) return it;
+    const hits = items.filter(x => norm(x.name) === v || norm(x.desc) === v);                                   // the name was typed instead of the code
+    if (hits.length === 1) return hits[0];
+    const pre = items.filter(x => norm(x.code).startsWith(v) && (!ownItems || x.kind !== 'item' || ownItems.has(x.id)));      // a code that is only the start of one item
+    return pre.length === 1 ? pre[0] : undefined;
+  }
+  function applyCode(tr) {
+    const code = tr.querySelector('[name=code]');
+    code.value = norm(code.value);
+    const it = findItem(code.value);
+    if (it) code.value = norm(it.code);
+    tr.querySelector('[name=item_id]').value = it ? it.id : '';
+    tr.querySelector('[name=kind]').value = it ? it.kind : 'item';
+    code.classList.toggle('bad', !it && !!code.value);
+    code.title = (!it && code.value) ? 'No item with this code: the line keeps the text you typed' : '';
+    if (it) {
+      tr.querySelector('[name=description]').value = it.desc;
+      const p = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price;
+      tr.querySelector('[name=price]').value = p;
+      if (it.unit && !tr.querySelector('[name=unit]').value) tr.querySelector('[name=unit]').value = it.unit;
+      if (it.kind === 'subtotal') { tr.querySelector('[name=qty]').value = ''; tr.querySelector('[name=price]').value = ''; }
+    }
+    try { fillPoQty(tr); } catch (e) { /* the PO QTY helper must never stop the totals */ }
+    recalc();
+  }
+  // a code typed in a line is applied even if the box was never left (e.g. Save / Ctrl+P pressed straight after typing)
+  document.getElementById('invform').addEventListener('submit', () => {
+    body.querySelectorAll('tr').forEach(tr => {
+      const c = norm(tr.querySelector('[name=code]').value), id = tr.querySelector('[name=item_id]').value, cur = id ? items.find(x => String(x.id) === String(id)) : null;
+      if (c && (!cur || norm(cur.code) !== c)) applyCode(tr);
+    });
+  }, true);
 
   // copy / paste a line
   let clip = null;
@@ -308,6 +331,7 @@
 // the PO QTY of an item is filled in by itself when this PO (same customer, same PO number) already has it on an earlier DC
 let poMap = {};
 function fillPoQty(tr) {
+  const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();
   const key = norm(tr.querySelector('[name=code]').value || tr.querySelector('[name=description]').value || '');
   const f = tr.querySelector('[name=po_qty]');
   if (key && f && !f.value.trim() && poMap[key]) f.value = poMap[key];
