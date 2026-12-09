@@ -38,7 +38,7 @@
   <button class="btn small" formaction="{{ url_for('sales.items_activate') }}" name="scope" value="all" onclick="return confirm('Make ALL {{ n_inactive }} inactive items active again?')">Make ALL inactive items active</button></div>{% endif %}
 <div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Name</th><th>Company</th><th>Cost code</th><th>Customer</th><th>Category</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th><th></th></tr>
 {% for it in rows %}<tr>{% if can('items.edit') %}<td><input type="checkbox" name="{{ 'cp' if it.cust_id else 'iid' }}" value="{{ (it.cust_id ~ '-' ~ it.id) if it.cust_id else it.id }}" class="tick" title="{{ 'Removes only ' ~ it.cust_name ~ '\'s own price' if it.cust_id else 'The item itself' }}"></td>{% endif %}<td><b>{{ it.code }}</b></td><td>{{ it.name }}{% if not it.active %} <span class="tag">inactive</span>{% endif %}</td><td>{% if it.company_id %}{{ co_tag(it.company_id) }}{% else %}<span class="muted">All</span>{% endif %}</td>
-  <td class="muted">{{ it.hbl_code or '' }}</td>
+  <td class="muted">{{ it.shown_cost or '' }}</td>
   <td>{% if it.cust_id %}<a class="cat-pill" href="{{ url_for('sales.customer_prices', cid=it.cust_id) }}" title="{{ it.cust_name }}'s own price: open their price list">{{ it.cust_name }}</a>{% else %}<span class="muted">All customers (normal price)</span>{% endif %}</td>
   <td>{% if it.category %}<a class="cat-pill" href="?category={{ it.category|urlencode }}">{{ it.category }}</a>{% endif %}</td>
   <td>{{ it.description }}</td><td class="muted">{{ kinds.get(it.kind, it.kind) }}</td><td>{{ it.unit }}</td>

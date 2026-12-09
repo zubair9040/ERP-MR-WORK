@@ -347,12 +347,14 @@ def _customer_id(name, create=True):
     return x("INSERT INTO customers (name, company_id, created_at) VALUES (?, ?, ?)", (name, default_company_id(), now())), True
 
 
-def _fill_item(item_id, r, force):
+def _fill_item(item_id, r, force, shared=True):
     """An item that already exists gets the texts of the file: the DC name always (it is only a print text), the others when empty or when 'update' is ticked."""
     x("UPDATE items SET active = 1 WHERE id = ? AND active = 0", (item_id,))           # an item that is in the file is in use again (deleting a used item only made it inactive)
     if r.get("dc_name"):
         x("UPDATE items SET dc_name = ? WHERE id = ?", (r["dc_name"], item_id))
     for col_, key in (("description", "description"), ("brand", "brand"), ("hbl_code", "cost_code"), ("category", "category"), ("grp", "grp")):
+        if key == "cost_code" and not shared:
+            continue
         if r.get(key):
             x(f"UPDATE items SET {col_} = ? WHERE id = ?" + ("" if force else f" AND COALESCE({col_}, '') = ''"), (r[key], item_id))
 
@@ -396,18 +398,20 @@ def do_import(kind, rows, opts):
                     if len(stats["notes"]) < 6:
                         stats["notes"].append(f"Customer '{r['customer']}' (item {r['code']}) is not in the system: that row was skipped.")
                     continue
-                item_id = existing["id"] if existing else x("""INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category, brand, hbl_code) VALUES (?,?,?,?,0,?,?,?,?,?,?)""",
+                item_id = existing["id"] if existing else x("""INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category, brand, hbl_code) VALUES (?,?,?,?,0,?,?,?,?,?,'')""",
                                                           (r["code"], r["name"], r.get("description") or "", r["unit"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
-                                                           r.get("brand") or "", r.get("cost_code") or ""))
+                                                           r.get("brand") or ""))
                 if not existing:
                     stats["added"] += 1
                     if r.get("dc_name"):
                         x("UPDATE items SET dc_name = ? WHERE id = ?", (r["dc_name"], item_id))
                 else:
-                    _fill_item(item_id, r, bool(opts.get("update")))
-                if r["price"]:
-                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
-                         ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cu["id"], item_id, r["price"], now()))
+                    _fill_item(item_id, r, bool(opts.get("update")), shared=False)
+                if r["price"] or r.get("cost_code"):
+                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code) VALUES (?,?,?,?,?)
+                         ON CONFLICT(customer_id, item_id) DO UPDATE SET price = CASE WHEN excluded.price != 0 THEN excluded.price ELSE customer_prices.price END,
+                           updated_at = excluded.updated_at, cost_code = CASE WHEN excluded.cost_code != '' THEN excluded.cost_code ELSE customer_prices.cost_code END""",
+                      (cu["id"], item_id, r["price"] or 0, now(), r.get("cost_code") or ""))
                     stats["updated"] += 1 if existing else 0
                 continue
             if r["kind"] == "subtotal" and q("SELECT 1 FROM items WHERE kind = 'subtotal'"):

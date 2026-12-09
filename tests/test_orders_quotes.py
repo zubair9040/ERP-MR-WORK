@@ -1800,3 +1800,24 @@ def test_old_invoice_dc_finds_dc_name_of_item_deleted_and_imported_again(app):
             x("DELETE FROM invoices WHERE id = ?", (iid,))
             x("DELETE FROM items WHERE id = ?", (new,))
             commit()
+
+
+def test_cost_code_belongs_to_the_customer_not_the_shared_item(app):
+    from erp import importer
+    from erp.db import x, commit
+    with app.app_context():
+        cs = q("SELECT id, name FROM customers WHERE active = 1 ORDER BY id LIMIT 2")
+        a, b = cs[0], cs[1]
+        base = {"kind": "item", "percent": 0, "description": "", "brand": None, "category": None, "grp": None, "unit": "Each", "company_prices": {}, "name": "Zcc Item", "code": "ZZCC1"}
+        importer.do_import("items", [{**base, "price": 100, "cost_code": "10000322", "customer": a["name"]}], {})
+        importer.do_import("items", [{**base, "price": 200, "cost_code": "", "customer": b["name"]}], {})
+        iid = q("SELECT id, hbl_code FROM items WHERE code = 'ZZCC1'", one=True)
+        try:
+            assert not iid["hbl_code"]
+            ca = q("SELECT cost_code FROM customer_prices WHERE customer_id = ? AND item_id = ?", (a["id"], iid["id"]), one=True)["cost_code"]
+            cb = q("SELECT cost_code FROM customer_prices WHERE customer_id = ? AND item_id = ?", (b["id"], iid["id"]), one=True)["cost_code"]
+            assert ca == "10000322" and not cb
+        finally:
+            x("DELETE FROM customer_prices WHERE item_id = ?", (iid["id"],))
+            x("DELETE FROM items WHERE id = ?", (iid["id"],))
+            commit()

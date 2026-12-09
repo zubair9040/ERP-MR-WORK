@@ -438,7 +438,7 @@ def items():
         zero = " AND NOT (i.kind = 'item' AND i.price = 0 AND EXISTS (SELECT 1 FROM customer_prices z WHERE z.item_id = i.id))"
         if a.get("hide0") == "1":
             zero += " AND (i.price > 0 OR i.kind != 'item')"
-        for r in q(f"SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price FROM items i WHERE 1 = 1 {iw}{zero} ORDER BY i.code LIMIT 3000", args):
+        for r in q(f"SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price, i.hbl_code AS shown_cost FROM items i WHERE 1 = 1 {iw}{zero} ORDER BY i.code LIMIT 3000", args):
             rows.append(dict(r))
     cw, ca = rep_filter()
     cond, cargs = "", {**args, **ca}
@@ -448,7 +448,7 @@ def items():
     if co_f:
         cond += " AND c.company_id = :cof"
         cargs["cof"] = co_f
-    for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, cp.price AS shown_price FROM customer_prices cp JOIN items i ON i.id = cp.item_id
+    for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, cp.price AS shown_price, COALESCE(cp.cost_code, '') AS shown_cost FROM customer_prices cp JOIN items i ON i.id = cp.item_id
                    JOIN customers c ON c.id = cp.customer_id WHERE 1 = 1 {iw} {cw} {cond} ORDER BY i.code, c.name COLLATE NOCASE LIMIT 3000""", cargs):
         rows.append(dict(r))
     rows.sort(key=lambda r: (r["kind"] != "item", (r["code"] or "").upper(), (r["cust_name"] or "").upper()))

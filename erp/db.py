@@ -405,6 +405,7 @@ MIGRATIONS = {
     "wh_lines": [("ctn", "REAL"), ("ppc", "REAL"), ("loose", "REAL")],
     "credit_notes": [("company_id", "INTEGER")],
     "order_lines": [("ctn_qty", "TEXT DEFAULT ''")],
+    "customer_prices": [("cost_code", "TEXT DEFAULT ''")],
     "customer_branches": [("region", "TEXT DEFAULT ''"), ("branch_type", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''")],
     "hbl_dcs": [("dc_no", "INTEGER")],
     "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''"), ("lh_top", "REAL"), ("lh_foot", "REAL"), ("price_mode", "TEXT DEFAULT ''"), ("hide_fields", "TEXT DEFAULT ''")],
@@ -447,6 +448,11 @@ def init_db(path):
             if not hid:
                 con.execute("UPDATE companies SET hide_fields = ? WHERE id = ?", (gst_hide if gst else non_hide, cid))
         con.execute("INSERT INTO settings (key, value) VALUES ('invfields_v2', '1')")
+    if not con.execute("SELECT 1 FROM settings WHERE key = 'cp_cost_v1'").fetchone():
+        # the cost code (EXP code on the DC) now belongs to the CUSTOMER's price row, not to the shared item: an item that only one customer has a price for keeps its code there
+        con.execute("""UPDATE customer_prices SET cost_code = (SELECT i.hbl_code FROM items i WHERE i.id = customer_prices.item_id)
+                       WHERE COALESCE(cost_code, '') = '' AND (SELECT COUNT(*) FROM customer_prices c2 WHERE c2.item_id = customer_prices.item_id) = 1""")
+        con.execute("INSERT INTO settings (key, value) VALUES ('cp_cost_v1', '1')")
     from .perms import seed
     seed(con)
     _backfill_customers(con)
