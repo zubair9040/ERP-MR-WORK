@@ -269,7 +269,7 @@ class Doc:
         for n, (k, v) in enumerate(rows):
             yy = ytop + n * rh
             if n % 2 == 0:
-                self.rect(x + 0.3, yy + 0.3, width - 0.6, rh - 0.3, fill=self.tint2)
+                self.rect(x + 0.4, yy + 0.4, width - 0.8, rh - 0.8, fill=self.tint2)
             self.text(x + 2.5, yy + 1.35, k, "Helvetica-Bold", 7, color=self.accent)
             self.text(x + width - 2.5, yy + 1.0, v, "Helvetica-Bold", 10.5 if (bold_first and n == 0) else 9, "r")
             if n:
@@ -532,10 +532,10 @@ def summary_pages(doc, items, title_no=""):
     pos = ", ".join(sorted({d["po"] for d in items if d["po"]}))
     for pn, idx in enumerate(pages, 1):
         doc.header("SUMMARY", title_no, _doc_date(items, title_no))
-        doc.rect(LM, 43, 112, 14, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
+        doc.rect(LM, 43, 112, 16, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
         doc.text(LM + 3.5, 45, "SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
         doc.text(LM + 3.5, 49.5, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
-        doc.keybox(43, [("SUMMARY NO", title_no)] + ([("TYPE", kinds[0].upper() if len(kinds) == 1 else "MIXED")] if kinds else []) + [("INVOICES", len(items))], width=70, height=14)
+        doc.keybox(43, [("SUMMARY NO", title_no)] + ([("TYPE", kinds[0].upper() if len(kinds) == 1 else "MIXED")] if kinds else []) + [("INVOICES", len(items))], width=70, height=16)
         y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], aligns, fonts=(6.5, 8), bold_rows={k for k, i in enumerate(idx) if i in bold})
         if pn == len(pages):
             cx = centers(widths)
@@ -566,8 +566,8 @@ def item_pages(doc, items, ref=""):
         doc.rect(LM, 43, 112, 16, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
         doc.text(LM + 3.5, 45, "ITEM SUMMARY FOR  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
         doc.text(LM + 3.5, 50, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
-        pos = sorted({d["po"] for d in items if d["po"]})
-        doc.keybox(43, [("ITEM SUMMARY #", ref)] + ([("PO #", pos[0])] if len(pos) == 1 else []) + [("INVOICES", len(items))], width=70, height=16)   # a PO number only when the summary has one PO
+        pos = {d["po"] for d in items}                                        # one PO shared by every invoice shows that PO; different POs show MULTIPLE
+        doc.keybox(43, [("ITEM SUMMARY #", ref)] + ([("PO #", next(iter(pos)) if len(pos) == 1 else "MULTIPLE")] if len(pos) > 1 or next(iter(pos), "") else []) + [("INVOICES", len(items))], width=70, height=16)   # a PO number only when the summary has one PO
         y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
         if pn == len(pages):
             cx = centers(widths)

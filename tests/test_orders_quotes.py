@@ -2131,3 +2131,24 @@ def test_summary_excel_survives_control_characters_in_text(app):
     ws = _safe_sheet(openpyxl.Workbook().active)
     ws.append(["Pen\x07 blue\x1b", 5, None])
     assert ws["A1"].value == "Pen blue" and ws["B1"].value == 5
+
+
+def test_item_summary_shows_po_or_multiple(app):
+    import pymupdf
+    from erp import batchpdf
+    from erp.companies import co_settings
+    with app.app_context():
+        ids = [r["id"] for r in q("SELECT id FROM invoices ORDER BY id LIMIT 2")]
+        items = batchpdf.collect(ids)
+        s = co_settings(items[0]["inv"]["company_id"])
+
+        def text(pos):
+            for d, p in zip(items, pos):
+                d["po"] = p
+            return pymupdf.open(stream=batchpdf.build(items, "items", s, {}, summary_no="5001"), filetype="pdf")[0].get_text()
+        assert "PO #" in text(["411123", "411123"])
+        assert "MULTIPLE" not in text(["411123", "411123"])
+        for mixed in (["411123", ""], ["411123", "999"]):
+            tx = text(mixed)
+            assert "PO #" in tx and "MULTIPLE" in tx and "411123" not in tx
+        assert "PO #" not in text(["", ""])
