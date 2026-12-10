@@ -13,6 +13,11 @@
     {% for c_ in all_cities %}<label class="check"><input type="checkbox" name="city" value="{{ c_ }}" {{ 'checked' if c_ in cities_sel }}> {{ c_ }}</label>
     {% else %}<span class="muted">No cities yet. Add the city on each customer.</span>{% endfor %}
   </div></details>
+  <details class="msel custsel"><summary>Customers{% if picked %} <b>({{ picked|length }})</b>{% endif %}</summary><div class="msel-box" style="min-width:min(380px, 92vw);max-height:360px">
+    <input type="search" class="custfind" placeholder="Type a name, code or city to find…" style="width:100%;margin-bottom:6px" autocomplete="off">
+    <div class="muted custcount" style="font-size:12px;margin-bottom:4px"></div>
+    {% for c_ in pick_list %}<label class="check" data-k="{{ (c_.name ~ ' ' ~ (c_.code or '') ~ ' ' ~ (c_.city or ''))|lower }}"><input type="checkbox" name="cust" value="{{ c_.id }}" {{ 'checked' if c_.id in picked }}> {{ c_.name }} <span class="muted">{{ c_.code or '' }}</span></label>{% endfor %}
+  </div></details>
   <label>Sort<select name="sort">
     {% for k, t in [('name', 'Name A → Z'), ('name_desc', 'Name Z → A'), ('bal_desc', 'Balance: highest first'), ('bal_asc', 'Balance: lowest first'), ('code', 'Customer code'), ('city', 'City')] %}
     <option value="{{ k }}" {{ 'selected' if sort == k }}>{{ t }}</option>{% endfor %}</select></label>
@@ -20,16 +25,17 @@
   <label class="check"><input type="checkbox" name="inactive" value="1" {{ 'checked' if request.args.inactive }}> Include inactive</label>
   <button class="btn grey">Filter</button>
   {% if filtered %}<a class="btn light clearf" href="{{ url_for('sales.customers') }}">✕ Clear filter</a>{% endif %}
-  {% set qs = request.query_string.decode() %}<a class="btn light" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>
-  <a class="btn light" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>
-  <a class="btn light" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=unpaid_pdf" title="Each customer with their unpaid invoices: date, date submitted, invoice no. and amount, with totals">{{ icon('pdf', 16) }} Unpaid bills PDF</a>
-  <a class="btn light" href="?{{ qs }}{{ '&' if qs }}export=unpaid_xlsx" title="Each customer with their unpaid invoices: date, date submitted, invoice no. and amount, with totals">{{ icon('excel', 16) }} Unpaid bills Excel</a>
+  {% set qs = request.query_string.decode() %}<a class="btn light xport" data-x="xlsx" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>
+  <a class="btn light xport" data-x="pdf" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>
+  <a class="btn light xport" data-x="unpaid_pdf" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=unpaid_pdf" title="Each customer with their unpaid invoices: date, date submitted, invoice no. and amount, with totals">{{ icon('pdf', 16) }} Unpaid bills PDF</a>
+  <a class="btn light xport" data-x="unpaid_xlsx" href="?{{ qs }}{{ '&' if qs }}export=unpaid_xlsx" title="Each customer with their unpaid invoices: date, date submitted, invoice no. and amount, with totals">{{ icon('excel', 16) }} Unpaid bills Excel</a>
 </form>
+<p class="muted" id="tickmsg" style="margin:-4px 0 10px;font-size:13px;display:none"></p>
 {% if filtered %}<p class="muted" style="margin:-4px 0 10px;font-size:13px">Filter on: {{ rows|length }} customer(s) shown.{% if reps_sel %} Reps: {% for r in reps if r.id in reps_sel %}{{ r.code }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}{% if cities_sel %} Cities: {{ cities_sel|join(', ') }}.{% endif %}</p>{% endif %}
 <div class="tablewrap"><table>
-<tr><th>Code</th><th>Customer</th><th>City</th><th>Rep</th><th class="hide-sm">WhatsApp</th>{% if can('amounts.view') %}<th class="n">Balance</th>{% endif %}<th></th></tr>
+<tr><th style="width:28px"><input type="checkbox" id="tickall" title="Tick / untick all customers shown"></th><th>Code</th><th>Customer</th><th>City</th><th>Rep</th><th class="hide-sm">WhatsApp</th>{% if can('amounts.view') %}<th class="n">Balance</th>{% endif %}<th></th></tr>
 {% for c in rows %}
-<tr><td class="muted nowrap">{{ c.code or '' }}</td><td><a href="{{ url_for('sales.customer_view', cid=c.id) }}"><b>{{ c.name }}</b></a>{% if all_companies()|length > 1 and not cur_company() %} {{ co_tag(c.company_id) }}{% endif %}{% if not c.active %} <span class="tag">inactive</span>{% endif %}
+<tr><td><input type="checkbox" class="rowtick" value="{{ c.id }}" {{ 'checked' if c.id in picked }} title="Tick to print / export only the ticked customers"></td><td class="muted nowrap">{{ c.code or '' }}</td><td><a href="{{ url_for('sales.customer_view', cid=c.id) }}"><b>{{ c.name }}</b></a>{% if all_companies()|length > 1 and not cur_company() %} {{ co_tag(c.company_id) }}{% endif %}{% if not c.active %} <span class="tag">inactive</span>{% endif %}
   {% if c.contact %}<div class="muted">{{ c.contact }}</div>{% endif %}</td>
   <td>{{ c.city or '' }}</td><td>{{ c.rep_code or '' }}</td><td class="hide-sm">{{ c.whatsapp or '' }}{% if not c.whatsapp %}<span class="muted">none</span>{% endif %}</td>
   {% if can('amounts.view') %}<td class="n">{{ c.balance|money }}{% if c.credit_limit and c.balance > c.credit_limit %} <span class="tag over">over limit</span>{% endif %}</td>{% endif %}
@@ -45,7 +51,33 @@
       <input type="hidden" name="back" value="{{ request.full_path }}"><button class="btn light small" title="Email {{ 'unpaid bills' if c.statement_mode == 'open' else 'statement' }} to {{ c.email }}">{{ icon('send', 14) }} Email</button></form>
     {% endif %}
     <a href="{{ url_for('sales.invoice_new', customer_id=c.id) }}">Invoice</a> · <a href="{{ url_for('sales.payment_new', customer_id=c.id) }}">Payment</a></td></tr>
-{% else %}<tr><td colspan="7" class="muted">No customers found.</td></tr>{% endfor %}
-<tr class="total"><td colspan="4">{{ rows|length }} customers</td><td class="hide-sm"></td><td class="n">{{ cur }} {{ total|money }}</td><td></td></tr>
+{% else %}<tr><td colspan="8" class="muted">No customers found.</td></tr>{% endfor %}
+<tr class="total"><td colspan="5">{{ rows|length }} customers</td><td class="hide-sm"></td><td class="n">{{ cur }} {{ total|money }}</td><td></td></tr>
 </table></div></div>
+<script>
+(function () {
+  const form = document.getElementById('custfilters'), box = form.querySelector('.custsel');
+  const pick = v => form.querySelector('.custsel input[name=cust][value="' + v + '"]');
+  const find = box.querySelector('.custfind'), cnt = box.querySelector('.custcount'), labels = [...box.querySelectorAll('label[data-k]')];
+  function count() {
+    const n = labels.filter(l => l.querySelector('input').checked).length;
+    box.querySelector('summary').innerHTML = 'Customers' + (n ? ' <b>(' + n + ')</b>' : '');
+    const m = document.getElementById('tickmsg');
+    m.style.display = n ? '' : 'none';
+    m.textContent = n + ' customer(s) ticked: Excel, PDF and Unpaid bills will have only them. Press Filter to show only them in the list.';
+  }
+  function run() { const ws = find.value.toLowerCase().split(/\s+/).filter(Boolean); let n = 0;
+    labels.forEach(r => { const ok = ws.every(w => r.dataset.k.includes(w)) || r.querySelector('input').checked; r.style.display = ok ? '' : 'none'; if (ok) n++; });
+    cnt.textContent = n + ' shown · ' + labels.filter(r => r.querySelector('input').checked).length + ' ticked'; }
+  find.addEventListener('input', run); find.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+  box.addEventListener('toggle', () => { if (box.open) { find.focus(); run(); } });
+  box.addEventListener('change', e => { const t = document.querySelector('.rowtick[value="' + e.target.value + '"]'); if (t) t.checked = e.target.checked; run(); count(); });
+  document.querySelectorAll('.rowtick').forEach(t => t.addEventListener('change', () => { const p = pick(t.value); if (p) p.checked = t.checked; count(); }));
+  document.getElementById('tickall').addEventListener('change', e => document.querySelectorAll('.rowtick').forEach(t => { t.checked = e.target.checked; const p = pick(t.value); if (p) p.checked = t.checked; }) || count());
+  document.getElementById('tickall').addEventListener('change', count);
+  document.querySelectorAll('.xport').forEach(a => a.addEventListener('click', () => {      // downloads use what is ticked / typed now, even before Filter is pressed
+    const p = new URLSearchParams(new FormData(form)); p.delete('_csrf'); p.set('export', a.dataset.x); a.href = '?' + p.toString(); }));
+  run(); count();
+})();
+</script>
 {% endblock %}

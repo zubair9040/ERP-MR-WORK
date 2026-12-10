@@ -97,9 +97,77 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
     return buf.getvalue()
 
 
+def _frame(s, ac, title, subtitle, page):
+    """The company heading (logo, name, address, title) and the page decoration (top bar, page number) of a table PDF."""
+    from .pdfs import GREY, INK, LINE, _f, _image
+    co = [Paragraph(escape(s.get("company_name", "")), ParagraphStyle("co", fontName=_f(True), fontSize=12, leading=15, textColor=INK)),
+          Paragraph(escape(" · ".join(x for x in (s.get("company_address", "").replace("\n", ", "), s.get("company_phone")) if x)),
+                    ParagraphStyle("ca", fontName=_f(), fontSize=7.5, leading=9.5, textColor=GREY))]
+    right = [Paragraph(escape(title.upper()), ParagraphStyle("ti", fontName=_f(True), fontSize=13, leading=16, textColor=ac, alignment=2)),
+             Paragraph(escape(subtitle or f"Printed {datetime.now():%d-%b-%Y %H:%M}"),
+                       ParagraphStyle("su", fontName=_f(), fontSize=7.5, leading=9.5, textColor=GREY, alignment=2))]
+    logo = _image(s["_logo"], 32 * mm, 16 * mm) if s.get("_logo") else None
+    avail_w = page[0] - 24 * mm
+    if logo:
+        logo.hAlign = "LEFT"
+        head_t = Table([[logo, co, right]], colWidths=[36 * mm, avail_w * 0.5 - 36 * mm, avail_w * 0.5])
+    else:
+        head_t = Table([[co, right]], colWidths=[avail_w * 0.5, avail_w * 0.5])
+    head_t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("LINEBELOW", (0, 0), (-1, 0), 0.6, LINE),
+                                ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+
+    def page_no(canvas, d):
+        canvas.saveState()
+        canvas.setFillColor(ac)
+        canvas.rect(0, page[1] - 2.5 * mm, page[0], 2.5 * mm, stroke=0, fill=1)
+        canvas.setFont(_f(), 7)
+        canvas.setFillColor(GREY)
+        canvas.drawString(12 * mm, 7 * mm, s.get("company_name", ""))
+        canvas.drawRightString(page[0] - 12 * mm, 7 * mm, f"Page {d.page}")
+        canvas.restoreState()
+    return head_t, page_no
+
+
+def _sections_pdf(buf, doc, page, s, ac, title, subtitle, data, widths, money_cols, totals, sections, band, heads, bold):
+    """One table per section (e.g. per customer): its name row and column headings repeat at the top of every page it runs on to."""
+    from .pdfs import INK, LINE, SOFT
+    head_t, page_no = _frame(s, ac, title, subtitle, page)
+    story = [head_t, Spacer(1, 8)]
+    for a, b in sections:
+        rows = data[a:b]
+        rep = 0
+        while rep < len(rows) and (a + rep) in band | heads:
+            rep += 1
+        st = [("FONTSIZE", (0, 0), (-1, -1), 7.5), ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 3),
+              ("BOTTOMPADDING", (0, 0), (-1, -1), 3), ("LINEBELOW", (0, rep), (-1, -1), 0.4, LINE),
+              ("ROWBACKGROUNDS", (0, rep), (-1, -1), [colors.white, colors.HexColor("#fafbfd")])]
+        for i in money_cols:
+            st.append(("ALIGN", (i, rep), (i, -1), "RIGHT"))
+        for k in range(len(rows)):
+            n = a + k
+            if n in band:
+                st += [("SPAN", (0, k), (-1, k)), ("BACKGROUND", (0, k), (-1, k), _mix_white(ac, 0.85)), ("TOPPADDING", (0, k), (-1, k), 5)]
+            elif n in heads:
+                st += [("BACKGROUND", (0, k), (-1, k), ac)]
+            elif n in bold:
+                st += [("LINEABOVE", (0, k), (-1, k), 0.8, INK), ("BACKGROUND", (0, k), (-1, k), colors.white)]
+        t = Table(rows, colWidths=widths, repeatRows=rep)
+        t.setStyle(TableStyle(st))
+        story += [t, Spacer(1, 10)]
+    if totals:
+        t = Table([data[-1]], colWidths=widths)
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), SOFT), ("LINEABOVE", (0, 0), (-1, 0), 1, INK), ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                               ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        story.append(t)
+    doc.build(story, onFirstPage=page_no, onLaterPages=page_no)
+    return buf.getvalue()
+
+
 def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=(), widths_pct=None, portrait=False,
-              head_rows=(), no_head=False):
-    """bold_rows: rows (0 = first data row) in bold; band_rows: heading rows across the whole width (e.g. a customer name)."""
+              head_rows=(), no_head=False, sections=None):
+    """bold_rows: rows (0 = first data row) in bold; band_rows: heading rows across the whole width (e.g. a customer name).
+    sections: [(first row, last row + 1)] - each its own table whose first `repeat` rows (name + column headings) repeat on every page."""
     from .companies import pdf_settings
     from .pdfs import GREY, INK, LINE, SOFT, _accent, _f, _image
     s = pdf_settings()
@@ -134,6 +202,8 @@ def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bol
     widths = [avail * l / sum(lens) for l in lens]
     if widths_pct:
         widths = [avail * p / sum(widths_pct) for p in widths_pct]
+    if sections:
+        return _sections_pdf(buf, doc, page, s, ac, title, subtitle, data, widths, money_cols, totals, sections, set(band_rows), set(head_rows), set(bold_rows))
     t = Table(data, colWidths=widths, repeatRows=off)
     st = ([] if no_head else [("BACKGROUND", (0, 0), (-1, 0), ac)]) + [("FONTSIZE", (0, 0), (-1, -1), 7.5),
           ("LINEBELOW", (0, off), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -150,33 +220,8 @@ def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bol
     for n in bold_rows:
         st += [("LINEABOVE", (0, n + off), (-1, n + off), 0.8, INK), ("BACKGROUND", (0, n + off), (-1, n + off), colors.white)]
     t.setStyle(TableStyle(st))
-    co = [Paragraph(escape(s.get("company_name", "")), ParagraphStyle("co", fontName=_f(True), fontSize=12, leading=15, textColor=INK)),
-          Paragraph(escape(" · ".join(x for x in (s.get("company_address", "").replace("\n", ", "), s.get("company_phone")) if x)),
-                    ParagraphStyle("ca", fontName=_f(), fontSize=7.5, leading=9.5, textColor=GREY))]
-    right = [Paragraph(escape(title.upper()), ParagraphStyle("ti", fontName=_f(True), fontSize=13, leading=16, textColor=ac, alignment=2)),
-             Paragraph(escape(subtitle or f"Printed {datetime.now():%d-%b-%Y %H:%M}"),
-                       ParagraphStyle("su", fontName=_f(), fontSize=7.5, leading=9.5, textColor=GREY, alignment=2))]
-    logo = _image(s["_logo"], 32 * mm, 16 * mm) if s.get("_logo") else None
-    avail_w = page[0] - 24 * mm
-    if logo:
-        logo.hAlign = "LEFT"
-        head_t = Table([[logo, co, right]], colWidths=[36 * mm, avail_w * 0.5 - 36 * mm, avail_w * 0.5])
-    else:
-        head_t = Table([[co, right]], colWidths=[avail_w * 0.5, avail_w * 0.5])
-    head_t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                                ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("LINEBELOW", (0, 0), (-1, 0), 0.6, LINE),
-                                ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    head_t, page_no = _frame(s, ac, title, subtitle, page)
     story = [head_t, Spacer(1, 8), t]
-
-    def page_no(canvas, d):
-        canvas.saveState()
-        canvas.setFillColor(ac)
-        canvas.rect(0, page[1] - 2.5 * mm, page[0], 2.5 * mm, stroke=0, fill=1)
-        canvas.setFont(_f(), 7)
-        canvas.setFillColor(GREY)
-        canvas.drawString(12 * mm, 7 * mm, s.get("company_name", ""))
-        canvas.drawRightString(page[0] - 12 * mm, 7 * mm, f"Page {d.page}")
-        canvas.restoreState()
     doc.build(story, onFirstPage=page_no, onLaterPages=page_no)
     return buf.getvalue()
 
@@ -265,10 +310,11 @@ def unpaid_bills_response(fmt_, groups, subtitle=""):
     """Unpaid bills, customer by customer: the customer's name, the column headings, then each unpaid summary (one line for
     all its bills) or loose bill, and the customer's total; the grand total at the end."""
     headers = ["Invoice date", "Submitted", "Invoice #", "Summary #", "Unpaid amount"]
-    rows, bold, band, heads = [], [], [], []
+    rows, bold, band, heads, sections = [], [], [], [], []
     for g in groups:
-        if rows:
+        if rows and fmt_ != "pdf":
             rows.append(["", "", "", "", ""])
+        start = len(rows)
         band.append(len(rows))
         rows.append([g["title"], "", "", "", ""])
         heads.append(len(rows))
@@ -280,10 +326,11 @@ def unpaid_bills_response(fmt_, groups, subtitle=""):
             rows.append([d, nice_date(r["submitted"]) if r["submitted"] else "", r["number"], r["summary"], r["amount"]])
         bold.append(len(rows))
         rows.append(["", "", "", f"Total {g['name']}"[:60], g["total"]])
+        sections.append((start, len(rows)))
     totals = [f"{len(groups)} customer{'s' if len(groups) != 1 else ''}", "", "", "Grand total", sum(g["total"] for g in groups)]
     title = "Unpaid bills"
     if fmt_ == "pdf":
         return _send(table_pdf(title, headers, rows, {4}, totals, subtitle, bold, band, widths_pct=[16, 16, 22, 22, 24], portrait=True,
-                               head_rows=heads, no_head=True), "application/pdf", _filename(title, "pdf"))
+                               head_rows=heads, no_head=True, sections=sections), "application/pdf", _filename(title, "pdf"))
     return _send(table_xlsx(title, headers, rows, {4}, totals, subtitle, bold, band, heads, no_head=True),
                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", _filename(title, "xlsx"))

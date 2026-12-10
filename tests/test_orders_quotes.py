@@ -2374,3 +2374,21 @@ def test_js_bank_po_note_zip_and_contact_saved(app):
         x("DELETE FROM invoice_lines WHERE invoice_id = ?", (inv["id"],))
         x("DELETE FROM invoices WHERE id = ?", (inv["id"],))
         commit()
+
+
+def test_customers_ticked_only_and_unpaid_pdf_repeats_headings(app):
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        ids = [r["id"] for r in q("SELECT id FROM customers WHERE active = 1 ORDER BY id LIMIT 2")]
+    page = admin.get(f"/customers?cust={ids[0]}").get_data(as_text=True)
+    assert page.count('class="rowtick"') == 1 and "custfind" in page
+    r = admin.get(f"/customers?cust={ids[0]}&export=xlsx")
+    assert r.status_code == 200
+    from erp.export import unpaid_bills_response
+    rows = [{"date": "2026-07-11", "date_to": "2026-07-11", "submitted": "", "number": str(70000 + i), "summary": "", "amount": 100} for i in range(90)]
+    with app.test_request_context():
+        data = unpaid_bills_response("pdf", [{"name": "Big Bank", "title": "Big Bank", "rows": rows, "total": 9000}], "t").get_data()
+    from pypdf import PdfReader
+    import io
+    pages = PdfReader(io.BytesIO(data)).pages
+    assert len(pages) >= 2 and all("Invoice #" in p.extract_text() and "Big Bank" in p.extract_text() for p in pages)

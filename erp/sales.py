@@ -76,6 +76,10 @@ def customers():
         where += f" AND c.city IN ({','.join(marks)})"
     if not a.get("inactive"):
         where += " AND c.active = 1"
+    picked = [int(v) for v in a.getlist("cust") if str(v).isdigit()]
+    pick_list = q(f"SELECT c.id, c.name, c.code, c.city FROM customers c WHERE 1=1 {where} ORDER BY c.name COLLATE NOCASE", args)     # for the 'Customers' tick list
+    if picked:
+        where += f" AND c.id IN ({','.join(str(v) for v in picked)})"
     sort = a.get("sort", "name")
     order = {"name": "c.name COLLATE NOCASE", "name_desc": "c.name COLLATE NOCASE DESC", "code": "c.code",
              "city": "c.city COLLATE NOCASE, c.name COLLATE NOCASE"}.get(sort, "c.name COLLATE NOCASE")
@@ -96,8 +100,8 @@ def customers():
                               data, {7}, ["Total", "", "", "", "", "", "", sum(r["balance"] for r in rows)])
     reps = q("SELECT * FROM reps ORDER BY name")
     all_cities = [r["city"] for r in q("SELECT DISTINCT city FROM customers WHERE city != '' ORDER BY city COLLATE NOCASE")]
-    filtered = bool(s or reps_sel or cities or a.get("due") or a.get("inactive") or a.get("sort", "name") != "name")
-    return render_template("customers.html", rows=rows, reps=reps, total=sum(r["balance"] for r in rows), all_cities=all_cities,
+    filtered = bool(s or reps_sel or cities or picked or a.get("due") or a.get("inactive") or a.get("sort", "name") != "name")
+    return render_template("customers.html", rows=rows, reps=reps, total=sum(r["balance"] for r in rows), all_cities=all_cities, pick_list=pick_list, picked=picked,
                            reps_sel=reps_sel, cities_sel=cities, sort=sort, filtered=filtered)
 
 

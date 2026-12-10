@@ -154,7 +154,7 @@ def test_company_bar_can_show_two_companies_together(app):
 
     def customers_shown(query):
         r = a.get(f"/company/select?{query}&next=/customers", follow_redirects=True)
-        return len(re.findall(r'<tr[^>]*>\s*<td class="muted nowrap">', r.text)), r.text
+        return len(re.findall(r'class="rowtick"', r.text)), r.text
     one, _ = customers_shown(f"c={cos[0]}")
     two, html = customers_shown(f"c={cos[0]}&c={cos[1]}")
     allc, _ = customers_shown("")
