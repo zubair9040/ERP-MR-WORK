@@ -2341,3 +2341,36 @@ def test_statement_one_line_per_summary_and_unpaid_bills_report(app):
             x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))
             x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
             commit()
+
+
+def test_js_bank_po_note_zip_and_contact_saved(app):
+    """JS Bank POs come as a .zip with the PDF inside; the note gives the contact; the contact goes on the invoice made from the PO."""
+    import io
+    import zipfile
+    from erp.poread import _js_note, _unzip
+    note = ("Note to Supplier: JS Bank Limited Karachi Site Branch (9007)\nPlot # B -53 -B Site Karachi\n021-32550082-84\nMubeena Sadiq\n"
+            "Branch Operations Manager\nD : 021-32550088\nM: 03218736949\nPlease arrange for delivery within 4 working days")
+    addr, person, phone = _js_note(note)
+    assert addr.startswith("Plot # B -53 -B Site") and person == "Mubeena Sadiq" and phone == "03218736949"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("PO_PO-JS-1_0.pdf", b"%PDF-1.4 test")
+        z.writestr("__MACOSX/._PO_PO-JS-1_0.pdf", b"junk")
+    out = _unzip([("PO_PO-JS-1_0.zip", buf.getvalue()), ("other.pdf", b"%PDF")])
+    assert [n for n, _ in out] == ["PO_PO-JS-1_0.pdf", "other.pdf"]
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cust = q("SELECT id FROM customers WHERE active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)
+    r = admin.post("/po-read/make", data={"_csrf": _tok(admin, "/po-read/"), "customer_id": cust["id"], "ngroups": "1", "nlines_0": "1",
+                                          "on_0_0": "1", "code_0_0": it["code"], "qty_0_0": "2", "price_0_0": "100", "unit_0_0": "Each", "desc_0_0": "",
+                                          "po_no_0": "PO-JS-TEST-991", "req_0": "PR-JS-TEST-1", "bc_0": "9007", "to_0": "SITE - Plot # B -53",
+                                          "cp_0": "Mubeena Sadiq", "cph_0": "03218736949"})
+    assert r.status_code == 302
+    with app.app_context():
+        inv = q("SELECT * FROM invoices WHERE po_no = 'PO-JS-TEST-991'", one=True)
+        assert inv["contact_person"] == "Mubeena Sadiq" and inv["contact_phone"] == "03218736949" and inv["branch_code"] == "9007"
+        from erp.db import x, commit
+        x("DELETE FROM invoice_lines WHERE invoice_id = ?", (inv["id"],))
+        x("DELETE FROM invoices WHERE id = ?", (inv["id"],))
+        commit()

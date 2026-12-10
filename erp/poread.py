@@ -141,6 +141,141 @@ def read_pdf_islami(data):
     return out
 
 
+def _js_note(text):
+    """JS Bank 'Note to Supplier' block: branch heading, address, then names and phone numbers. Returns (address, person, phone)."""
+    m = re.search(r"Note to Supplier:?(.*?)(?:Please arrange|Amount in Words|TERMS)", text, re.S)
+    if not m:
+        return "", "", ""
+    lines = [ln.strip() for ln in m.group(1).splitlines() if ln.strip()][1:]          # the first line is the branch heading
+    addr = lines[0] if lines and not re.match(r"^[\d\s\-+()]+$", lines[0]) else ""
+    person = ""
+    for ln in lines[1:]:
+        if re.fullmatch(r"(Mr\.?\s+|Ms\.?\s+|Mrs\.?\s+)?[A-Za-z][A-Za-z .]{2,40}", ln) and not re.search(r"manager|officer|head|operations|branch|phone|mobile|cell|contact|direct", ln, re.I):
+            person = ln
+            break
+    mob = re.search(r"(?:\+?92[\s\-]?|0)3\d{2}[\s\-]?\d{7}", m.group(1))
+    phone = re.sub(r"[\s]", "", mob.group(0)) if mob else ""
+    if phone.startswith("+92") or phone.startswith("92"):
+        phone = "0" + re.sub(r"^\+?92-?", "", phone)
+    return re.sub(r",?\s*(Karachi|Lahore)?\s*0\d{2}[\d\-\s]{6,}$", lambda k: (", " + k.group(1)) if k.group(1) else "", addr).strip(" ,"), person, phone
+
+
+def read_pdf_js(data):
+    """JS Bank purchase order (Oracle layout, wide page): S. No / Description / Unit / Req Prepared By / Req Number / Department Name /
+    Location Code / Ship To Location / Quantity / Price (Incl. Tax) / Total (Incl. Tax). One PO = one branch; every Req Number is its own invoice.
+    Item names wrap above and below the S. No; the item list can run on to the next pages (one, two or four pages)."""
+    import pymupdf
+    doc = pymupdf.open(stream=data, filetype="pdf")
+    text = "".join(p.get_text() for p in doc)
+    out = {"po_no": "", "date": "", "note": "", "incl_tax": bool(re.search(r"Incl\.?\s*Tax", text)), "rows": [], "person": "", "phone": "", "branch_code": ""}
+    m = re.search(r"Order\s*No\s*:?\s*(PO-[A-Z]+-\d+|[A-Z0-9][A-Z0-9\-/]+)", text)
+    out["po_no"] = m.group(1).strip() if m else ""
+    m = re.search(r"Dated\s*:?\s*(\d{2}-\d{2}-\d{4})", text)
+    out["date"] = m.group(1) if m else ""
+    m = re.search(r"Description:\s*(.+)", text)
+    out["note"] = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    m = re.search(r"\((\d{3,5})\)", out["note"]) or re.search(r"(\d{3,5})\s*$", out["note"])
+    if not m:
+        m = re.search(r"Note to Supplier:[^\n]*?\(?(\d{3,5})\)?\s*\n", text)
+    out["branch_code"] = m.group(1) if m else ""
+    addr, out["person"], out["phone"] = _js_note(text)
+    deliver = ""
+    w1 = doc[0].get_text("words")                    # 'To Be Delivered At:' address: the words right of the label, left of 'Bill To:', down to 'PO Status'
+    tb = next((w for w in w1 if w[4] == "To" and w[0] < 80 and any(v[4] == "Be" and abs(v[1] - w[1]) < 3 for v in w1)), None)
+    if tb:
+        bt = min([w[0] for w in w1 if w[4] == "Bill" and abs(w[1] - tb[1]) < 6] or [doc[0].rect.width * 0.6])
+        st_ = min([w[1] for w in w1 if w[4] == "PO" and w[0] < 80 and w[1] > tb[1]] or [tb[1] + 40])
+        ws_ = sorted([w for w in w1 if tb[1] - 12 < w[1] < st_ - 2 and 140 < w[0] < bt - 10], key=lambda w: (round(w[1] / 4), w[0]))
+        deliver = re.sub(r"\s+", " ", " ".join(w[4] for w in ws_)).strip(" ,")
+    out["deliver"] = re.sub(r",?\s*PK$", "", deliver).strip(" ,") or addr
+    cols, ended = None, False
+    for page in doc:
+        if ended:                        # the item list is over (its Total: was printed): the rest is terms and conditions
+            break
+        words = page.get_text("words")
+        qw = next((w for w in words if w[4] == "Quantity"), None)
+        hdr = [w for w in words if qw and abs(w[1] - qw[1]) < 4] if qw else []
+        if hdr and any(w[4] == "Description" for w in hdr):
+            hdr.sort(key=lambda w: w[0])
+            labels, cur = [], [hdr[0]]
+            for w in hdr[1:]:
+                if w[0] - cur[-1][2] > 9:
+                    labels.append(cur)
+                    cur = [w]
+                else:
+                    cur.append(w)
+            labels.append(cur)
+            names = [" ".join(w[4] for w in lb) for lb in labels]
+            keys = []
+            for nm in names:
+                low = nm.lower()
+                keys.append("sn" if low.startswith("s.") else "desc" if low.startswith("description") else "unit" if low == "unit" else
+                            "prep" if "prepared" in low else "req" if "number" in low else "dept" if "department" in low else
+                            "loc" if low.startswith("location") else "ship" if low.startswith("ship") else "qty" if low.startswith("quantity") else
+                            "price" if low.startswith("price") else "total" if low.startswith("total") else low)
+            spans = [(lb[0][0], lb[-1][2]) for lb in labels]
+            edges = [(spans[i][1] + spans[i + 1][0]) / 2 for i in range(len(spans) - 1)]
+            if keys[0] == "sn":
+                edges[0] = spans[0][1] + 8                   # item names start just right of the S. No column
+            if "desc" in keys and keys.index("desc") < len(edges):
+                edges[keys.index("desc")] = spans[keys.index("desc") + 1][0] - 5      # a long item name runs up to the Unit column
+            cols = (keys, edges)
+            top = max(w[3] for w in hdr) + 1
+        elif cols:
+            ow = [w for w in words if w[4] == "OPEN" and w[1] < page.rect.height * 0.5]
+            top = (max(w[3] for w in ow) + 2) if ow else 60
+        else:
+            continue
+        keys, edges = cols
+        def nxt(w):                      # the word right after w on the same line
+            return next((v[4] for v in sorted(words, key=lambda v: v[0]) if abs(v[1] - w[1]) < 3 and 0 < v[0] - w[2] < 15), "")
+        stops = [w[1] for w in words if w[1] > top and (w[4] in ("Total:", "TERMS") or (w[4] in ("Note", "Amount") and w[0] < 100 and nxt(w) in ("to", "in")))]
+        foot = [w[1] for w in words if w[4] == "Note" and w[1] > page.rect.height * 0.85]          # 'Note : This is a system generated report' + page number
+        ended = bool(stops)
+        bottom = min(stops + foot + [page.rect.height])
+        body = [w for w in words if top < w[1] and w[3] < bottom + 1]
+
+        def col_of(w):
+            xc = (w[0] + w[2]) / 2
+            k = 0
+            while k < len(edges) and (w[0] if keys[k] == "desc" else xc) > edges[k]:
+                k += 1
+            return keys[k]
+        anchors = sorted([w for w in body if col_of(w) == "sn" and w[4].isdigit()], key=lambda w: w[1])
+        ys = [(a[1] + a[3]) / 2 for a in anchors]
+        if out["rows"]:            # lines at the top of a page that finish the item cut by the page break
+            tail = [w for w in body if not ys or (w[1] + w[3]) / 2 < ys[0] - 7]
+            if tail and (not ys or min((w[1] + w[3]) / 2 for w in tail) < ys[0] - 7):
+                tl = " ".join(w[4] for w in sorted(tail, key=lambda w: (round(w[1] / 4), w[0])) if col_of(w) == "desc")
+                out["rows"][-1]["desc"] = (out["rows"][-1]["desc"] + " " + tl).strip()
+                body = [w for w in body if ys and (w[1] + w[3]) / 2 >= ys[0] - 7]
+        if not anchors:
+            continue
+        cuts = [top] + [(ys[i] + ys[i + 1]) / 2 for i in range(len(ys) - 1)] + [bottom]
+        for i in range(len(anchors)):
+            cell = {}
+            for w in body:
+                yc = (w[1] + w[3]) / 2
+                if cuts[i] <= yc < cuts[i + 1]:
+                    cell.setdefault(col_of(w), []).append(w)
+
+            def txt(k):
+                lines = {}
+                for w in sorted(cell.get(k, []), key=lambda w: (round(w[1]), w[0])):
+                    lines.setdefault(round(w[1] / 4), []).append(w[4])
+                return " ".join(" ".join(v) for _, v in sorted(lines.items())).strip()
+            qty, price = _num(txt("qty")), _num(txt("price"))
+            if txt("desc") and qty is not None:
+                out["rows"].append({"desc": txt("desc"), "unit": txt("unit"), "req": txt("req"), "branch": txt("ship"), "location": txt("loc"),
+                                    "ship_to": txt("ship"), "qty": qty, "price": price or 0})
+    prev = None
+    for r in out["rows"]:               # a Req Number cut by the page break: the item belongs to the request above it
+        if prev and not re.search(r"\d{3,}\s*$", r["req"] or ""):
+            r["req"] = prev["req"]
+        prev = r
+    return out
+
+
 def read_pdf(data):
     """Reads a purchase-order PDF: Bank Alfalah's layout is recognised by its 'Operating Unit' line, otherwise the BankIslami layout is used."""
     import pymupdf
@@ -148,6 +283,8 @@ def read_pdf(data):
     text = "".join(p.get_text() for p in doc)
     if "Operating Unit" in text and "Ship To" in text:
         return read_pdf_alfalah(doc, text)
+    if "JS BANK" in text.upper() and re.search(r"Order\s*No\s*:?\s*PO-JS-", text):
+        return read_pdf_js(data)
     return read_pdf_islami(data)
 
 
@@ -426,8 +563,11 @@ def build(parsed, customer_id, incl_tax):
         g_["tax"] = tax if g_["incl"] else 0.0                        # a PO that already includes tax is compared with the invoice total with GST; an exclusive PO with the amount before GST
         g_["erp_total"] = round(sum(l["qty"] * l["price_ex"] for l in g_["lines"]) * (1 + g_["tax"]), 2)
         mb = re.match(r"\s*(\d+)", g_["branch"] or "")
-        g_["branch_code"] = _branch_code(customer_id, mb.group(1) if mb else "")
+        g_["branch_code"] = _branch_code(customer_id, parsed.get("branch_code") or (mb.group(1) if mb else ""))
         g_["deliver_to"] = (g_["ship_to"] + (f" ({g_['location']})" if g_["location"] else "")).strip()
+        if parsed.get("deliver"):                   # JS Bank: the branch name and its full delivery address
+            g_["deliver_to"] = (g_["ship_to"] + " - " + parsed["deliver"]).strip(" -")
+        g_["person"], g_["phone"] = parsed.get("person", ""), parsed.get("phone", "")
         g_["dups"] = _existing(customer_id, g_["po_no"], g_["req"])
         g_["same_po"] = [] if g_["dups"] else _existing(customer_id, g_["po_no"], None)
         g_["batches"] = [dict(b) for b in q("SELECT id, po_no, date FROM po_batches WHERE void = 0 AND customer_id = ? AND UPPER(REPLACE(TRIM(po_no), ' ', '')) = ?",
@@ -436,6 +576,26 @@ def build(parsed, customer_id, incl_tax):
 
 
 # ---- routes -----------------------------------------------------------------------------------------------------
+def _unzip(blobs):
+    """A .zip from the bank (e.g. JS Bank's PO_PO-JS-72370_0.zip) is opened: its PDF / Excel files are read as if uploaded one by one."""
+    import zipfile
+    out = []
+    for name, data in blobs:
+        if name.lower().endswith(".zip") or data[:4] == b"PK\x03\x04" and not name.lower().endswith((".xlsx", ".xlsm", ".ods")):
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as z:
+                    for info in z.infolist():
+                        inner = info.filename.rsplit("/", 1)[-1]
+                        if info.is_dir() or inner.startswith((".", "__")) or not inner.lower().endswith((".pdf", ".xlsx", ".xlsm", ".ods")) or info.file_size > 30_000_000:
+                            continue
+                        out.append((inner, z.read(info)))
+            except zipfile.BadZipFile:
+                out.append((name, data))
+            continue
+        out.append((name, data))
+    return out
+
+
 @bp.route("/", methods=["GET", "POST"])
 def index():
     w, a = rep_filter()
@@ -447,7 +607,7 @@ def index():
             flash("Choose the customer and the PO file(s).", "err")
             return render_template("poread/index.html", custs=custs, cid=cid)
         _guard(cid)
-        blobs = [(f.filename, f.read()) for f in files]
+        blobs = _unzip([(f.filename, f.read()) for f in files])
         from . import poread_hbl
         hbl_files = [(n, d) for n, d in blobs if n.lower().endswith(".pdf") and poread_hbl.looks_like_hbl(d)]
         if hbl_files:
@@ -634,6 +794,8 @@ def make():
         iid = make_invoice(cid, None, f"From PO {f.get('po_no_%d' % gi, '')}" + (f" ({btype} branch)" if btype else "") + (f". Amount on the PO: {po_amt}" if po_amt else ""), lines)
         x("UPDATE invoices SET po_no = ?, ref_no = ?, branch_code = ?, deliver_to = ? WHERE id = ?",
           (f.get("po_no_%d" % gi, "").strip(), f.get("req_%d" % gi, "").strip(), f.get("bc_%d" % gi, "").strip(), f.get("to_%d" % gi, "").strip(), iid))
+        if f.get("cp_%d" % gi, "").strip() or f.get("cph_%d" % gi, "").strip():
+            x("UPDATE invoices SET contact_person = ?, contact_phone = ? WHERE id = ?", (f.get("cp_%d" % gi, "").strip(), f.get("cph_%d" % gi, "").strip(), iid))
         if btype in ("Conventional", "Islamic"):
             x("UPDATE invoices SET branch_type = ? WHERE id = ?", (btype, iid))
             bc = f.get("bc_%d" % gi, "").strip().lstrip("0")
