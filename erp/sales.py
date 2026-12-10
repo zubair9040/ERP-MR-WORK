@@ -154,6 +154,8 @@ def customer_form(cid=None):
             cid = x(f"INSERT INTO customers ({', '.join(vals)}, created_at) VALUES ({', '.join(':' + k for k in vals)}, :ca)",
                     {**vals, "ca": now()})
         commit()
+        if request.args.get("popup") and not c:          # added from an invoice / order / quotation in another tab: tell that tab and close
+            return render_template("party_added.html", kind="customer", pid=cid, name=vals["name"], back=url_for("sales.customer_view", cid=cid))
         flash("Customer saved.", "ok")
         return redirect(url_for("sales.customer_view", cid=cid))
     return render_template("customer_form.html", c=c, reps=reps, f={})
@@ -1772,7 +1774,7 @@ def invoices_print():
     from . import batchpdf, billsum, gstinv
     from .companies import co_images, co_settings
     what = request.form.get("what")
-    if what not in ("invoices", "dcs", "slips", "summary", "items", "pack", "billpack"):
+    if what not in ("invoices", "dcs", "slips", "summary", "items", "pack", "billpack", "invdc"):
         abort(400)
     ids = _ticked_ids()
     if not ids:
@@ -1816,14 +1818,16 @@ def invoices_print():
         pdf = batchpdf.build_pack(items, s_, imgs, summ_no, stis, undertaking=bool(hbl_c) and {d["inv"]["customer_id"] for d in items} == {hbl_c}, gst_label=label_no)
     elif what == "billpack":      # branch summary, item summary, then for every bill: its invoice followed by its DC
         pdf = batchpdf.build_billpack(items, s_, imgs, summ_no)
+    elif what == "invdc":         # no summary: for every bill its invoice, then its DC
+        pdf = batchpdf.build_invdc(items, s_, imgs)
     else:
         pdf = batchpdf.build(items, what, s_, imgs, summary_no=summ_no)
-    if what in ("invoices", "pack", "billpack"):          # printing the bills = the bills are made: show "Bill done" where nothing was marked yet
+    if what in ("invoices", "pack", "billpack", "invdc"):          # printing the bills = the bills are made: show "Bill done" where nothing was marked yet
         for d in items:
             if not d["inv"]["void"] and stage_of(d["inv"]) == 0:
                 set_stage(d["inv"]["id"], 1, g.user["name"])
         commit()
-    label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "pack": "Bill_pack", "billpack": "Bill_pack"}[what]
+    label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "pack": "Bill_pack", "billpack": "Bill_pack", "invdc": "Invoice_DC"}[what]
     nums = sorted(d["inv"]["number"] for d in items)
     names = {d["inv"]["cname"] for d in items}
     span = str(nums[0]) if nums[0] == nums[-1] else f"{nums[0]}-{nums[-1]}"
@@ -1921,7 +1925,7 @@ def _summaries_workbook(sids):
     per = []
     for sid in sids:
         s = _summary_or_404(sid)
-        ids = [r["invoice_id"] for r in q(f"SELECT l.invoice_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = :sid {cw}", dict(ca, sid=sid))]
+        ids = [r["invoice_id"] for r in q(f"SELECT l.invoice_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id WHERE l.summary_id = :sid {cw}", dict(ca, sid=sid))]
         per.append((s, batchpdf.collect(ids) if ids else []))
     wb = openpyxl.Workbook()
     ws = _safe_sheet(wb.active)

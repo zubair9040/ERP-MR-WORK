@@ -33,7 +33,38 @@
       else if (e.key === 'Tab') { if (box.style.display !== 'none' && shown[hi] && inp.value.trim() && inp.value !== label()) pick(shown[hi]); else close(); }
       else if (e.key === 'Escape') { if (box.style.display !== 'none') { e.stopPropagation(); e.preventDefault(); inp.value = label(); close(); } }
     });
-    inp.addEventListener('blur', () => { setTimeout(() => { close(); if (!sel.value) inp.value = ''; else inp.value = label(); }, 120); });
+    // a name typed that is not saved yet: offer to add it in a new tab (this page stays open, nothing typed is lost)
+    const addUrl = sel.dataset.addUrl, kind = sel.dataset.addKind || 'customer';
+    let note = null, waiting = false;
+    function offer(name) {
+      if (!addUrl) return false;
+      if (!note) { note = document.createElement('div'); note.className = 'combo-add';
+        note.style.cssText = 'margin-top:6px;padding:8px 10px;border:1px solid #f59e0b;background:#fffbeb;color:#92400e;border-radius:9px;font-size:13.5px;font-weight:500;white-space:normal;text-transform:none;letter-spacing:0';
+        wrap.appendChild(note); }
+      note.innerHTML = '';
+      const t = document.createElement('div'); t.textContent = '"' + name + '" is not saved as a ' + kind + ' yet. Add it first, then carry on here.';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.style.marginTop = '6px'; b.textContent = '+ Add "' + name + '" as a new ' + kind + ' (opens a new tab)';
+      b.addEventListener('click', () => { waiting = true; window.open(addUrl + (addUrl.includes('?') ? '&' : '?') + 'popup=1&name=' + encodeURIComponent(name), '_blank'); });
+      note.appendChild(t); note.appendChild(b); note.style.display = 'block';
+      return true;
+    }
+    const hideNote = () => { if (note) note.style.display = 'none'; };
+    sel.addEventListener('change', hideNote);
+    window.addEventListener('message', e => {
+      if (e.origin !== window.location.origin || !e.data || e.data.type !== 'erp-added' || e.data.kind !== kind) return;
+      if (![...sel.options].some(o => o.value === String(e.data.id))) { const o = document.createElement('option'); o.value = e.data.id; o.text = e.data.name; sel.appendChild(o); }
+      if (waiting || !sel.value) { waiting = false; sel.value = String(e.data.id); inp.value = e.data.name; hideNote(); sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    });
+    inp.addEventListener('blur', () => { setTimeout(() => {
+      close();
+      const typed = inp.value.trim();
+      if (!sel.value || (typed && typed !== label())) {
+        const exact = opts().find(o => o.text.trim().toLowerCase() === typed.toLowerCase());
+        if (exact) { pick(exact); return; }
+        if (typed && addUrl) { sel.value = ''; offer(typed); return; }        // keep what was typed and show the "add it" box (no old customer left picked)
+        inp.value = label();
+      } else { inp.value = label(); hideNote(); }
+    }, 150); });
     sel.addEventListener('change', () => { inp.value = label(); });
     const form = sel.form;
     if (form && wasRequired) form.addEventListener('submit', e => { if (!sel.value) { e.preventDefault(); inp.focus(); inp.style.outline = '2px solid #ef4444'; } });

@@ -711,6 +711,12 @@ def merge(parts):
 def build_billpack(items, s, imgs, summary_no):
     """Branch summary + item summary + one invoice and one DC per bill (the invoice, then its DC)."""
     parts = [build(items, "summary", s, imgs, summary_no, label="CUSTOMER COPY"), build(items, "items", s, imgs, summary_no)]
+    return merge(parts + [build_invdc(items, s, imgs)])
+
+
+def build_invdc(items, s, imgs):
+    """Every ticked bill: its invoice followed by its DC (no summary pages, no summary number)."""
+    parts = []
     for d in items:
         parts.append(build([d], "invoices", s, imgs))
         parts.append(build([d], "dcs", s, imgs))

@@ -53,6 +53,8 @@ def _table(title, headers, rows, money_cols, totals=None, filters=None, note="")
         extra["cust_names"] = [r["name"] for r in q("SELECT name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE LIMIT 2000")]
     if "item" in f_:
         extra["item_codes"] = [r["code"] for r in q("SELECT code FROM items WHERE kind = 'item' AND active = 1 AND code != '' ORDER BY code")]
+        extra["item_list"] = [(r["code"], r["d"]) for r in q("""SELECT code, COALESCE(NULLIF(description, ''), name, '') AS d FROM items
+                                                                  WHERE kind = 'item' AND active = 1 AND code != '' ORDER BY code""")]
     return render_template("report.html", title=title, headers=headers, rows=rows, money_cols=money_cols,
                            totals=totals, filters=filters or [], note=note, scales=AGING_SCALES, sorts=SORTS, **extra)
 
@@ -86,6 +88,11 @@ def _item_where(line="l", item="it"):
     if a.get("item", "").strip():
         w += f" AND ({line}.code LIKE :f_item OR {line}.description LIKE :f_item OR {item}.name LIKE :f_item)"
         args["f_item"] = f"%{a['item'].strip()}%"
+    picked = [v.strip() for v in a.getlist("items") if v.strip()]           # items ticked in the Items box
+    if picked:
+        for n, v in enumerate(picked):
+            args[f"f_it{n}"] = v.upper()
+        w += f" AND UPPER({line}.code) IN ({', '.join(f':f_it{n}' for n in range(len(picked)))})"
     groups = [v for v in a.getlist("group") if v]
     for n, v in enumerate(groups):
         args[f"f_grp{n}"] = "" if v == "(none)" else v

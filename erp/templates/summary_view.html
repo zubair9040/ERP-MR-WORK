@@ -12,7 +12,7 @@
 <form method="post" id="selform" action="{{ url_for('sales.invoices_print') }}" target="_blank">{{ csrf_field() }}
 {% for r in rows %}<input type="hidden" name="inv" value="{{ r.id }}">{% endfor %}
 <p style="display:flex;gap:8px;flex-wrap:wrap">
-  {% for w, t in [('summary', 'Branch summary'), ('items', 'Item summary'), ('billpack', 'BILL PACK'), ('invoices', 'Invoices'), ('dcs', 'DCs')] %}
+  {% for w, t in [('summary', 'Branch summary'), ('items', 'Item summary'), ('billpack', 'BILL PACK'), ('invdc', 'Invoice + DC'), ('invoices', 'Invoices'), ('dcs', 'DCs')] %}
   <button class="btn light small" name="what" value="{{ w }}" {{ 'disabled' if not rows }}>{{ icon('print', 14) }} Print {{ t }}</button>{% endfor %}
   <a class="btn light small" href="{{ url_for('sales.summary_excel', sid=s.id) }}">{{ icon('excel', 14) }} Excel (branch, item summary, item wise)</a></p>
 </form>

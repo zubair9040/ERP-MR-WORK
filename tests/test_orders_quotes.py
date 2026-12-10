@@ -435,7 +435,9 @@ def test_ticked_invoices_print_as_bills_dcs_slips_and_summaries_and_bulk_marks(a
     assert len(pdf("summary")) == 1 and len(pdf("items")) == 1
     bp_ = pdf("billpack")
     assert len(bp_) >= 2 + 2 * 5 and "DELIVERY MEMO" in "".join(pg.get_text() for pg in bp_)       # summary + item summary + invoice and DC of each of the 5 bills
-    assert "BILL PACK" in page
+    assert "BILL PACK" in page and "Invoice + DC" in page
+    ivd = pdf("invdc")
+    assert len(ivd) >= 2 * 5 and "SUMMARY" not in ivd[0].get_text() and "DELIVERY MEMO" in ivd[1].get_text()     # invoice then its DC, no summary pages
     assert len(pdf("pack")) >= 9              # 2 summaries + 2 sales tax invoices (GST companies) + item summary + a bill for every invoice
     text = pdf("invoices")[0].get_text()
     assert "NET AMOUNT (TOTAL INCL. TAX)" in text and "SUB TOTAL (TAX ITEMS)" in text           # the totals box at the end, like the HBL pack
@@ -2213,3 +2215,55 @@ def test_hbl_branch_code_is_the_number_not_the_whole_address_text(app):
     assert branch_code_of("XX Block DHA Lahore 2337-HBL kyaban e Iqbal ,") == "2337"
     assert branch_code_of("Head Office") == "Head Office"
     assert branch_code_of("") == ""
+
+
+def test_summary_excel_works_with_a_company_chosen_in_the_company_bar(app):
+    import io
+    import openpyxl
+    from erp.db import x, commit
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        inv = q("SELECT id, number, company_id FROM invoices WHERE void = 0 ORDER BY id LIMIT 1", one=True)
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 987790, '2026-12-01')", (inv["company_id"],))
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sid, inv["id"]))
+        commit()
+    with c.session_transaction() as s:
+        s["cos"] = [inv["company_id"]]
+    try:
+        r = c.get(f"/summaries/{sid}/excel")
+        assert r.status_code == 200, r.status_code
+        wb = openpyxl.load_workbook(io.BytesIO(r.data))
+        assert any(row[3] == inv["number"] for row in wb["Branch summary"].iter_rows(values_only=True))
+        assert c.get("/summaries/export").status_code == 200
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
+            commit()
+
+
+def test_sales_by_item_report_filters_on_several_ticked_items(app):
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        codes = [r["code"] for r in q("""SELECT l.code, COUNT(*) n FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id
+                                          WHERE l.kind = 'item' AND l.code != '' AND i.void = 0 GROUP BY UPPER(l.code) ORDER BY n DESC LIMIT 3""")]
+    assert len(codes) == 3
+    page = c.get("/reports/sales?by=item&from=2000-01-01&to=2099-12-31").text
+    assert 'name="items"' in page and "itemfind" in page
+    page = c.get("/reports/sales", query_string={"by": "item", "from": "2000-01-01", "to": "2099-12-31", "items": codes[:2]}).text
+    table = page.split('<div class="tablewrap">')[-1]
+    assert table.count("<tr><td") == 2, table.count("<tr><td")           # just the two ticked items
+
+
+def test_customer_added_from_another_tab_is_sent_back_to_that_tab(app):
+    from erp.db import x, commit
+    c = _client(app, "admin", "admin12345")
+    page = c.get("/customers/new?popup=1&name=ZZ%20Popup%20Cust").text
+    assert 'value="ZZ Popup Cust"' in page
+    assert "data-add-url" in c.get("/invoices/new").text
+    t = _tok(c, "/customers/new?popup=1&name=ZZ")
+    r = c.post("/customers/new?popup=1&name=ZZ%20Popup%20Cust", data={"_csrf": t, "name": "ZZ Popup Cust"})
+    assert r.status_code == 200 and "erp-added" in r.text and "ZZ Popup Cust" in r.text
+    with app.app_context():
+        x("UPDATE customers SET active = 0 WHERE name = 'ZZ Popup Cust'")
+        commit()

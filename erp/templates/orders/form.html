@@ -8,7 +8,7 @@
   <div class="card">
     <div class="qb-bar" style="padding:0 0 14px;border:0">
       <label>SHOP / CUSTOMER
-        <select name="customer_id" id="customer" class="combo" required>
+        <select name="customer_id" id="customer" class="combo" required {% if can('customers.edit') %}data-add-url="{{ url_for('sales.customer_form') }}"{% endif %} data-add-kind="customer">
           <option value="">— choose customer —</option>
           {% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if f.get('customer_id')|string == c.id|string }}>{{ c.name }}</option>{% endfor %}
         </select></label>

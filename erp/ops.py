@@ -147,6 +147,8 @@ def supplier_form(sid=None):
             sid = x(f"INSERT INTO suppliers ({', '.join(vals)}, created_at) VALUES ({', '.join(':' + k for k in vals)}, :ca)",
                     {**vals, "ca": now()})
         commit()
+        if request.args.get("popup") and not s:          # added from a purchase bill in another tab: tell that tab and close
+            return render_template("party_added.html", kind="supplier", pid=sid, name=vals["name"], back=url_for("ops.supplier_view", sid=sid))
         flash("Supplier saved.", "ok")
         return redirect(url_for("ops.supplier_view", sid=sid))
     return render_template("ops/supplier_form.html", s=s, f={})

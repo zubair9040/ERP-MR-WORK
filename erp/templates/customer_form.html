@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ 'Edit ' ~ c.name if c else 'New customer' }}{% endblock %}
-{% macro v(key, default='') %}{{ f[key] if f and key in f else (c[key] if c else default) }}{% endmacro %}
+{% macro v(key, default='') %}{{ f[key] if f and key in f else (c[key] if c else request.args.get(key, default)) }}{% endmacro %}
 {% block content %}
 <form method="post" class="card">
   {{ csrf_field() }}

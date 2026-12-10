@@ -39,8 +39,24 @@
     {% if 'cust' in filters %}<label>Customer<input name="cust" value="{{ request.args.cust or '' }}" list="custnames" placeholder="Name or code" style="width:190px"></label>
       <datalist id="custnames">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist>{% endif %}
     {% if 'sup' in filters %}<label>Supplier<input name="sup" value="{{ request.args.sup or '' }}" placeholder="Supplier name" style="width:170px"></label>{% endif %}
-    {% if 'item' in filters %}<label>Item<input name="item" value="{{ request.args.item or '' }}" list="itemcodes" placeholder="Code or name" style="width:150px"></label>
-      <datalist id="itemcodes">{% for n in item_codes %}<option value="{{ n }}">{% endfor %}</datalist>{% endif %}
+    {% if 'item' in filters %}{% set its_ = request.args.getlist('items') %}
+      <details class="msel itemsel"><summary>Items{% if its_ %} <b>({{ its_|length }})</b>{% endif %}</summary><div class="msel-box" style="min-width:min(420px, 92vw);max-height:360px;left:auto;right:0">
+        <input type="search" class="itemfind" placeholder="Type code or description to find…" style="width:100%;margin-bottom:6px" autocomplete="off">
+        <div class="muted itemcount" style="font-size:12px;margin-bottom:4px"></div>
+        {% for code, d in item_list %}<label class="check" data-k="{{ (code ~ ' ' ~ d)|lower }}"><input type="checkbox" name="items" value="{{ code }}" {{ 'checked' if code in its_ }}> <b>{{ code }}</b> <span class="muted">{{ d }}</span></label>{% endfor %}
+      </div></details>
+      <label>Item text<input name="item" value="{{ request.args.item or '' }}" list="itemcodes" placeholder="Code or description" style="width:150px"></label>
+      <datalist id="itemcodes">{% for code, d in item_list %}<option value="{{ code }}">{{ d }}</option>{% endfor %}</datalist>
+      <script>
+      document.querySelectorAll('.itemsel').forEach(box => {
+        const find = box.querySelector('.itemfind'), cnt = box.querySelector('.itemcount'), rows = [...box.querySelectorAll('label[data-k]')];
+        const run = () => { const ws = find.value.toLowerCase().split(/\s+/).filter(Boolean); let n = 0;
+          rows.forEach(r => { const ok = ws.every(w => r.dataset.k.includes(w)) || r.querySelector('input').checked; r.style.display = ok ? '' : 'none'; if (ok) n++; });
+          cnt.textContent = n + ' shown · ' + rows.filter(r => r.querySelector('input').checked).length + ' ticked'; };
+        find.addEventListener('input', run); box.addEventListener('change', run); box.addEventListener('toggle', () => { if (box.open) { find.focus(); run(); } }); run();
+        find.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+      });
+      </script>{% endif %}
     {% if 'group' in filters %}{% set gs = request.args.getlist('group') %}<details class="msel"><summary>Item group{% if gs %} <b>({{ gs|length }})</b>{% endif %}</summary><div class="msel-box">
       {% for g_ in groups %}<label class="check"><input type="checkbox" name="group" value="{{ g_ }}" {{ 'checked' if g_ in gs }}> {{ g_ }}</label>{% else %}<span class="muted">No groups yet. Set them on the Items page.</span>{% endfor %}
       {% if groups %}<label class="check"><input type="checkbox" name="group" value="(none)" {{ 'checked' if '(none)' in gs }}> <i>No group</i></label>{% endif %}</div></details>{% endif %}

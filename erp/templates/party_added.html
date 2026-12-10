@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ kind|capitalize }} saved{% endblock %}
+{% block content %}
+<div class="card"><h3>{{ kind|capitalize }} "{{ name }}" is saved.</h3>
+<p>Go back to the other tab: it is already picked there. This tab closes by itself; if it stays open, just close it.</p>
+<p><a href="{{ back }}">Open the {{ kind }}</a></p></div>
+{% endblock %}
+{% block scripts %}
+<script>
+try { if (window.opener) { window.opener.postMessage({type: 'erp-added', kind: {{ kind|tojson }}, id: {{ pid }}, name: {{ name|tojson }}}, window.location.origin); setTimeout(() => window.close(), 400); } } catch (e) {}
+</script>
+{% endblock %}

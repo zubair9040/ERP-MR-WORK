@@ -14,7 +14,7 @@
   <div class="qb-main">
     <div class="qb-bar">
       <label>{{ 'SUPPLIER' if is_p else 'CUSTOMER' }}
-        <select name="party_id" required><option value="">— choose —</option>
+        <select name="party_id" class="combo" required {% if can('purchases.create' if is_p else 'customers.edit') %}data-add-url="{{ url_for('ops.supplier_form') if is_p else url_for('sales.customer_form') }}"{% endif %} data-add-kind="{{ 'supplier' if is_p else 'customer' }}"><option value="">— choose —</option>
           {% set cur_party = (f.party_id or (doc.supplier_id if is_p else doc.customer_id) if doc else f.party_id)|string %}
           {% for p in parties %}<option value="{{ p.id }}" {{ 'selected' if cur_party == p.id|string }}>{{ p.name }}</option>{% endfor %}
         </select></label>

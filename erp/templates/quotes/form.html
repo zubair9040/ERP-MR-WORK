@@ -9,6 +9,28 @@
         <input list="custlist" id="custname" name="customer_name" value="{{ f.get('party') or f.get('customer_name', '') }}" autocomplete="off" required></label>
       <input type="hidden" name="customer_id" id="custid" value="{{ f.get('customer_id') or '' }}">
       <datalist id="custlist">{% for c in customers %}<option value="{{ c.name }}">{% endfor %}</datalist>
+      <div id="custadd" style="display:none;margin-top:6px;padding:8px 10px;border:1px solid #f59e0b;background:#fffbeb;color:#92400e;border-radius:9px;font-size:13.5px"></div>
+      <script>
+      (function () {
+        const nm = document.getElementById('custname'), idf = document.getElementById('custid'), box = document.getElementById('custadd');
+        const list = () => [...document.querySelectorAll('#custlist option')].map(o => o.value);
+        let waiting = false;
+        function check() {
+          const v = nm.value.trim();
+          if (!v || list().some(n => n.toLowerCase() === v.toLowerCase())) { box.style.display = 'none'; return; }
+          box.innerHTML = ''; const t = document.createElement('div'); t.textContent = '"' + v + '" is not saved as a customer yet. You can still make the quotation, or add the customer first:';
+          {% if can('customers.edit') %}const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.style.marginTop = '6px'; b.textContent = '+ Add "' + v + '" as a new customer (opens a new tab)';
+          b.addEventListener('click', () => { waiting = true; window.open({{ url_for('sales.customer_form')|tojson }} + '?popup=1&name=' + encodeURIComponent(v), '_blank'); });
+          box.appendChild(t); box.appendChild(b);{% else %}box.appendChild(t);{% endif %} box.style.display = 'block';
+        }
+        nm.addEventListener('change', check); nm.addEventListener('blur', check);
+        window.addEventListener('message', e => {
+          if (e.origin !== window.location.origin || !e.data || e.data.type !== 'erp-added' || e.data.kind !== 'customer') return;
+          const o = document.createElement('option'); o.value = e.data.name; document.getElementById('custlist').appendChild(o);
+          if (waiting) { waiting = false; nm.value = e.data.name; idf.value = e.data.id; nm.dispatchEvent(new Event('change', { bubbles: true })); box.style.display = 'none'; }
+        });
+      })();
+      </script>
       <label>Phone<input name="customer_phone" value="{{ f.get('customer_phone', '') }}"></label>
       <label>Email<input name="customer_email" value="{{ f.get('customer_email', '') }}"></label>
       <label>Address<textarea name="customer_address" rows="2">{{ f.get('customer_address', '') }}</textarea></label>

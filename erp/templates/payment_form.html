@@ -19,7 +19,7 @@
   <div class="qb-main">
     <div class="qb-bar">
       <label>RECEIVED FROM
-        <select name="customer_id" id="customer" class="combo" required>
+        <select name="customer_id" id="customer" class="combo" required {% if can('customers.edit') %}data-add-url="{{ url_for('sales.customer_form') }}"{% endif %} data-add-kind="customer">
           <option value="">— choose customer —</option>
           {% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if f.customer_id|string == c.id|string }}>{{ c.name }}</option>{% endfor %}
         </select></label>

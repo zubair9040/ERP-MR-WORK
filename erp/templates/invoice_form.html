@@ -65,7 +65,7 @@
   <div class="qb-main">
     <div class="qb-bar">
       <label>CUSTOMER
-        <select name="customer_id" id="customer" class="combo" required>
+        <select name="customer_id" id="customer" class="combo" required {% if can('customers.edit') %}data-add-url="{{ url_for('sales.customer_form') }}"{% endif %} data-add-kind="customer">
           <option value="">— choose customer —</option>
           {% set multi = companies|length > 1 %}
           {% for c in customers %}{% if not inv_company or c.company_id == inv_company.id %}<option value="{{ c.id }}" data-rep="{{ c.rep_id or '' }}" {{ 'selected' if v('customer_id')|string == c.id|string }}>{{ c.name }}{% if multi and not cur_company() and not inv_company %} · {% for co in companies if co.id == c.company_id %}{{ co.code }}{% endfor %}{% endif %}</option>{% endif %}{% endfor %}
