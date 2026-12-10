@@ -43,18 +43,31 @@
         {% if l.code and l.item_name %}<div class="muted" style="font-size:12px">ERP item: <b>{{ l.item_name }}</b> ({{ l.code }}){% if not l.price_ex %} · <span style="color:#b45309">no price saved for this customer</span>{% endif %}</div>{% endif %}
         {% if l.sugg %}<div style="font-size:12px;margin-top:3px">{{ 'Did you mean:' if not l.code else 'Other items:' }}
           {% for s in l.sugg %}<a href="#" class="tag pick" data-code="{{ s.code }}" data-unit="{{ s.unit }}" data-price="{{ s.price }}" title="Use this item" style="margin-right:4px">{{ s.name }} · {{ s.code }}{% if s.price %} · {{ s.price }}{% else %} · no price{% endif %}</a>{% endfor %}</div>{% endif %}</td>
-      <td><input name="code_{{ gi }}_{{ li }}" value="{{ l.code }}" style="width:110px;text-transform:uppercase" placeholder="not found">
-        {% if not l.code %}<label class="check" style="font-size:12px;display:block;margin-top:3px" title="Makes a new item named as the PO says, with the price you type as this customer's price"><input type="checkbox" class="addnew" name="new_{{ gi }}_{{ li }}" data-po="{{ l.po_price }}"> Add as new item</label>{% endif %}</td>
+      <td><input name="code_{{ gi }}_{{ li }}" value="{{ l.code }}" list="allitems" class="codein" style="width:130px;text-transform:uppercase" placeholder="code or name" title="Type an item code, or part of the item name to search your item list" autocomplete="off">
+        {% if not l.code %}<label class="check" style="font-size:12px;display:block;margin-top:3px" title="Makes a new item named as the PO says, with the price you type as this customer's price"><input type="checkbox" class="addnew" name="new_{{ gi }}_{{ li }}" data-po="{{ l.po_ex }}"> Add as new item</label>{% endif %}</td>
       <td><input name="unit_{{ gi }}_{{ li }}" value="{{ l.unit_out }}" style="width:70px"></td>
       <td class="n"><input name="qty_{{ gi }}_{{ li }}" value="{{ '%g'|format(l.qty) }}" style="width:70px;text-align:right"></td>
       <td class="n"><input name="price_{{ gi }}_{{ li }}" value="{{ '%.4f'|format(l.price_ex)|replace('.0000','') }}" style="width:100px;text-align:right"></td>
       <td class="n">{{ '{:,.2f}'.format(l.qty * l.price_ex) }}</td>
-      <td>{% if l.how == 'close' %}<span class="tag">check match</span>{% elif not l.code %}<span class="tag">not in item list</span>{% endif %}{% if l.flag %} <span class="tag" title="Found, but check it">{{ l.flag }}</span>{% endif %}{% if l.po_price %} <span class="muted" style="font-size:12px">PO price {{ '{:,.2f}'.format(l.po_price) }} (not used)</span>{% endif %}</td>
+      <td>{% if l.how == 'close' %}<span class="tag">check match</span>{% elif not l.code %}<span class="tag">not in item list</span>{% endif %}{% if l.flag %} <span class="tag" title="Found, but check it">{{ l.flag }}</span>{% endif %}{% if l.from_po %} <span class="tag" style="background:#fef3c7;color:#92400e" title="No price for this item in your ERP list: the PO price is used with the tax taken out">price from PO{{ ', tax taken out' if g.incl and g.tax }}</span>{% endif %}
+        {% if l.po_price %}<div class="muted" style="font-size:12px">PO price {{ '{:,.2f}'.format(l.po_price) }}{% if g.incl and g.tax %} incl. tax = <b>{{ '{:,.2f}'.format(l.po_ex) }}</b> before tax{% endif %}{{ '' if l.from_po else ' (not used)' }}</div>{% endif %}</td>
     </tr>{% endfor %}
   </table></div>
 </div>
 {% endfor %}
+<datalist id="allitems">{% for it in item_pick %}<option value="{{ it.code }}">{{ it.name }}{% if it.price %} · {{ it.price }}{% endif %}</option>{% endfor %}</datalist>
 <script>
+const ITEMPICK = {{ item_pick|tojson }};
+document.addEventListener('change', e => {           // a code typed or picked from the list (search by name) fills the unit and your ERP price
+  const c = e.target.closest('input.codein'); if (!c) return;
+  const v = c.value.trim().toUpperCase(), it = ITEMPICK.find(i => (i.code || '').toUpperCase() === v);
+  if (!it) return;
+  const tr = c.closest('tr'), u = tr.querySelector('[name^="unit_"]'), p = tr.querySelector('[name^="price_"]');
+  if (it.unit && u) u.value = it.unit;
+  if (it.price && p) p.value = it.price;
+  const n = tr.querySelector('input.addnew'); if (n) { n.checked = false; n.closest('label').style.display = 'none'; }
+  p && p.dispatchEvent(new Event('input', {bubbles: true}));
+});
 document.addEventListener('change', e => {
   const c = e.target.closest('input.addnew'); if (!c || !c.checked) return;
   const p = c.closest('tr').querySelector('input[name^="price_"]');

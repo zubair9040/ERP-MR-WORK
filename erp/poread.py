@@ -441,16 +441,22 @@ def match_items(descs, company_id, customer_id=None):
     return out
 
 
+_COLOURS = r"blue|red|black|green|yellow|pink|orange|white|purple|brown|grey|gray|silver|golden"
+_FILL = {"of", "with", "the", "and", "for", "pcs", "pc", "pack", "packet", "each", "my", "per"}
+
+
 def _words(s):
     s = (s or "").lower()
     s = re.sub(r"\(\s*(min(imum)?\.?\s*(order\s*)?(qty|quantity)[^)]*|\d+\s*(pkt|pcs|pc|packet)[^)]*)\)", " ", s)
+    s = re.sub(r"\(\s*pack\s*of\s*\d+\s*(pcs|pc|pieces|sheets)?\s*\)", " ", s)          # JS Bank: '(Pack of 10 Pcs)' is the pack, not a size
+    s = re.sub(rf"\b({_COLOURS})\s*[:\-]?\s*\d+\b", r"\1", s)                          # 'Blue 26 Red 5 Black 5': how many of each colour, not a size
     s = re.sub(r"min(imum)?\.?\s*(order\s*)?(qty|quantity)\s*:?\s*\d+", " ", s)
     s = re.sub(r"(\d)([a-z])", r"\1 \2", s)                      # 40mm -> 40 mm
     out = set()
     for w in re.findall(r"[a-z0-9]+", s):
         if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
             w = w[:-1]                                           # rolls -> roll
-        if len(w) > 1 or w.isdigit():
+        if (len(w) > 1 or w.isdigit()) and w not in _FILL:
             out.add(w)
     return out
 
@@ -473,9 +479,13 @@ def suggest(desc, items, n=3, scored_out=False, mine=()):
             words |= _words(key)
         if not words:
             continue
-        if _nums(words) != dn:
+        inum = _nums(words)
+        if inum and not inum <= dn:              # the item has a size the PO does not (25 MM against 19 MM): a different product
             continue
-        sc = len(dw & words) / len(dw | words)
+        common = dw & words
+        sc = 0.5 * len(common) / len(dw | words) + 0.5 * len(common) / len(words)       # shared words, and how much of the item's own name the PO covers
+        if inum != dn:
+            sc -= 0.08
         if sc >= 0.25:
             scored.append((sc + (0.05 if it["active"] else 0) + (0.1 if it["id"] in mine else 0), it))
     scored.sort(key=lambda t: -t[0])
@@ -525,11 +535,16 @@ def _existing(cid, po, req):
 def build(parsed, customer_id, incl_tax):
     """The prices always come from the ERP's saved lists, never from the PO."""
     co = get_company(customer_company(customer_id))
-    m = match_items({r["desc"] for r in parsed["rows"]}, co["id"] if co else None, customer_id)
-    all_items = q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')")
+    descs = {r["desc"] for r in parsed["rows"]}
+    m = match_items(descs, co["id"] if co else None, customer_id)
+    every = q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')")
     mine_ = _mine(customer_id)
-    if mine_:
-        all_items = [it for it in all_items if it["id"] in mine_]
+    all_items = [it for it in every if it["id"] in mine_] if mine_ else every
+    others = [it for it in every if it["id"] not in mine_] if mine_ else []
+    if mine_ and descs - set(m):                 # not in this customer's own list: look in the whole item list too
+        for d_, (it_, how_) in match_items(descs - set(m), co["id"] if co else None, None).items():
+            m[d_] = ({**it_, "flag": it_.get("flag") or "not in this customer's price list"}, how_)
+    tax_rate = float(co["default_tax_rate"] or 0) / 100 if co and co["gst_registered"] else 0.0
     groups = {}
     for r in parsed["rows"]:
         key = r["req"] or ""
@@ -547,16 +562,23 @@ def build(parsed, customer_id, incl_tax):
                 continue
             seen_[k_] = (sc_, len(sc), bool(erp_price(customer_id, co, s_)))
             sc.append((sc_, s_))
+        if others and (not sc or sc[0][0] < 0.5):       # nothing good in the customer's own list: the rest of the item list
+            known = {_norm(x_["name"]) for _, x_ in sc}
+            sc += [(a_, b_) for a_, b_ in suggest(r["desc"], others, n=6, scored_out=True) if _norm(b_["name"]) not in known]
+            sc.sort(key=lambda t: -t[0])
         sc = sc[:3]
-        if not it and sc and sc[0][0] >= 0.6 and (len(sc) == 1 or sc[0][0] - sc[1][0] >= 0.12):
-            it, how = {**dict(sc[0][1]), "flag": ""}, "close"            # one clearly best item: used, but marked 'check match'
+        shared = len(_words(r["desc"]) & (_words(sc[0][1]["name"]) | _words(sc[0][1]["description"]))) if sc else 0
+        if not it and sc and sc[0][0] >= 0.6 and shared >= 2 and (len(sc) == 1 or sc[0][0] - sc[1][0] >= 0.12):      # a one-word item ('POINTER') is only offered
+            it, how = {**dict(sc[0][1]), "flag": "not in this customer's price list" if mine_ and sc[0][1]["id"] not in mine_ else ""}, "close"            # one clearly best item: used, but marked 'check match'
         price_ex = erp_price(customer_id, co, it) if it else 0
         sugg = []
         if not it or not price_ex:                                     # nothing found, or found without a price: offer the closest items of the list
             for _sc, s_ in sc:
                 sugg.append({"code": s_["code"], "name": s_["name"], "unit": s_["unit"] or "", "price": round(erp_price(customer_id, co, s_), 4)})
+        po_ex = round(r["price"] / (1 + tax_rate), 4) if (g_["incl"] and r["price"]) else (r["price"] or 0)        # the PO price before tax (JS Bank prints prices with tax)
+        from_po = not price_ex and bool(po_ex)
         g_["lines"].append({**r, "code": it["code"] if it else "", "how": how, "item_name": it["name"] if it else "", "unit_out": (it["unit"] if it and it["unit"] else r["unit"]), "flag": (it["flag"] if it else ""),
-                            "price_ex": round(price_ex, 4), "po_price": r["price"], "sugg": sugg})
+                            "price_ex": round(price_ex or po_ex, 4), "po_price": r["price"], "po_ex": po_ex, "from_po": from_po, "sugg": sugg})
     tax = float(co["default_tax_rate"] or 0) / 100 if co and co["gst_registered"] else 0.0
     for g_ in groups.values():
         g_["po_total"] = round(sum(l["qty"] * l["po_price"] for l in g_["lines"]), 2)             # as printed on the PO (prices include tax)
@@ -576,6 +598,18 @@ def build(parsed, customer_id, incl_tax):
 
 
 # ---- routes -----------------------------------------------------------------------------------------------------
+def _item_pick(cid, co):
+    """Every active item with your ERP price for this customer (before tax), for typing a code or a name on the PO check screen."""
+    from .companies import price_mode
+    cp = {r["item_id"]: r["price"] for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ?", (cid,))} if price_mode(co) == "customer" else {}
+    kp = {r["item_id"]: r["price"] for r in q("SELECT item_id, price FROM item_company_prices WHERE company_id = ?", (co["id"],))} if co else {}
+    out = []
+    for it in q("SELECT id, code, name, description, unit, price FROM items WHERE active = 1 AND kind IN ('item','service') AND code != '' ORDER BY code"):
+        pr = cp.get(it["id"]) or kp.get(it["id"]) or it["price"] or 0
+        out.append({"code": it["code"], "name": (it["description"] or it["name"] or "")[:90], "unit": it["unit"] or "", "price": round(pr / 100, 4) if pr else 0})
+    return out
+
+
 def _unzip(blobs):
     """A .zip from the bank (e.g. JS Bank's PO_PO-JS-72370_0.zip) is opened: its PDF / Excel files are read as if uploaded one by one."""
     import zipfile
@@ -642,7 +676,7 @@ def index():
         if not groups:
             return render_template("poread/index.html", custs=custs, cid=cid)
         co = get_company(customer_company(cid))
-        return render_template("poread/preview.html", groups=groups, nfiles=len(files), cid=cid, cname=next((c["name"] for c in custs if c["id"] == cid), ""),
+        return render_template("poread/preview.html", groups=groups, nfiles=len(files), cid=cid, item_pick=_item_pick(cid, co), cname=next((c["name"] for c in custs if c["id"] == cid), ""),
                                gst=bool(co and co["gst_registered"]), cur=settings().get("currency", "Rs"))
     return render_template("poread/index.html", custs=custs, cid=request.args.get("customer_id", type=int))
 

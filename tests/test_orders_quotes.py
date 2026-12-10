@@ -2392,3 +2392,31 @@ def test_customers_ticked_only_and_unpaid_pdf_repeats_headings(app):
     import io
     pages = PdfReader(io.BytesIO(data)).pages
     assert len(pages) >= 2 and all("Invoice #" in p.extract_text() and "Big Bank" in p.extract_text() for p in pages)
+
+
+def test_po_incl_tax_price_taken_out_and_items_found_outside_customer_list(app):
+    """A PO price with tax (JS Bank) is used before tax; '(Pack of 10 Pcs)' and colour counts don't stop the match;
+    an item not in the customer's own price list is still found in the whole list."""
+    from erp.db import x, commit
+    from erp.poread import build
+    with app.app_context():
+        co = q("SELECT * FROM companies WHERE gst_registered = 1 ORDER BY id LIMIT 1", one=True)
+        cid = x("INSERT INTO customers (name, company_id, active, created_at) VALUES ('JS Test Bank', ?, 1, '')", (co["id"],))
+        a = x("INSERT INTO items (code, name, description, unit, price, kind, active, company_id) VALUES ('JSTPEN', 'BALL PEN ZEBRA CLIPPER BLUE', 'BALL PEN ZEBRA CLIPPER BLUE', 'Pkt', 14700, 'item', 1, ?)", (co["id"],))
+        b = x("INSERT INTO items (code, name, description, unit, price, kind, active, company_id) VALUES ('JSTOWN', 'OWN LIST THING', 'OWN LIST THING', 'Pcs', 100, 'item', 1, ?)", (co["id"],))
+        x("INSERT INTO customer_prices (customer_id, item_id, price) VALUES (?, ?, 100)", (cid, b))
+        commit()
+        try:
+            parsed = {"po_no": "PO-JS-T1", "date": "", "incl_tax": True, "rows": [
+                {"desc": "Ball Pen Clipper – Zebra (Pack of 10 Pcs) Blue 26 Red 5", "unit": "Pkt", "req": "PR-1", "branch": "", "location": "", "ship_to": "", "qty": 2, "price": 173.0},
+                {"desc": "Something Unknown Widget", "unit": "Each", "req": "PR-1", "branch": "", "location": "", "ship_to": "", "qty": 1, "price": 118.0}]}
+            g = build(parsed, cid, True)[0]
+            pen, unk = g["lines"]
+            assert pen["code"] == "JSTPEN" and "price list" in pen["flag"]
+            rate = float(co["default_tax_rate"] or 0)
+            assert unk["code"] == "" and unk["from_po"] and abs(unk["price_ex"] - round(118 / (1 + rate / 100), 4)) < 0.001
+        finally:
+            x("DELETE FROM customer_prices WHERE customer_id = ?", (cid,))
+            x("DELETE FROM items WHERE id IN (?, ?)", (a, b))
+            x("DELETE FROM customers WHERE id = ?", (cid,))
+            commit()
