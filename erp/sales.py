@@ -1037,6 +1037,13 @@ def _render_invoice_form(inv, grid, f):
         open_amt = open_items(inv["customer_id"])[0].get(iid, 0)
         cls, label = inv_status(inv, open_amt)
     prev_id, next_id = _nav_ids(iid)
+    hd_ = q("SELECT cc, person, phone FROM hbl_dcs WHERE invoice_id = ?", (iid,), one=True) if iid else None
+    if hd_:                                                  # an HBL invoice: show the branch code / contact kept on its DC record when the invoice itself has none
+        inv = dict(inv)
+        for k_, v_ in (("branch_code", hd_["cc"]), ("contact_person", hd_["person"]), ("contact_phone", hd_["phone"])):
+            if not (inv.get(k_) or "").strip():
+                inv[k_] = v_ or ""
+    prev_id, next_id = _nav_ids(iid)
     items_ = q("SELECT id, code, name, description, unit, price, kind, percent FROM items WHERE active = 1 "
                "ORDER BY kind != 'item', code")
     from .stock import levels
@@ -1145,6 +1152,8 @@ def invoice_form(iid=None):
             hit = q("SELECT id FROM customer_branches WHERE customer_id = ? AND active = 1 AND LOWER(TRIM(code)) = LOWER(?)", (cid, vals["branch_code"]), one=True)
             if hit:
                 branch_id = vals["branch_id"] = hit["id"]
+        if branch_id and not vals["branch_code"]:
+            vals["branch_code"] = (q("SELECT code FROM customer_branches WHERE id = ?", (branch_id,), one=True) or {"code": ""})["code"] or ""
         if branch_id and not vals["deliver_to"]:
             b_ = q("SELECT * FROM customer_branches WHERE id = ?", (branch_id,), one=True)
             vals["deliver_to"] = "\n".join(v for v in (b_["name"], b_["address"], b_["city"], b_["phone"]) if v)
@@ -1156,6 +1165,14 @@ def invoice_form(iid=None):
                  courier=:courier, tracking_no=:tracking_no, delivery_mode=:delivery_mode, contact_person=:contact_person, contact_phone=:contact_phone, deliver_to=:deliver_to, branch_code=:branch_code, branch_type=:branch_type, updated_at=:t WHERE id=:id""",
               {**vals, "number": number, "id": iid})
             x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
+            if q("SELECT 1 FROM hbl_dcs WHERE invoice_id = ?", (iid,), one=True):
+                # an HBL (PO upload) invoice keeps its branch code / branch name / contact on the DC record too, and the DC record wins on print:
+                # what is corrected on the invoice must reach it, or the old (wrong) value keeps showing
+                br_ = q("SELECT name FROM customer_branches WHERE id = ?", (branch_id,), one=True) if branch_id else None
+                x("""UPDATE hbl_dcs SET cc = ?, loc = CASE WHEN ? != '' THEN ? ELSE loc END, person = CASE WHEN ? != '' THEN ? ELSE person END,
+                     phone = CASE WHEN ? != '' THEN ? ELSE phone END WHERE invoice_id = ?""",
+                  (vals["branch_code"], (br_["name"] if br_ else "") or "", (br_["name"] if br_ else "") or "", vals["contact_person"], vals["contact_person"],
+                   vals["contact_phone"], vals["contact_phone"], iid))
         else:
             vals["number"] = number or next_invoice_number(co["id"])
             iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, tax_rate, subtotal,

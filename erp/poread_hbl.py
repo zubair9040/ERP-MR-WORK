@@ -8,6 +8,15 @@ import re
 MONTHS = {m: i for i, m in enumerate(["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], 1)}
 
 
+def branch_code_of(loc):
+    """The branch code in the PO's location text: the part before the first dash ('0627-HBL Gulberg'). When that part still has words in front
+    ('XX Block DHA Lahore 2337-HBL ...') the code is the number at its end ('2337')."""
+    import re
+    seg = str(loc or "").split("-")[0].strip()
+    m = re.search(r"(?<!\d)(\d{3,5})$", seg)
+    return m.group(1) if m else seg
+
+
 def _cl(s):
     return " ".join(str(s or "").split())
 
@@ -114,7 +123,7 @@ def build(parsed, rates, cap=True):
     order, by = [], {}
     for r in parsed["rows"]:
         if r["req"] not in by:
-            by[r["req"]] = {"req": r["req"], "loc": r["loc"], "cc": r["loc"].split("-")[0], "person": r["person"], "phone": r["phone"], "lines": []}
+            by[r["req"]] = {"req": r["req"], "loc": r["loc"], "cc": branch_code_of(r["loc"]), "person": r["person"], "phone": r["phone"], "lines": []}
             order.append(r["req"])
     missing, rate_rows, warnings = set(), {}, []
     for r in parsed["rows"]:

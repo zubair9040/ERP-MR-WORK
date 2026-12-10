@@ -2172,3 +2172,44 @@ def test_summary_excel_failure_is_explained_not_a_blank_server_error(app, monkey
         with app.app_context():
             x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
             commit()
+
+
+def test_hbl_invoice_branch_code_corrected_on_the_invoice_reaches_the_dc_record(app):
+    from erp.db import x, commit
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT c.id, c.company_id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 0 AND c.active = 1 LIMIT 1", one=True)
+        it = q("SELECT code FROM items WHERE kind = 'item' AND active = 1 LIMIT 1", one=True)["code"]
+    base = {"customer_id": c["id"], "date": "2026-10-01", "po_no": "PO-HBL1", "code": [it], "qty": ["2"], "price": ["100"], "unit": [""], "ctn_qty": [""], "description": [""],
+            "item_id": [""], "kind": ["item"], "tax_rate": "0"}
+    admin.post("/invoices/new", data={"_csrf": _tok(admin, "/invoices/new"), **base})
+    with app.app_context():
+        iid = q("SELECT id FROM invoices ORDER BY id DESC", one=True)["id"]
+        bid = x("INSERT INTO po_batches (company_id, customer_id, po_no, date) VALUES (?,?, 'PO-HBL1', '2026-10-01')", (c["company_id"], c["id"]))
+        x("INSERT INTO hbl_dcs (invoice_id, batch_id, po_no, req, cc, loc, person, phone, date) VALUES (?,?, 'PO-HBL1', '453149', 'XX Block DHA Lahore 2337', 'old loc', 'Ali', '0300', '2026-10-01')", (iid, bid))
+        commit()
+    try:
+        page = admin.get(f"/invoices/{iid}/edit").text
+        assert "XX Block DHA Lahore 2337" in page                      # the code kept on the DC record is shown (it was empty before)
+        r = admin.post(f"/invoices/{iid}/edit", data={"_csrf": _tok(admin, f"/invoices/{iid}/edit"), **base, "branch_code": "2337", "contact_person": "Bilal"})
+        assert r.status_code == 302
+        with app.app_context():
+            hd = q("SELECT cc, person FROM hbl_dcs WHERE invoice_id = ?", (iid,), one=True)
+            assert hd["cc"] == "2337" and hd["person"] == "Bilal"
+            from erp import batchpdf
+            assert batchpdf.collect([iid])[0]["cc"] == "2337"
+    finally:
+        with app.app_context():
+            x("DELETE FROM hbl_dcs WHERE invoice_id = ?", (iid,))
+            x("DELETE FROM po_batches WHERE id = ?", (bid,))
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
+            x("DELETE FROM invoices WHERE id = ?", (iid,))
+            commit()
+
+
+def test_hbl_branch_code_is_the_number_not_the_whole_address_text(app):
+    from erp.poread_hbl import branch_code_of
+    assert branch_code_of("0627-HBL Gulberg Branch") == "0627"
+    assert branch_code_of("XX Block DHA Lahore 2337-HBL kyaban e Iqbal ,") == "2337"
+    assert branch_code_of("Head Office") == "Head Office"
+    assert branch_code_of("") == ""

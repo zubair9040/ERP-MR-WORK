@@ -118,7 +118,7 @@ function buildFromPdf(){
   let nxt=start;
   const po=P.header.po||'PO',warn=[];
   const order=[],map={};
-  P.rows.forEach(r=>{if(!map[r.req]){map[r.req]={req:r.req,loc:cl(r.loc),cc:cl(r.loc).split('-')[0],lines:[],person:cl(r.person),phone:cl(r.phone)};order.push(r.req);}});
+  P.rows.forEach(r=>{if(!map[r.req]){map[r.req]={req:r.req,loc:cl(r.loc),cc:(function(s){const m=s.match(/(?<!\d)(\d{3,5})$/);return m?m[1]:s;})(cl(r.loc).split('-')[0].trim()),lines:[],person:cl(r.person),phone:cl(r.phone)};order.push(r.req);}});
   const miss=new Set(),RC={},capOn=$('cap').checked;let ex=0;
   P.rows.forEach(r=>{
     const code=cl(r.item),q=Math.round(Number(r.qty)),pr=PRICES[code],bp=Number(String(r.price).replace(/,/g,''));let name,unit,price,mr=null;
