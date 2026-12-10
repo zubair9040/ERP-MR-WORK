@@ -15,7 +15,8 @@
 <form method="post" id="payform" autocomplete="off">
 {{ csrf_field() }}
 <input type="hidden" name="apply_mode" id="apply_mode" value="{{ f.apply_mode or '' }}">
-<div class="qb">
+<style>.qb.pay-one { grid-template-columns: 1fr } .qb.pay-one .qb-side { border-left: 0; border-top: 1px solid var(--line); padding-top: 4px }</style>
+<div class="qb pay-one">
   <div class="qb-main">
     <div class="qb-bar">
       <label>RECEIVED FROM
