@@ -266,9 +266,11 @@ def statement_xlsx(customer, st, aging=None, details=None):
     ws.append([f"All open transactions as of {nice_date(st['end'])}" if st.get("open_mode")
                else f"Statement period {nice_date(st['start'])} to {nice_date(st['end'])}"])
     ws.append([])
-    ws.append(["Date", "Transaction", "Amount", "Balance"] + (["Item amount"] if details else []))
+    pon = bool(st.get("paid_on"))
+    ws.append(["Date", "Transaction", "Amount", "Balance"] + (["Item amount"] if details else []) + (["Paid on"] if pon else []))
     hr = ws.max_row
-    for k in range(1, 6 if details else 5):
+    pcol = 6 if details else 5
+    for k in range(1, pcol + (1 if pon else 0)):
         c = ws.cell(row=hr, column=k)
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = HEAD_FILL
@@ -276,6 +278,8 @@ def statement_xlsx(customer, st, aging=None, details=None):
         ws.append([nice_date(st["start"]), "Balance forward", None, st["brought_forward"] / 100])
     for l in st["lines"]:
         ws.append([nice_date(l["date"]), _tx_text(l), (l["debit"] - l["credit"]) / 100, l["balance"] / 100])
+        if pon and l.get("paid_on"):
+            ws.cell(row=ws.max_row, column=pcol, value=l["paid_on"]).font = Font(bold=l["paid_on"].startswith("✓"), color="047857" if l["paid_on"].startswith("✓") else "B45309")
         if details and l["type"] == "Invoice" and l.get("id") in details:
             for d in details[l["id"]]:
                 t = " ".join(x for x in [qty_text(d), d["unit"] or "", d["code"] or "", "-", d["description"] or ""] if x)
@@ -300,6 +304,8 @@ def statement_xlsx(customer, st, aging=None, details=None):
             ws.cell(row=ws.max_row, column=k).number_format = MONEY_FMT
     for col_, w in zip("ABCDEF", (14, 62, 16, 18, 16, 16)):
         ws.column_dimensions[col_].width = w
+    if pon:
+        ws.column_dimensions["ABCDEF"[pcol - 1]].width = 25
     buf = io.BytesIO()
     wb.save(buf)
     name = _filename(f"Statement {customer['name']}", "xlsx")

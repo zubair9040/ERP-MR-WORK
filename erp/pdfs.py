@@ -473,16 +473,22 @@ def statement(path, s, customer, st, aging=None, details=None, images=None):
     cards.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
     story += [cards, Spacer(1, 5 * mm), MP(("All unpaid bills" if st.get("open_mode") else "Statement period ") +
                                           ("" if st.get("open_mode") else period), size=8, color=GREY), Spacer(1, 2 * mm)]
-    rows = [["Date", "Transaction", "Invoiced", "Paid", "Balance"]]
+    pon = bool(st.get("paid_on"))           # extra 'Paid on' column: when each bill / summary was paid
+    ex = [""] if pon else []
+    rows = [["Date", "Transaction", "Invoiced", "Paid", "Balance"] + (["Paid on"] if pon else [])]
     subs = []
     if not st.get("open_mode"):
-        rows.append([nice_date(st["start"]), MP("Balance brought forward", size=8, italic=True, color=GREY), "", "", fmt(st["brought_forward"])])
+        rows.append([nice_date(st["start"]), MP("Balance brought forward", size=8, italic=True, color=GREY), "", "", fmt(st["brought_forward"])] + ex)
     for l in st["lines"]:
         label = _tx_text(l)
         if st.get("open_mode") and l.get("total") and l["total"] != l["debit"]:
             label += f" (bill {fmt(l['total'])}, part paid)"
+        po = l.get("paid_on") or ""
+        full = po.startswith("✓")
+        po = po.replace("✓ ", "Paid ").replace("✓", "Paid")        # the PDF font has no tick mark
         rows.append([nice_date(l["date"]), label, fmt(l["debit"]) if l["debit"] else "", fmt(l["credit"]) if l["credit"] else "",
-                     fmt(l["balance"])])
+                     fmt(l["balance"])] + ([MP(po, size=7.5, bold=full, color=colors.HexColor("#047857") if full else
+                                               colors.HexColor("#b45309"))] if pon else []))
         if details and l["type"] == "Invoice" and l.get("id") in details:
             from .lines import price_text, qty_text
             for d in details[l["id"]]:
@@ -490,10 +496,11 @@ def statement(path, s, customer, st, aging=None, details=None, images=None):
                 pr = price_text(d)
                 if pr and d["kind"] != "subtotal":
                     txt += f" @ {pr}"
-                rows.append(["", MP(f"{txt} = {fmt(d['amount'])}", size=7, color=GREY), "", "", ""])
+                rows.append(["", MP(f"{txt} = {fmt(d['amount'])}", size=7, color=GREY), "", "", ""] + ex)
                 subs.append(len(rows) - 1)
-    rows.append(["", "Closing balance", fmt(st.get("invoiced", 0)), fmt(st.get("paid", 0)), f"{cur} {fmt(st['closing'])}"])
-    story.append(_mgrid(s, rows, [24 * mm, 80 * mm, 25 * mm, 25 * mm, 26 * mm], {2, 3, 4}, 1, subs))
+    rows.append(["", "Closing balance", fmt(st.get("invoiced", 0)), fmt(st.get("paid", 0)), f"{cur} {fmt(st['closing'])}"] + ex)
+    widths = ([23 * mm, 58 * mm, 23 * mm, 22 * mm, 25 * mm, 29 * mm] if pon else [24 * mm, 80 * mm, 25 * mm, 25 * mm, 26 * mm])
+    story.append(_mgrid(s, rows, widths, {2, 3, 4}, 1, subs))
     if aging is not None:
         keys = list(aging.keys())
         labels = ([f"{k} days old" if k != "180+" else "Over 180 days" for k in keys] if "0-30" in aging

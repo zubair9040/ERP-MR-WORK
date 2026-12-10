@@ -43,6 +43,7 @@
       <div class="optrow" id="optsrow">
         <input type="hidden" name="aging" value="0"><label class="check"><input type="checkbox" name="aging" value="1" checked> Aging boxes (Current, 1-30 … over 90)</label>
         <input type="hidden" name="by_summary" value="0"><label class="check"><input type="checkbox" name="by_summary" value="1" checked> One line per bill summary (not every invoice)</label>
+        <input type="hidden" name="paid_on" value="0"><label class="check"><input type="checkbox" name="paid_on" value="1" checked> Show paid date (when each bill / summary was paid)</label>
         <label class="check"><input type="checkbox" name="details" value="1"> Item details of each invoice</label>
       </div>
       <div class="optrow">
@@ -68,6 +69,7 @@
         p.set('aging', f.querySelector('[name=aging][type=checkbox]').checked ? '1' : '0');
         if (f.querySelector('[name=details]').checked) p.set('details', '1');
         p.set('by_summary', f.querySelector('[name=by_summary][type=checkbox]').checked ? '1' : '0');
+        p.set('paid_on', f.querySelector('[name=paid_on][type=checkbox]').checked ? '1' : '0');
         return p;
       }
       function refresh() {
@@ -165,13 +167,14 @@
   </table></div>
   {% else %}
   <div class="tablewrap"><table>
-  <tr><th>Date</th><th>Type</th><th>Ref</th><th class="n">Invoiced</th><th class="n">Paid</th><th class="n">Balance</th></tr>
-  <tr><td>{{ st.start|d }}</td><td colspan="4"><i>Balance brought forward</i></td><td class="n">{{ st.brought_forward|money }}</td></tr>
+  <tr><th>Date</th><th>Type</th><th>Ref</th><th class="n">Invoiced</th><th class="n">Paid</th><th class="n">Balance</th><th>Paid on</th></tr>
+  <tr><td>{{ st.start|d }}</td><td colspan="4"><i>Balance brought forward</i></td><td class="n">{{ st.brought_forward|money }}</td><td></td></tr>
   {% for l in st.lines %}<tr><td>{{ l.date|d }}</td><td>{{ l.type }}</td>
     <td>{% if l.type == 'Invoice' %}<a href="{{ url_for('sales.invoice_view', iid=l.id) }}">{{ l.ref }}</a>{% elif l.type == 'Payment' %}<a href="{{ url_for('sales.payment_view', pid=l.id) }}">{{ l.ref }}</a>{% else %}{{ l.ref }}{% endif %}</td>
-    <td class="n">{{ l.debit|money(true) }}</td><td class="n">{{ l.credit|money(true) }}</td><td class="n">{{ l.balance|money }}</td></tr>
+    <td class="n">{{ l.debit|money(true) }}</td><td class="n">{{ l.credit|money(true) }}</td><td class="n">{{ l.balance|money }}</td>
+    <td>{% set po = paid_on.get(l.id) if l.type == 'Invoice' else '' %}{% if po %}<span class="tag {{ 'paid' if po.startswith('✓') else 'open' }}" style="white-space:nowrap">{{ po }}</span>{% endif %}</td></tr>
   {% endfor %}
-  <tr class="total"><td colspan="3">Closing balance {{ st.end|d }}</td><td class="n">{{ st.invoiced|money }}</td><td class="n">{{ st.paid|money }}</td><td class="n">{{ st.closing|money }}</td></tr>
+  <tr class="total"><td colspan="3">Closing balance {{ st.end|d }}</td><td class="n">{{ st.invoiced|money }}</td><td class="n">{{ st.paid|money }}</td><td class="n">{{ st.closing|money }}</td><td></td></tr>
   </table></div>
   {% endif %}
 </div>

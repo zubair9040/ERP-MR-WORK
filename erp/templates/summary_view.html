@@ -20,6 +20,18 @@
     {% if n_sub %}<form method="post" action="{{ url_for('sales.summary_submitted', sid=s.id) }}" class="inl" onsubmit="return confirm('Undo submitted for all bills on summary {{ s.number }}? They stay bill done.')">{{ csrf_field() }}
       <button class="btn light small" name="state" value="no">↶ Undo submitted</button></form>{% endif %}{% endif %}
   </div>
+  <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line, #e5e7eb)">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span><b>Payment:</b></span>
+      {% if pay.state == 'paid' %}<span class="tag paid">✓ Paid{{ ' on ' ~ (pay.last|d) if pay.last }}</span>
+      {% elif pay.state == 'part' %}<span class="tag open">Part paid</span>{% elif pay.state == 'unpaid' %}<span class="tag over">Unpaid</span>{% endif %}
+      <span class="muted">bills {{ pay.total|money }} · paid {{ pay.paid|money }}{% if pay.total - pay.paid - pay.open > 0 %} · cleared by credit {{ (pay.total - pay.paid - pay.open)|money }}{% endif %} · <b>still due {{ pay.open|money }}</b></span></div>
+    {% if pay.pays %}<div class="tablewrap" style="margin-top:8px"><table>
+      <tr><th>Paid on</th><th>Receipt no</th><th>Method</th><th>Bank / cheque ref</th><th class="n">Bills paid</th><th class="n">Amount on this summary</th></tr>
+      {% for p in pay.pays %}<tr><td>{{ p.date|d }}</td><td><a href="{{ url_for('sales.payment_view', pid=p.id) }}">{{ p.number }}</a></td><td>{{ p.method }}</td><td>{{ p.reference or '' }}</td>
+        <td class="n">{{ p.bills }}</td><td class="n">{{ p.amount|money }}</td></tr>{% endfor %}
+      {% if pay.pays|length > 1 %}<tr class="total"><td colspan="5">Paid in {{ pay.pays|length }} parts</td><td class="n">{{ pay.paid|money }}</td></tr>{% endif %}
+    </table></div>{% else %}<p class="muted" style="margin:6px 0 0">No payment on these bills yet.</p>{% endif %}
+  </div>
   {% if gst_ok %}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line, #e5e7eb)">
     <span><b>Sales tax (GST) invoice:</b></span>
     {% if gst %}<a class="btn light small" href="{{ url_for('gst.view', gid=gst.id) }}">Open {{ gst.no }}</a>

@@ -11,14 +11,20 @@
 <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn small" form="xlform">{{ icon('excel', 14) }} Export ticked summaries to Excel (3 tabs)</button>
   <label style="display:flex;gap:4px;align-items:center;width:auto"><input type="checkbox" onclick="document.querySelectorAll('.sxl').forEach(c=>c.checked=this.checked)" style="width:auto"> tick all</label>
   <a class="btn light small" href="{{ url_for('sales.summaries_export') }}">{{ icon('excel', 14) }} Export all listed (3 tabs)</a></p>
+<p style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="muted">Show:</span>
+  {% for v, t in [('', 'All'), ('notpaid', 'Not fully paid'), ('unpaid', 'Unpaid'), ('part', 'Part paid'), ('paid', 'Paid')] %}
+  <a class="btn small {{ '' if paid_f == v else 'light' }}" href="{{ url_for('sales.summaries', paid=v or None, q=request.args.q or None) }}">{{ t }}</a>{% endfor %}
+  {% if paid_f %}<span class="muted">· {{ rows|length }} summaries · still due <b>{{ due|money }}</b></span>{% endif %}</p>
 <div class="tablewrap"><table>
-<tr><th></th><th>Summary no</th><th>Date</th><th>Company</th><th>Customer</th><th class="n">Invoices</th><th>Invoice numbers</th><th class="n">Total</th><th>Submitted</th><th>Sales tax invoice</th><th></th></tr>
+<tr><th></th><th>Summary no</th><th>Date</th><th>Company</th><th>Customer</th><th class="n">Invoices</th><th>Invoice numbers</th><th class="n">Total</th><th>Submitted</th><th>Paid</th><th>Paid on</th><th class="n">Due</th><th>Sales tax invoice</th><th></th></tr>
 {% for s in rows %}<tr><td><input type="checkbox" class="sxl" name="sid" value="{{ s.id }}" form="xlform" style="width:auto"></td><td><a href="{{ url_for('sales.summary_view', sid=s.id) }}" title="Open: see its invoices, edit them or take one out"><b>{{ s.number }}</b></a></td><td>{{ s.date|d }}</td><td>{{ s.cocode }}</td><td>{{ s.custs or '' }}</td><td class="n">{{ s.n }}</td><td>{{ s.nums }}{% if s.n > 6 %} <span class="muted">… +{{ s.n - 6 }}</span>{% endif %}</td>
   <td class="n">{{ (s.total or 0)|money }}</td>
   <td>{% if s.n_live and s.n_sub == s.n_live %}<span class="tag paid" style="white-space:nowrap" title="All bills submitted">✓ All · {{ s.sub_last|d }}</span>{% elif s.n_sub %}<span class="tag open">{{ s.n_sub }} of {{ s.n_live }}</span>{% else %}<span class="tag">None</span>{% endif %}</td>
+  {% set pz = pay[s.id] %}<td>{% if pz.state == 'paid' %}<span class="tag paid">✓ Paid</span>{% elif pz.state == 'part' %}<span class="tag open" style="white-space:nowrap">Part paid</span>{% elif pz.state == 'unpaid' %}<span class="tag over">Unpaid</span>{% endif %}</td>
+  <td style="white-space:nowrap">{{ pz.last|d if pz.last else '' }}</td><td class="n">{{ pz.open|money(true) }}</td>
   <td>{{ s.gst_no or '' }}</td>
   <td><a href="{{ url_for('sales.summary_excel', sid=s.id) }}" title="This summary's invoices and item summary in Excel">Excel</a> {% if can('invoices.edit') %}<form method="post" action="{{ url_for('sales.summary_cancel', sid=s.id) }}" class="inl" onsubmit="return confirm('Undo summary {{ s.number }}? Its invoices become free again{{ ' and the sales tax invoice ' ~ s.gst_no ~ ' is voided' if s.gst_no }}.')">{{ csrf_field() }}<button class="btn light small">Undo</button></form>{% endif %}</td></tr>
-{% else %}<tr><td colspan="11" class="muted">No summaries made from the Invoices tab yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="14" class="muted">No summaries made from the Invoices tab yet.</td></tr>{% endfor %}
 </table></div>
 {% if hbl %}<h3 style="margin-top:18px">Made in the HBL batch billing</h3>
 <div class="tablewrap"><table><tr><th>Summary no</th><th>Sales tax invoice</th><th>PO</th><th>Date</th></tr>

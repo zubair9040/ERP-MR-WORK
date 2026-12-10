@@ -288,7 +288,10 @@ def customer_view(cid):
                        "unpaid": q("SELECT COUNT(*) AS n FROM hbl_hist_summaries WHERE company_id = ? AND status != 'PAID'", (comp["id"],), one=True)["n"],
                        "pays": q("""SELECT p.*, s.po AS po FROM hbl_hist_pay p LEFT JOIN hbl_hist_summaries s ON s.company_id = p.company_id AND s.sno = p.sno
                                     WHERE p.company_id = ? ORDER BY p.pay_date DESC, p.sno DESC LIMIT 12""", (comp["id"],))}
-    return render_template("customer_view.html", c=c, rep=rep, tab=tab, st=statement(cid, start, end), branches=branches, pos=pos, hbl_old=hbl_old,
+    from .ledger import paid_by_invoice, paid_status
+    _pinfo = paid_by_invoice(cid)
+    paid_on = {iid: paid_status([iid], _pinfo)["text"] for iid in _pinfo}
+    return render_template("customer_view.html", c=c, rep=rep, tab=tab, st=statement(cid, start, end), branches=branches, pos=pos, hbl_old=hbl_old, paid_on=paid_on,
                            bal=balance(cid), inv_rows=inv_rows, pays=pays, opening_left=opening_left, credit=credit,
                            wa=notify.normalize(c["whatsapp"]) or "", presets=_period_presets(t))
 
@@ -310,8 +313,10 @@ def statement_options(src):
     mode = src.get("mode") if src.get("mode") in ("period", "open", "balance") else "period"
     aging = src.getlist("aging") if hasattr(src, "getlist") else [src.get("aging")]
     bys = src.getlist("by_summary") if hasattr(src, "getlist") else [src.get("by_summary")]
+    pon = src.getlist("paid_on") if hasattr(src, "getlist") else [src.get("paid_on")]
     opts = {"aging": (aging[-1] if aging and aging[-1] is not None else "1") == "1", "details": src.get("details") == "1",
-            "by_summary": (bys[-1] if bys and bys[-1] is not None else "1") == "1"}
+            "by_summary": (bys[-1] if bys and bys[-1] is not None else "1") == "1",
+            "paid_on": (pon[-1] if pon and pon[-1] is not None else "1") == "1"}
     return start, end, mode, opts
 
 
@@ -1890,7 +1895,17 @@ def summaries():
                  FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE 1 = 1 {cw} {sq_w} ORDER BY s.number DESC LIMIT 300""", dict(ca, **sq_a))
     hbl = q(f"""SELECT bl.sumno, bl.sinv, bl.po_no, bl.date, b.company_id FROM hbl_billings bl JOIN po_batches b ON b.id = bl.batch_id
                 WHERE 1 = 1 {cw.replace('s.company_id', 'b.company_id')} ORDER BY bl.id DESC LIMIT 100""", ca)
-    return render_template("summaries.html", rows=rows, hbl=hbl)
+    groups = {r["id"]: [] for r in rows}
+    if groups:
+        for r in q(f"""SELECT l.summary_id, i.id, i.customer_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id
+                       WHERE i.void = 0 AND l.summary_id IN ({','.join('?' * len(groups))})""", list(groups)):
+            groups[r["summary_id"]].append(r)
+    pay = _summary_paid(groups)
+    paid_f = request.args.get("paid") if request.args.get("paid") in ("unpaid", "part", "paid", "notpaid") else ""
+    if paid_f:
+        rows = [r for r in rows if (pay[r["id"]]["state"] in ("unpaid", "part") if paid_f == "notpaid" else pay[r["id"]]["state"] == paid_f)]
+    due = sum(pay[r["id"]]["open"] for r in rows)
+    return render_template("summaries.html", rows=rows, hbl=hbl, pay=pay, paid_f=paid_f, due=due)
 
 
 def _xlsx_response(wb, name):
@@ -2072,7 +2087,23 @@ def summary_view(sid):
     live = [r for r in rows if not r["void"]]
     sub_dates = sorted({r["submitted_on"] for r in live if r["submitted_on"]})
     return render_template("summary_view.html", s=s, rows=rows, total=sum(r["total"] or 0 for r in rows), stage_of=stage_of, gst_ok=gst_ok, gst=gst,
-                           n_live=len(live), n_sub=sum(1 for r in live if r["submitted_on"]), sub_dates=sub_dates, today=today())
+                           n_live=len(live), n_sub=sum(1 for r in live if r["submitted_on"]), sub_dates=sub_dates, today=today(),
+                           pay=_summary_paid({sid: [r for r in live]})[sid])
+
+
+def _summary_paid(groups):
+    """{summary id: paid_status(...)} for {summary id: its invoice rows (need id, customer_id)}. One payment run per customer."""
+    from .ledger import paid_by_invoice, paid_status
+    info, out = {}, {}
+    for sid_, invs in groups.items():
+        for r in invs:
+            if r["customer_id"] not in info:
+                info[r["customer_id"]] = paid_by_invoice(r["customer_id"])
+        merged = {}
+        for r in invs:
+            merged.update(info[r["customer_id"]])
+        out[sid_] = paid_status([r["id"] for r in invs], merged)
+    return out
 
 
 @bp.route("/summaries/<int:sid>/date", methods=["POST"])

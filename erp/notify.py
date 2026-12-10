@@ -152,12 +152,15 @@ def dc_pdf(iid):
 
 def statement_data(cid, start, end, mode="period", opts=None):
     """Everything a statement needs, for PDF, Excel or WhatsApp. opts: aging (bool), details (bool)."""
-    opts = {"aging": True, "details": False, "by_summary": True, **(opts or {})}
+    opts = {"aging": True, "details": False, "by_summary": True, "paid_on": True, **(opts or {})}
     c = q("SELECT * FROM customers WHERE id = ?", (cid,), one=True)
     st = open_statement(cid, end) if mode == "open" else statement(cid, start, end)
     if opts["by_summary"] and not opts["details"]:          # one line per bill summary, not every invoice
         from .ledger import collapse_summaries
         st = collapse_summaries(st)
+    if opts["paid_on"]:                                     # 'Paid on' column: when each bill / summary was paid
+        from .ledger import add_paid_on
+        st = add_paid_on(st, cid)
     aging = customer_aging(cid, end, basis="invoice") if opts["aging"] else None
     details = None
     if opts["details"]:

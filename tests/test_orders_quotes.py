@@ -2583,3 +2583,49 @@ def test_submitted_with_date_whole_summary_and_undo(app):
                 x("UPDATE invoices SET billed_on = ?, billed_by = ?, submitted_on = ?, submitted_by = ? WHERE id = ?",
                   (r["billed_on"], r["billed_by"], r["submitted_on"], r["submitted_by"], r["id"]))
             commit()
+
+
+def test_paid_on_statement_summary_page_and_list(app):
+    import pymupdf
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("DELETE FROM bill_summary_invoices")
+        x("DELETE FROM bill_summaries")
+        cust = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('Paid On Test Bank', 'PAIDON1', (SELECT MIN(id) FROM companies), '2026-01-01')")
+        co = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
+        ids = []
+        for k, (d, amt) in enumerate([("2026-07-01", 100000), ("2026-07-02", 50000), ("2026-07-03", 30000)]):
+            ids.append(x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES (?,?,?,?,?,?)", (990001 + k, d, cust, co, amt, amt)))
+        s1 = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 7501, '2026-07-03')", (co,))
+        s2 = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 7502, '2026-07-03')", (co,))
+        for i in ids[:2]:
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (s1, i))
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (s2, ids[2]))
+        # two FIFO payments: 22-Jul pays bill 1 in full and 20,000 of bill 2; 05-Aug pays the remaining 30,000 of bill 2
+        x("INSERT INTO payments (number, date, customer_id, amount, method, reference) VALUES (990001, '2026-07-22', ?, 120000, 'Bank', 'HBL ref 1')", (cust,))
+        x("INSERT INTO payments (number, date, customer_id, amount, method, reference) VALUES (990002, '2026-08-05', ?, 30000, 'Bank', 'HBL ref 2')", (cust,))
+        commit()
+    try:
+        page = admin.get(f"/summaries/{s1}").text
+        assert "✓ Paid on 05-Aug-2026" in page and "Paid in 2 parts" in page and "HBL ref 1" in page and "22-Jul-2026" in page
+        page = admin.get(f"/summaries/{s2}").text
+        assert "Unpaid" in page and "No payment on these bills yet" in page
+        lst = admin.get("/summaries?paid=notpaid").text
+        assert ">7502<" in lst and ">7501<" not in lst and "still due" in lst
+        assert ">7501<" in admin.get("/summaries?paid=paid").text
+        pdf = admin.get(f"/customers/{cust}/statement.pdf?from=2026-07-01&to=2026-12-31").data
+        txt = pymupdf.open(stream=pdf, filetype="pdf")[0].get_text()
+        assert "Paid on" in txt and "05-Aug-2026" in txt
+        off = pymupdf.open(stream=admin.get(f"/customers/{cust}/statement.pdf?from=2026-07-01&to=2026-12-31&paid_on=0").data, filetype="pdf")[0].get_text()
+        assert "Paid on" not in off
+        assert admin.get(f"/customers/{cust}/statement.xlsx?from=2026-07-01&to=2026-12-31").status_code == 200
+        assert "Paid on" in admin.get(f"/customers/{cust}").text
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices")
+            x("DELETE FROM bill_summaries")
+            x("DELETE FROM payments WHERE customer_id = ?", (cust,))
+            x("DELETE FROM invoices WHERE customer_id = ?", (cust,))
+            x("DELETE FROM customers WHERE id = ?", (cust,))
+            commit()

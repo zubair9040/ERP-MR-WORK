@@ -1,7 +1,7 @@
 """Customer balances, open invoices (payments applied oldest-first), statements and aging."""
 from datetime import date, timedelta
 
-from .db import q
+from .db import nice_date, q
 
 BAL_SQL = """
   (CASE WHEN c.opening_date IS NULL OR c.opening_date <= :d THEN c.opening_balance ELSE 0 END)
@@ -185,6 +185,62 @@ def collapse_summaries(st):
         run += l["debit"] - l["credit"]
         l["balance"] = run
     return {**st, "lines": out, "by_summary": True}
+
+
+def paid_by_invoice(customer_id):
+    """{invoice id: {"total", "open", "pays": [{date, number, method, reference, amount, id}]}}: which payments paid each bill and when
+    (worked out the same way the balance is: bill-wise payments pay their bills, the others the oldest first)."""
+    r = apply_payments(customer_id)
+    pays = {p["id"]: p for p in q("SELECT id, number, date, method, reference FROM payments WHERE customer_id = ? AND void = 0", (customer_id,))}
+    out = {i["id"]: {"total": i["total"], "open": r["open"].get(i["id"], 0), "pays": []}
+           for i in q("SELECT id, total FROM invoices WHERE customer_id = ? AND void = 0", (customer_id,))}
+    for pid_, lst in r["applied"].items():
+        p = pays.get(pid_)
+        for iid, amt in lst:
+            if p and iid in out and amt:
+                out[iid]["pays"].append({"id": p["id"], "date": p["date"], "number": p["number"], "method": p["method"], "reference": p["reference"], "amount": amt})
+    return out
+
+
+def paid_status(invoice_ids, info):
+    """Paid / part paid / unpaid for a group of bills (a summary, or one bill), with the payments that paid them (merged per payment, by date)."""
+    total = opn = 0
+    merged = {}
+    for iid in invoice_ids:
+        d = info.get(iid)
+        if not d:
+            continue
+        total += d["total"]
+        opn += d["open"]
+        for p in d["pays"]:
+            m = merged.setdefault(p["id"], {**p, "amount": 0, "bills": 0})
+            m["amount"] += p["amount"]
+            m["bills"] += 1
+    pays = sorted(merged.values(), key=lambda p: (p["date"], p["number"]))
+    paid = sum(p["amount"] for p in pays)
+    last = pays[-1]["date"] if pays else ""
+    if total <= 0:
+        state, text = "none", ""
+    elif opn <= 0:
+        state = "paid"
+        text = f"✓ {nice_date(last)}" if last else "✓ Cleared"
+    elif opn < total:
+        state = "part"
+        text = f"Part paid · {nice_date(last)}" if last else "Part cleared"
+    else:
+        state, text = "unpaid", ""
+    return {"state": state, "text": text, "total": total, "open": max(opn, 0), "paid": paid, "last": last, "pays": pays}
+
+
+def add_paid_on(st, customer_id):
+    """Puts 'paid_on' (e.g. '✓ 22-Jul-2026' or 'Part paid · 22-Jul-2026') on every bill / summary line of a statement."""
+    info = paid_by_invoice(customer_id)
+    for l in st["lines"]:
+        if l["type"] == "Summary":
+            l["paid_on"] = paid_status(l.get("ids") or [], info)["text"]
+        elif l["type"] == "Invoice" and l.get("id"):
+            l["paid_on"] = paid_status([l["id"]], info)["text"]
+    return {**st, "paid_on": True}
 
 
 def statement(customer_id, start, end):
