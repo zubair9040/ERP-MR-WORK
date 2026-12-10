@@ -2267,3 +2267,37 @@ def test_customer_added_from_another_tab_is_sent_back_to_that_tab(app):
     with app.app_context():
         x("UPDATE customers SET active = 0 WHERE name = 'ZZ Popup Cust'")
         commit()
+
+
+def test_quotation_prints_in_invoice_layout_and_form_uses_invoice_grid(app):
+    """The quotation PDF uses the invoice page (DENO / NAME OF ITEMS table, totals box) and the form uses the invoice item grid."""
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cust = q("SELECT c.id, c.name, c.company_id FROM customers c JOIN companies co ON co.id = c.company_id WHERE co.gst_registered = 1 LIMIT 1", one=True)
+    r = admin.post("/quotations/new", data={"_csrf": _tok(admin, "/quotations/new"), "customer_name": cust["name"], "customer_id": cust["id"], "company_id": cust["company_id"],
+                                            "code": ["", ""], "description": ["Layout clips", ""], "unit": ["Box", ""], "qty": ["4", ""], "price": ["250", ""],
+                                            "tax_rate": "18", "terms": "Payment in 30 days", "subject": "Layout test"})
+    assert r.status_code == 302
+    with app.app_context():
+        qt = q("SELECT * FROM quotes ORDER BY id DESC", one=True)
+        assert qt["subtotal"] == 100000 and qt["tax"] == 18000
+        from erp import notify
+        with open(notify.quote_pdf(qt["id"]), "rb") as fh:
+            data = fh.read()
+    from pypdf import PdfReader
+    import io
+    text = PdfReader(io.BytesIO(data)).pages[0].extract_text()
+    for want in ("QUOTATION", "NAME OF ITEMS", "NET AMOUNT", "Layout clips", "TERMS & CONDITIONS", "1,180.00"):
+        assert want in text, want
+    page = admin.get(f"/quotations/{qt['id']}/edit").get_data(as_text=True)
+    assert 'id="qgrid"' in page and "PRICE EACH" in page and "TOTAL WITHOUT GST" in page
+    with app.app_context():
+        from erp.db import x, commit
+        x("DELETE FROM quote_lines WHERE quote_id = ?", (qt["id"],))
+        x("DELETE FROM quotes WHERE id = ?", (qt["id"],))
+        commit()
+
+
+def test_missing_page_shows_not_found_not_a_crash(app):
+    admin = _client(app, "admin", "admin12345")
+    assert admin.get("/no-such-page-here").status_code == 404

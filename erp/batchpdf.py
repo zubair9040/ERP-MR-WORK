@@ -453,6 +453,74 @@ def bill_pages(doc, d):
         doc.pages += 1
 
 
+def quote_pages(doc, qt, lines):
+    """A quotation in the same look as the invoice: header, customer box + key box, the same item table and the totals box."""
+    rate = (qt["tax_rate"] or 0) if qt["tax"] else 0
+    rows = []
+    for l in lines:
+        am = l["amount"] or 0
+        t = rnd(am * rate / 100) if rate else 0
+        rows.append(["" if l["qty"] is None else f"{l['qty']:g}", (l["description"] or l["code"] or ""), l["unit"] or "",
+                     f"{l['rate'] / 100:.2f}" if l["rate"] else "", money(am), f"{rate:g}%", money(t), money(am + t)])
+    widths = [9, 42, 7, 9, 12, 7, 10, 13]
+    head = ["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT\nEXCL S.Tax", "TAX %", "TAX VALUE", "TOTAL AMOUNT\nINCLS TAX"]
+    hh, rh = _row_heights(doc, widths, head, rows, ["c"] * 8)
+    # terms and notes go under the table on the last page, so that page keeps room for them
+    extra = []
+    for label, txt in (("TERMS & CONDITIONS", qt["terms"]), ("NOTES", qt["notes"])):
+        if (txt or "").strip():
+            extra.append((label, [ln for part in str(txt).splitlines() for ln in (simpleSplit(part, "Helvetica", 8, (RM - LM - 4) * mm) or [""])][:12]))
+    extra_h = sum(5 + 3.6 * len(ls) for _, ls in extra)
+    subject = (qt["subject"] or "").strip()
+    top = 76 + (7 if subject else 0)
+    pages = _pack(rh, 232 - top - hh - extra_h, 280 - 44 - hh, 8 + extra_h)
+    party = qt["party"] or ""
+    for pn, idx in enumerate(pages, 1):
+        doc.header("QUOTATION", qt["number"], _dmy(qt["date"]))
+        if pn == 1:
+            keys = [("QUOTATION #", qt["number"]), ("VALID UNTIL", _dmy(qt["valid_until"]) if qt["valid_until"] else "")]
+            hh_ = max(doc.party(43, "", party, qt["addr"], qt["phone"], draw=False), 5.3 * len(keys))
+            lh = doc.party(43, "QUOTATION FOR  (M/S)", party, qt["addr"], qt["phone"], height=hh_)
+            rh_ = doc.keybox(43, keys, height=hh_, bold_first=True)
+            ystart = _after_info(doc, 43, lh, rh_)
+            if subject:
+                doc.text(LM, ystart, "Subject:", "Helvetica", 9, color=SOFT)
+                doc.text(LM + 14, ystart - 0.2, subject[:110], "Helvetica-Bold", 9.5)
+                ystart += 7
+        else:
+            ystart = 44
+        y = doc.table(ystart, widths, head, [rows[i] for i in idx], ["c", "l", "c", "c", "c", "c", "c", "c"], bold_cols=(0,))
+        if pn == len(pages):
+            ex, gst, net = qt["subtotal"], qt["tax"], qt["total"]
+            cx = centers(widths)
+            doc.text(cx[4], y + 1.5, money(ex), "Helvetica-Bold", 8, "c")
+            doc.text(cx[6], y + 1.5, money(gst), "Helvetica-Bold", 8, "c")
+            doc.text(cx[7], y + 1.5, money(net), "Helvetica-Bold", 8, "c")
+            ty = y + 8
+            for label, ls in extra:
+                doc.text(LM, ty, label, "Helvetica-Bold", 7.5, color=doc.accent)
+                ty += 4.2
+                for ln in ls:
+                    doc.text(LM + 1, ty, ln, "Helvetica", 8)
+                    ty += 3.6
+                ty += 0.8
+            taxable, nontax = (ex, 0) if gst else (0, ex)
+            by = doc.box5(max(ty + 2, 240), taxable, nontax, ex, gst, net)
+            doc.text(LM, min(by + 2, 279), "This is a quotation, not an invoice. Prices are valid until the date shown.", "Helvetica", 7, color=SOFT)
+        doc.footer(pn, len(pages))
+        doc.c.showPage()
+        doc.pages += 1
+
+
+def build_quote(qt, lines, s, imgs):
+    """The quotation PDF (bytes) in the invoice look."""
+    buf = io.BytesIO()
+    doc = Doc(buf, s, imgs)
+    quote_pages(doc, qt, lines)
+    doc.c.save()
+    return buf.getvalue()
+
+
 def dc_pages(doc, d):
     inv = d["inv"]
     rows = [[f"{l['qty']:g}" if l["qty"] is not None else "", l["unit"] or "", (l["dcname"] or l["description"] or ""), l["hcode"] or ""] for l in d["lines"] if l["percent"] is None]       # the DC name typed for the item (Items > DC name) wins

@@ -475,7 +475,14 @@ def quote_pdf(qid):
               COALESCE(c.whatsapp, q.customer_phone) AS phone FROM quotes q LEFT JOIN customers c ON c.id = q.customer_id WHERE q.id = ?""",
            (qid,), one=True)
     lines = q("SELECT * FROM quote_lines WHERE quote_id = ? ORDER BY sort", (qid,))
-    return pdfs.quotation(_pdf_path(f"Quotation_{qt['number']}.pdf"), pdf_settings(qt["company_id"]), qt, lines)
+    path = _pdf_path(f"Quotation_{qt['number']}.pdf")
+    if _use_pack("invoice", qt["company_id"]):          # the same look as the invoice
+        from . import batchpdf
+        from .companies import co_images, co_settings
+        with open(path, "wb") as fh:
+            fh.write(batchpdf.build_quote(qt, lines, co_settings(qt["company_id"]), co_images(qt["company_id"])))
+        return path
+    return pdfs.quotation(path, pdf_settings(qt["company_id"]), qt, lines)
 
 
 def _quote_party(qid):

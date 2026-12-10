@@ -133,19 +133,19 @@
           <a href="{{ url_for('co.manage') }}#add" class="cosel-add">{{ icon('plus', 15) }} Add company</a>{% endif %}
         </div>
       </div>{% endif %}
-      {% if is_store() or request.endpoint.startswith('wh.') %}
+      {% if is_store() or ep.startswith('wh.') %}
       <form class="gsearch" action="{{ url_for('wh.home') }}">{{ icon('search', 16) }}<input name="q" placeholder="Search stock (code, barcode)…" aria-label="Search stock"></form>
-      {% elif request.endpoint.startswith('hr.') %}
+      {% elif ep.startswith('hr.') %}
       <form class="gsearch" action="{{ url_for('hr.employees') }}">{{ icon('search', 16) }}<input name="q" placeholder="Search employees…" aria-label="Search employees"></form>
       {% elif can('customers.view') or can('invoices.view') or can('payments.view') %}
       <form class="gsearch wide" action="{{ url_for('sales.search') }}">{{ icon('search', 16) }}<input name="q" value="{{ request.args.q if request.endpoint == 'sales.search' else '' }}" placeholder="Search customers, invoice / receipt no., cheque, PO, amount…" aria-label="Search everything"></form>
       {% endif %}
       <div class="actions">
         {% block actions %}{% endblock %}
-        {% if (is_store() or request.endpoint.startswith('wh.')) and can('warehouse.work') %}
+        {% if (is_store() or ep.startswith('wh.')) and can('warehouse.work') %}
         <a class="btn" href="{{ url_for('wh.doc_new', dtype='GRN') }}">{{ icon('download', 16) }} Receive</a>
         <a class="btn alt" href="{{ url_for('wh.doc_new', dtype='DC') }}">{{ icon('truck', 16) }} Issue (GIN)</a>
-        {% elif request.endpoint.startswith('hr.') or is_store() or request.endpoint.startswith('wh.') %}
+        {% elif ep.startswith('hr.') or is_store() or ep.startswith('wh.') %}
         {% else %}
         {% if can('invoices.create') %}<a class="btn" href="{{ url_for('sales.invoice_new') }}">{{ icon('plus', 16) }} Invoice</a><a class="btn light" href="{{ url_for('poread.index') }}">{{ icon('upload', 16) }} Upload PO</a>{% endif %}
         {% if can('payments.create') %}<a class="btn alt" href="{{ url_for('sales.payment_new') }}">{{ icon('cash', 16) }} Payment</a>{% endif %}
@@ -153,7 +153,7 @@
         <form method="post" action="{{ url_for('core.logout') }}" style="display:inline" class="logout-form">{{ csrf_field() }}<button class="btn light" title="Sign out of {{ g.user.name }}">{{ icon('logout', 16) }} Log out</button></form>
       </div>
     </header>
-    {% if S.wa_dry_run == '1' and not is_store() and not request.endpoint.startswith('wh.') %}<div class="banner">{{ icon('alert', 16) }} <span>WhatsApp is in <b>test mode</b>: PDFs are created but nothing is sent to customers.{% if can('settings') %} <a href="{{ url_for('core.settings_page') }}">Turn it on in Settings</a>.{% endif %}</span></div>{% endif %}
+    {% if S.wa_dry_run == '1' and not is_store() and not ep.startswith('wh.') %}<div class="banner">{{ icon('alert', 16) }} <span>WhatsApp is in <b>test mode</b>: PDFs are created but nothing is sent to customers.{% if can('settings') %} <a href="{{ url_for('core.settings_page') }}">Turn it on in Settings</a>.{% endif %}</span></div>{% endif %}
     {% with msgs = get_flashed_messages(with_categories=true) %}{% for c, m in msgs %}<div class="flash {{ c }}">{{ icon('check' if c == 'ok' else ('alert' if c == 'err' else 'chat'), 16) }}<span>{{ m }}</span></div>{% endfor %}{% endwith %}
     {% block content %}{% endblock %}
   </main>
