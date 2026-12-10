@@ -2487,7 +2487,15 @@ def test_summary_page_makes_gst_invoice(app):
             x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, i))
         commit()
         sub = sum(q("SELECT subtotal FROM invoices WHERE id = ?", (i,), one=True)["subtotal"] for i in ids[:2])
+        old_ntn = q("SELECT ntn, strn FROM customers WHERE id = ?", (r["customer_id"],), one=True)
+        cust = r["customer_id"]
     gids = []
+    form = admin.get(f"/customers/{cust}/edit").text
+    assert 'name="ntn"' in form and 'name="strn"' in form
+    with app.app_context():
+        x("UPDATE customers SET ntn = '1234567-8', strn = '11-22-3333-444-55' WHERE id = ?", (cust,))
+        commit()
+    assert "1234567-8" in admin.get(f"/customers/{cust}").text
     try:
         page = admin.get(f"/summaries/{sid}").text
         assert "+ Make GST invoice" in page
@@ -2498,6 +2506,7 @@ def test_summary_page_makes_gst_invoice(app):
             g_ = q("SELECT g.* FROM gst_invoices g JOIN bill_summaries s ON s.gst_id = g.id WHERE s.id = ?", (sid,), one=True)
             gids.append(g_["id"])
             assert g_["date"] == "2026-12-01" and g_["subtotal"] == sub and g_["notes"] == "Summary 7301" and not g_["void"]
+            assert g_["buyer_ntn"] == "1234567-8" and g_["buyer_gst"] == "11-22-3333-444-55"
         page = admin.get(f"/summaries/{sid}").text
         assert "GST invoice PDF" in page and "+ Make GST invoice" not in page
         assert admin.get(f"/gst-invoices/{gids[0]}.pdf").data[:4] == b"%PDF"
@@ -2517,4 +2526,6 @@ def test_summary_page_makes_gst_invoice(app):
                 x("DELETE FROM gst_invoices WHERE id = ?", (gid,))
             x("DELETE FROM bill_summary_invoices")
             x("DELETE FROM bill_summaries")
+            commit()
+            x("UPDATE customers SET ntn = ?, strn = ? WHERE id = ?", (old_ntn["ntn"], old_ntn["strn"], cust))
             commit()

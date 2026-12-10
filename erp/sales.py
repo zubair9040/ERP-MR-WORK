@@ -119,6 +119,7 @@ def customer_form(cid=None):
                 name=f["name"].strip(), code=f.get("code", "").strip().upper(), city=f.get("city", "").strip(),
                 contact=f.get("contact", "").strip(), whatsapp=f.get("whatsapp", "").strip(),
                 phone=f.get("phone", "").strip(), email=f.get("email", "").strip(), address=f.get("address", "").strip(),
+                ntn=f.get("ntn", "").strip()[:30], strn=f.get("strn", "").strip()[:30],
                 rep_id=int(f["rep_id"]) if f.get("rep_id") else None, terms_days=int(f.get("terms_days") or 0),
                 credit_limit=to_paisa(f.get("credit_limit")), opening_balance=to_paisa(f.get("opening_balance")),
                 opening_date=parse_date(f.get("opening_date")), notes=f.get("notes", "").strip(),

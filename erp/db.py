@@ -418,7 +418,7 @@ MIGRATIONS = {
     "messages": [("channel", "TEXT DEFAULT 'whatsapp'"), ("supplier_id", "INTEGER")],
     "gst_invoices": [("qty_text", "TEXT DEFAULT '1 LOT'"), ("desc_text", "TEXT DEFAULT 'STATIONERY ITEMS'"), ("buyer_ntn", "TEXT DEFAULT ''"), ("buyer_gst", "TEXT DEFAULT ''"), ("hbl_billing_id", "INTEGER")],
     "users": [("role_id", "INTEGER"), ("company_ids", "TEXT DEFAULT ''")],
-    "customers": [("code", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''"), ("send_by", "TEXT DEFAULT 'whatsapp'"), ("company_id", "INTEGER"), ("payment_mode", "TEXT DEFAULT 'fifo'"), ("statement_mode", "TEXT DEFAULT 'activity'"), ("bill_submit", "INTEGER DEFAULT 0"), ("price_lock", "INTEGER DEFAULT 0")],
+    "customers": [("code", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''"), ("send_by", "TEXT DEFAULT 'whatsapp'"), ("company_id", "INTEGER"), ("payment_mode", "TEXT DEFAULT 'fifo'"), ("statement_mode", "TEXT DEFAULT 'activity'"), ("bill_submit", "INTEGER DEFAULT 0"), ("price_lock", "INTEGER DEFAULT 0"), ("ntn", "TEXT DEFAULT ''"), ("strn", "TEXT DEFAULT ''")],
 }
 
 

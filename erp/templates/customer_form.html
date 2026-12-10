@@ -21,6 +21,9 @@
     <label>Send documents by<select name="send_by">{% for k, t in [('whatsapp', 'WhatsApp'), ('email', 'Email'), ('both', 'WhatsApp and email')] %}
       <option value="{{ k }}" {{ 'selected' if v('send_by', 'whatsapp') == k }}>{{ t }}</option>{% endfor %}</select></label>
     <label class="wide">Address<textarea name="address" rows="2">{{ v('address') }}</textarea></label>
+    <label>NTN number<input name="ntn" value="{{ v('ntn') }}" placeholder="e.g. 0698187-9"></label>
+    <label>Sales tax reg. no (STRN)<input name="strn" value="{{ v('strn') }}" placeholder="e.g. 32-77-8761-234-56"></label>
+    <p class="muted wide" style="margin:-4px 0 0">NTN and STRN are printed in the buyer box of the sales tax (GST) invoice.</p>
     <label>Sales rep<select name="rep_id"><option value="">—</option>
       {% for r in reps %}<option value="{{ r.id }}" {{ 'selected' if v('rep_id')|string == r.id|string }}>{{ r.code }} · {{ r.name }}</option>{% endfor %}</select></label>
     <label>Payments are usually applied<select name="payment_mode">

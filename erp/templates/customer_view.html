@@ -10,6 +10,8 @@
       <dt>WhatsApp</dt><dd>{{ c.whatsapp or '—' }}</dd>
       <dt>Email</dt><dd>{{ c.email or '—' }}{% if c.send_by and c.send_by != 'whatsapp' %} <span class="tag">sends by {{ 'email' if c.send_by == 'email' else 'WhatsApp + email' }}</span>{% endif %}</dd>
       {% if c.phone %}<dt>Phone</dt><dd>{{ c.phone }}</dd>{% endif %}
+      {% if c.ntn %}<dt>NTN</dt><dd>{{ c.ntn }}</dd>{% endif %}
+      {% if c.strn %}<dt>STRN</dt><dd>{{ c.strn }}</dd>{% endif %}
       {% if c.contact %}<dt>Contact</dt><dd>{{ c.contact }}</dd>{% endif %}
       <dt>Rep</dt><dd>{{ rep.code ~ ' · ' ~ rep.name if rep else '—' }}</dd>
       <dt>Terms</dt><dd>{{ c.terms_days }} days</dd>

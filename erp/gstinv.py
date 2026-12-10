@@ -99,13 +99,16 @@ def totals(sub, tax_rate):
 
 
 def buyer_defaults(customer_id, name):
-    """Buyer NTN / ST registration remembered from the last GST invoice of this customer (HBL's NTN is known)."""
-    r = q("SELECT buyer_ntn, buyer_gst FROM gst_invoices WHERE customer_id = ? AND (buyer_ntn != '' OR buyer_gst != '') ORDER BY id DESC LIMIT 1", (customer_id,), one=True)
-    if r:
-        return r["buyer_ntn"], r["buyer_gst"]
-    if re.search(r"\b(hbl|habib)\b", name or "", re.I):
-        return "0698187-9", ""
-    return "", ""
+    """Buyer NTN / ST registration: from the customer's own record (Customers > Edit), else remembered from their last GST invoice (HBL's NTN is known)."""
+    c = q("SELECT ntn, strn FROM customers WHERE id = ?", (customer_id,), one=True)
+    ntn, strn = ((c["ntn"] or "").strip(), (c["strn"] or "").strip()) if c else ("", "")
+    if not (ntn and strn):
+        r = q("SELECT buyer_ntn, buyer_gst FROM gst_invoices WHERE customer_id = ? AND (buyer_ntn != '' OR buyer_gst != '') ORDER BY id DESC LIMIT 1", (customer_id,), one=True)
+        if r:
+            ntn, strn = ntn or r["buyer_ntn"] or "", strn or r["buyer_gst"] or ""
+    if not ntn and re.search(r"\b(hbl|habib)\b", name or "", re.I):
+        ntn = "0698187-9"
+    return ntn, strn
 
 
 # ---- pages ---------------------------------------------------------------------------------------
@@ -195,6 +198,10 @@ def save_gst(company_id, date, r0, rows, sub, tax, total, tax_rate, qty_text, de
              po_text, tax_rate, sub, tax, total, notes, uid or (g.user["id"] if g.get("user") else None), now(), qty_text, desc_text, buyer_ntn, buyer_gst))
     for r in rows:
         x("INSERT OR IGNORE INTO gst_invoice_links (gst_id, invoice_id) VALUES (?,?)", (gid, r["id"]))
+    if buyer_ntn:
+        x("UPDATE customers SET ntn = ? WHERE id = ? AND COALESCE(ntn, '') = ''", (buyer_ntn.strip(), r0["customer_id"]))
+    if buyer_gst:
+        x("UPDATE customers SET strn = ? WHERE id = ? AND COALESCE(strn, '') = ''", (buyer_gst.strip(), r0["customer_id"]))
     return gid
 
 
