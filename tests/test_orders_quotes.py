@@ -2529,3 +2529,57 @@ def test_summary_page_makes_gst_invoice(app):
             commit()
             x("UPDATE customers SET ntn = ?, strn = ? WHERE id = ?", (old_ntn["ntn"], old_ntn["strn"], cust))
             commit()
+
+
+def test_submitted_with_date_whole_summary_and_undo(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("DELETE FROM bill_summary_invoices")
+        x("DELETE FROM bill_summaries")
+        rows = q("SELECT id, company_id, billed_on, billed_by, submitted_on, submitted_by FROM invoices WHERE void = 0 AND company_id = "
+                 "(SELECT company_id FROM invoices WHERE void = 0 GROUP BY company_id HAVING COUNT(*) >= 4 LIMIT 1) ORDER BY id DESC LIMIT 4")
+        ids = [r["id"] for r in rows]
+        x(f"UPDATE invoices SET billed_on = '2026-11-01', submitted_on = '' WHERE id IN ({','.join('?' * 4)})", ids)
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 7401, '2026-11-01')", (rows[0]["company_id"],))
+        for i in ids[:3]:
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, i))
+        commit()
+    sub_of = lambda i: q("SELECT submitted_on FROM invoices WHERE id = ?", (i,), one=True)["submitted_on"]
+    try:
+        assert "None" in admin.get("/summaries").text
+        page = admin.get(f"/summaries/{sid}").text
+        assert "Mark whole summary submitted on" in page and "Not submitted" in page
+        t = _tok(admin, f"/summaries/{sid}")
+        r = admin.post(f"/summaries/{sid}/submitted", data={"_csrf": t, "state": "yes", "sub_date": "2026-11-20"}, follow_redirects=True)
+        assert "all 3 bill(s) marked submitted on 20-Nov-2026" in r.text and "All 3 submitted" in r.text
+        with app.app_context():
+            assert [sub_of(i) for i in ids] == ["2026-11-20"] * 3 + [""]
+        assert "All · 20-Nov-2026" in admin.get("/summaries").text
+        r = admin.post(f"/summaries/{sid}/submitted", data={"_csrf": t, "state": "no"}, follow_redirects=True)
+        assert "They stay bill done" in r.text
+        with app.app_context():
+            assert [sub_of(i) for i in ids[:3]] == [""] * 3
+            assert q("SELECT billed_on FROM invoices WHERE id = ?", (ids[0],), one=True)["billed_on"] == "2026-11-01"
+        # the ticked bar: submitted on a chosen date (a future date becomes today), then undo
+        page = admin.get("/invoices").text
+        assert 'name="sub_date"' in page and "Undo submitted" in page
+        admin.post("/invoices/bulk-bill", data={"_csrf": t, "stage": "submitted", "sub_date": "2026-11-25", "inv": [str(ids[3])]})
+        admin.post("/invoices/bulk-bill", data={"_csrf": t, "stage": "submitted", "sub_date": "2999-01-01", "inv": [str(ids[0])]})
+        with app.app_context():
+            from erp.db import today
+            assert sub_of(ids[3]) == "2026-11-25" and sub_of(ids[0]) == today()
+        admin.post("/invoices/bulk-bill", data={"_csrf": t, "stage": "unsubmit", "inv": [str(ids[3])]})
+        with app.app_context():
+            assert sub_of(ids[3]) == "" and q("SELECT billed_on FROM invoices WHERE id = ?", (ids[3],), one=True)["billed_on"] == "2026-11-01"
+        assert "erp_keepY" in page
+        r = admin.get(f"/summaries/{sid}").text
+        assert "1 of 3 submitted" in r
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices")
+            x("DELETE FROM bill_summaries")
+            for r in rows:
+                x("UPDATE invoices SET billed_on = ?, billed_by = ?, submitted_on = ?, submitted_by = ? WHERE id = ?",
+                  (r["billed_on"], r["billed_by"], r["submitted_on"], r["submitted_by"], r["id"]))
+            commit()

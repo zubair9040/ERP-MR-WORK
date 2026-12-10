@@ -30,7 +30,10 @@
   <button class="btn light small" name="state" value="yes" disabled data-sel>{{ icon('check', 14) }} Mark delivered</button>
   <button class="btn light small" name="state" value="no" disabled data-sel>Mark NOT delivered</button>
   <button class="btn light small" formaction="{{ url_for('sales.bulk_bill') }}" name="stage" value="done" disabled data-sel>{{ icon('check', 14) }} Bill done</button>
-  <button class="btn light small" formaction="{{ url_for('sales.bulk_bill') }}" name="stage" value="submitted" disabled data-sel>{{ icon('send', 14) }} Bill submitted</button>
+  <span style="display:inline-flex;gap:4px;align-items:center;border:1px solid var(--line2);border-radius:9px;padding:2px 4px;background:var(--card)">
+    <button class="btn light small" formaction="{{ url_for('sales.bulk_bill') }}" name="stage" value="submitted" disabled data-sel title="Mark the ticked bills submitted on the date beside">{{ icon('send', 14) }} Bill submitted on</button>
+    <input type="date" name="sub_date" value="{{ today_iso }}" max="{{ today_iso }}" style="width:auto;padding:3px 6px" title="The date the bills were handed over">
+    <button class="btn light small" formaction="{{ url_for('sales.bulk_bill') }}" name="stage" value="unsubmit" disabled data-sel title="Take 'submitted' off the ticked bills (they stay bill done)" onclick="return confirm('Undo submitted on the ticked bills? They stay bill done.')">↶ Undo submitted</button></span>
   <button class="btn light small" formaction="{{ url_for('sales.bulk_bill') }}" name="stage" value="clear" disabled data-sel>Clear bill status</button>
   <button class="btn light small" formaction="{{ url_for('gst.new') }}" formmethod="get" formtarget="_self" disabled data-sel title="Make ONE combined GST invoice for the ticked invoices">{{ icon('invoice', 14) }} Make ONE GST invoice</button>
   <a class="btn light small" href="{{ url_for('sales.summaries') }}" title="See the summaries made and undo a wrong one">Summaries (undo)</a>

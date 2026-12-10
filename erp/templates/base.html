@@ -196,6 +196,26 @@
   nav.addEventListener('scroll', save); window.addEventListener('beforeunload', save);
 })();
 </script>
+<script>
+(function () {  // a button on a list (bill done, submitted, undo, delivered...) reloads the page: come back to the same place, not the top
+  const K = 'erp_keepY';
+  try {
+    const k = JSON.parse(sessionStorage.getItem(K) || 'null');
+    sessionStorage.removeItem(K);
+    if (k && k.p === location.pathname && Date.now() - k.t < 20000) {
+      const go = () => { window.scrollTo(0, k.y); document.querySelectorAll('.tablewrap').forEach((w, i) => { if (k.x && k.x[i]) w.scrollLeft = k.x[i]; }); };
+      go(); window.addEventListener('load', go);
+    }
+  } catch (e) {}
+  document.addEventListener('submit', e => {
+    const f = e.target, b = e.submitter;
+    const target = (b && b.getAttribute('formtarget')) || f.getAttribute('target') || '';
+    const method = ((b && b.getAttribute('formmethod')) || f.getAttribute('method') || 'get').toLowerCase();
+    if (e.defaultPrevented || method !== 'post' || target === '_blank') return;
+    try { sessionStorage.setItem(K, JSON.stringify({p: location.pathname, y: window.scrollY, x: [...document.querySelectorAll('.tablewrap')].map(w => w.scrollLeft), t: Date.now()})); } catch (err) {}
+  });
+})();
+</script>
 <script src="{{ url_for('static', filename='colmove.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='sorttable.js') }}?v=3"></script>
 <script src="{{ url_for('static', filename='clearfilter.js') }}?v=3"></script>

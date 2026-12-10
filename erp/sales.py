@@ -874,7 +874,7 @@ def invoices():
     from .perms import has
     hbl = hbl_co() if has("invoices.edit") else None
     pend = pending_counts()[2]
-    return render_template("invoices.html", custs=scoped_customer_list(False), show_type=any(r["i"]["btype"] for r in out) or bool(a.get("btype")), pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
+    return render_template("invoices.html", today_iso=today(), custs=scoped_customer_list(False), show_type=any(r["i"]["btype"] for r in out) or bool(a.get("btype")), pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
                            total=sum(r["i"]["total"] for r in out if not r["i"]["void"]),
                            open_total=sum(r["open"] for r in out))
 
@@ -1732,14 +1732,15 @@ def stage_of(inv):
     return 2 if inv["submitted_on"] else (1 if inv["billed_on"] else 0)
 
 
-def set_stage(iid, stage, who):
+def set_stage(iid, stage, who, on=None):
+    """on = the submitted date (default today)."""
     if stage == 0:
         x("UPDATE invoices SET billed_on = '', billed_by = '', submitted_on = '', submitted_by = '' WHERE id = ?", (iid,))
     elif stage == 1:
         x("UPDATE invoices SET billed_on = ?, billed_by = ?, submitted_on = '', submitted_by = '' WHERE id = ?", (today(), who, iid))
     else:
         x("UPDATE invoices SET billed_on = CASE WHEN billed_on = '' THEN ? ELSE billed_on END, billed_by = CASE WHEN billed_on = '' THEN ? ELSE billed_by END, "
-          "submitted_on = ?, submitted_by = ? WHERE id = ?", (today(), who, today(), who, iid))
+          "submitted_on = ?, submitted_by = ? WHERE id = ?", (on or today(), who, on or today(), who, iid))
 
 
 @bp.route("/invoices/<int:iid>/billstage", methods=["POST"])
@@ -1756,13 +1757,28 @@ def invoice_billstage(iid):
     return _back_to_list() if request.form.get("back") else redirect(url_for("sales.invoice_form", iid=iid))
 
 
+def _submit_date():
+    """The date the bills were handed over (a date box next to the Submitted buttons); today if empty. Not in the future."""
+    d = parse_date(request.form.get("sub_date")) or today()
+    return min(d, today())
+
+
 @bp.route("/invoices/bulk-bill", methods=["POST"])
 def bulk_bill():
-    ids, stage = _ticked_ids(), {"done": 1, "submitted": 2, "clear": 0}.get(request.form.get("stage", "done"), 1)
+    ids = _ticked_ids()
+    st = request.form.get("stage", "done")
+    if st == "unsubmit":                 # undo submitted only: the bill stays made
+        for i in ids:
+            x("UPDATE invoices SET submitted_on = '', submitted_by = '' WHERE id = ?", (i,))
+        commit()
+        flash(f"{len(ids)} invoice(s): submitted taken off (bill stays made).", "ok")
+        return _back_to_list()
+    stage = {"done": 1, "submitted": 2, "clear": 0}.get(st, 1)
+    on = _submit_date() if stage == 2 else None
     for i in ids:
-        set_stage(i, stage, g.user["name"])
+        set_stage(i, stage, g.user["name"], on)
     commit()
-    flash(f"{len(ids)} invoice(s): {('bill not done', 'bill done', 'bill submitted')[stage]}.", "ok")
+    flash(f"{len(ids)} invoice(s): {('bill not done', 'bill done', 'bill submitted on ' + nice_date(on) if on else '')[stage]}.", "ok")
     return _back_to_list()
 
 
@@ -1867,7 +1883,10 @@ def summaries():
                    (SELECT group_concat(number, ', ') FROM (SELECT i.number FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id ORDER BY i.number LIMIT 6)) AS nums,
                    (SELECT group_concat(name, ', ') FROM (SELECT DISTINCT c.name FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id WHERE l.summary_id = s.id ORDER BY c.name)) AS custs,
                    (SELECT SUM(i.total) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id) AS total,
-                   (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id) AS gst_no
+                   (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id) AS gst_no,
+                   (SELECT COUNT(*) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.void = 0) AS n_live,
+                   (SELECT COUNT(*) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.void = 0 AND i.submitted_on != '') AS n_sub,
+                   (SELECT MAX(i.submitted_on) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.void = 0) AS sub_last
                  FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE 1 = 1 {cw} {sq_w} ORDER BY s.number DESC LIMIT 300""", dict(ca, **sq_a))
     hbl = q(f"""SELECT bl.sumno, bl.sinv, bl.po_no, bl.date, b.company_id FROM hbl_billings bl JOIN po_batches b ON b.id = bl.batch_id
                 WHERE 1 = 1 {cw.replace('s.company_id', 'b.company_id')} ORDER BY bl.id DESC LIMIT 100""", ca)
@@ -2050,7 +2069,10 @@ def summary_view(sid):
                  LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE l.summary_id = :sid {cw} ORDER BY i.number""", dict(ca, sid=sid))
     gst_ok = bool(get_company(s["company_id"])["gst_registered"]) if s["company_id"] else False
     gst = q("SELECT id, prefix || number AS no, total, date FROM gst_invoices WHERE id = ? AND void = 0", (s["gst_id"],), one=True) if s["gst_id"] else None
-    return render_template("summary_view.html", s=s, rows=rows, total=sum(r["total"] or 0 for r in rows), stage_of=stage_of, gst_ok=gst_ok, gst=gst)
+    live = [r for r in rows if not r["void"]]
+    sub_dates = sorted({r["submitted_on"] for r in live if r["submitted_on"]})
+    return render_template("summary_view.html", s=s, rows=rows, total=sum(r["total"] or 0 for r in rows), stage_of=stage_of, gst_ok=gst_ok, gst=gst,
+                           n_live=len(live), n_sub=sum(1 for r in live if r["submitted_on"]), sub_dates=sub_dates, today=today())
 
 
 @bp.route("/summaries/<int:sid>/date", methods=["POST"])
@@ -2182,6 +2204,25 @@ def summary_gst(sid):
     gi = gstinv.pack_gst(s["company_id"], batchpdf.collect(ids), s, g.user["id"], date=s["date"])
     flash(f"Sales tax invoice {gstinv.label(gi)} made for summary {s['number']} ({len(ids)} bills): total {settings().get('currency', 'Rs')} {fmt(gi['total'])}.", "ok")
     return redirect(url_for("gst.view", gid=gi["id"]))
+
+
+@bp.route("/summaries/<int:sid>/submitted", methods=["POST"])
+def summary_submitted(sid):
+    """Mark every bill on this summary submitted on the date given (HBL takes the whole summary at once), or undo that."""
+    s = _summary_or_404(sid)
+    ids = [r["invoice_id"] for r in q("SELECT l.invoice_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = ? AND i.void = 0", (sid,))]
+    if request.form.get("state") == "no":
+        for i in ids:
+            x("UPDATE invoices SET submitted_on = '', submitted_by = '' WHERE id = ?", (i,))
+        commit()
+        flash(f"Summary {s['number']}: submitted taken off its {len(ids)} bill(s). They stay bill done.", "ok")
+    else:
+        on = _submit_date()
+        for i in ids:
+            set_stage(i, 2, g.user["name"], on)
+        commit()
+        flash(f"Summary {s['number']}: all {len(ids)} bill(s) marked submitted on {nice_date(on)}.", "ok")
+    return redirect(url_for("sales.summary_view", sid=sid))
 
 
 @bp.route("/summaries/<int:sid>/cancel", methods=["POST"])

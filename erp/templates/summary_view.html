@@ -9,6 +9,17 @@
     <b>Add invoice</b> puts more invoices on this summary (marked <b>bill done</b>). An invoice that is already on another summary is stopped with a warning.</p>
   {% if can('invoices.edit') %}<form method="post" action="{{ url_for('sales.summary_date', sid=s.id) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">{{ csrf_field() }}<span>Summary date:</span><input type="date" name="date" value="{{ s.date }}" style="width:auto"><button class="btn light small">Save date</button>
     {% if s.gst_no %}<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" name="with_gst" value="1" checked style="width:auto"> also change the sales tax invoice {{ s.gst_no }} date</label>{% endif %}</form>{% endif %}
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line, #e5e7eb)">
+    <span><b>Bill submitted:</b></span>
+    {% if n_live and n_sub == n_live %}<span class="tag paid">✓ All {{ n_live }} submitted {{ sub_dates|map('d')|join(', ') if sub_dates|length < 4 else '' }}</span>
+    {% elif n_sub %}<span class="tag open">{{ n_sub }} of {{ n_live }} submitted</span>{% else %}<span class="tag">Not submitted</span>{% endif %}
+    {% if can('invoices.edit') or can('invoices.create') %}
+    {% if n_sub < n_live %}<form method="post" action="{{ url_for('sales.summary_submitted', sid=s.id) }}" class="inl" style="display:inline-flex;gap:6px;align-items:center">{{ csrf_field() }}
+      <button class="btn small" name="state" value="yes" style="background:#1e8449;color:#fff">{{ icon('send', 14) }} Mark whole summary submitted on</button>
+      <input type="date" name="sub_date" value="{{ today }}" max="{{ today }}" style="width:auto"></form>{% endif %}
+    {% if n_sub %}<form method="post" action="{{ url_for('sales.summary_submitted', sid=s.id) }}" class="inl" onsubmit="return confirm('Undo submitted for all bills on summary {{ s.number }}? They stay bill done.')">{{ csrf_field() }}
+      <button class="btn light small" name="state" value="no">↶ Undo submitted</button></form>{% endif %}{% endif %}
+  </div>
   {% if gst_ok %}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line, #e5e7eb)">
     <span><b>Sales tax (GST) invoice:</b></span>
     {% if gst %}<a class="btn light small" href="{{ url_for('gst.view', gid=gst.id) }}">Open {{ gst.no }}</a>
