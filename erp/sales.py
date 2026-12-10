@@ -84,6 +84,11 @@ def customers():
         rows = [r for r in rows if r["balance"] > 0]
     if sort in ("bal_desc", "bal_asc"):
         rows = sorted(rows, key=lambda r: r["balance"], reverse=sort == "bal_desc")
+    if a.get("export") in ("unpaid_pdf", "unpaid_xlsx"):
+        from .export import unpaid_bills_response
+        from .ledger import unpaid_bills
+        groups = unpaid_bills([r for r in rows if r["balance"] > 0], today())
+        return unpaid_bills_response(a["export"].split("_")[1], groups, f"Unpaid bills as of {nice_date(today())}")
     if a.get("export") in ("xlsx", "pdf"):
         data = [[r["code"] or "", r["name"], r["city"] or "", r["contact"] or "", r["whatsapp"] or "", r["phone"] or "", r["rep_code"] or "",
                  r["balance"]] for r in rows]
@@ -298,7 +303,9 @@ def statement_options(src):
     end = parse_date(src.get("to")) or today()
     mode = src.get("mode") if src.get("mode") in ("period", "open", "balance") else "period"
     aging = src.getlist("aging") if hasattr(src, "getlist") else [src.get("aging")]
-    opts = {"aging": (aging[-1] if aging and aging[-1] is not None else "1") == "1", "details": src.get("details") == "1"}
+    bys = src.getlist("by_summary") if hasattr(src, "getlist") else [src.get("by_summary")]
+    opts = {"aging": (aging[-1] if aging and aging[-1] is not None else "1") == "1", "details": src.get("details") == "1",
+            "by_summary": (bys[-1] if bys and bys[-1] is not None else "1") == "1"}
     return start, end, mode, opts
 
 

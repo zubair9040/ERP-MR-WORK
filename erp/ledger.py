@@ -136,6 +136,57 @@ def _add_summaries(lines):
             l["ref"] = f"{l['ref']} · Summary {sn}"
 
 
+def summary_dates(invoice_ids):
+    """{invoice id: date of its bill summary} - the day the bills were put together and submitted."""
+    ids = list(invoice_ids)
+    out = {}
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        marks = ",".join("?" * len(part))
+        for r in q(f"SELECT bsi.invoice_id AS iid, bs.date AS d FROM bill_summary_invoices bsi JOIN bill_summaries bs ON bs.id = bsi.summary_id WHERE bsi.invoice_id IN ({marks})", part):
+            if r["d"]:
+                out[r["iid"]] = max(out.get(r["iid"], ""), r["d"])
+        for r in q(f"SELECT l.invoice_id AS iid, bl.date AS d FROM hbl_billing_lines l JOIN hbl_billings bl ON bl.id = l.billing_id WHERE l.invoice_id IN ({marks})", part):
+            if r["d"] and r["iid"] not in out:
+                out[r["iid"]] = r["d"]
+    return out
+
+
+def collapse_summaries(st):
+    """The statement with one line per bill summary instead of one per invoice (bills in no summary stay as they are).
+    The line is dated with the summary date; its amount is what is (still) owed on its bills."""
+    inv = [l for l in st["lines"] if l["type"] == "Invoice" and l.get("summary")]
+    if not inv:
+        return st
+    dates = summary_dates([l["id"] for l in inv])
+    out, groups = [], {}
+    for l in st["lines"]:
+        sn = l.get("summary") if l["type"] == "Invoice" else None
+        if not sn:
+            out.append(l)
+            continue
+        g = groups.get(sn)
+        if g is None:
+            g = groups[sn] = {"date": dates.get(l["id"]) or l["date"], "type": "Summary", "ref": sn, "summary": sn, "sort": 1,
+                              "debit": 0, "credit": 0, "total": 0, "bills": 0, "ids": [], "first": l["date"], "last": l["date"]}
+            out.append(g)
+        g["debit"] += l["debit"]
+        g["total"] += l.get("total", l["debit"]) or 0
+        g["bills"] += 1
+        g["ids"].append(l["id"])
+        g["first"], g["last"] = min(g["first"], l["date"]), max(g["last"], l["date"])
+    rank = {"Opening balance": 0, "Unapplied payment": 3}
+    if st.get("open_mode"):
+        out.sort(key=lambda l: (rank.get(l["type"], 1), l["date"] or ""))
+    else:
+        out.sort(key=lambda l: (l["date"] or "", l.get("sort", 1), str(l.get("ref", ""))))
+    run = st.get("brought_forward") or 0
+    for l in out:
+        run += l["debit"] - l["credit"]
+        l["balance"] = run
+    return {**st, "lines": out, "by_summary": True}
+
+
 def statement(customer_id, start, end):
     day_before = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
     brought_forward = balance(customer_id, day_before)
@@ -270,3 +321,30 @@ def open_statement(customer_id, as_of=None):
     return {"start": None, "end": as_of or date.today().isoformat(), "brought_forward": 0, "lines": lines,
             "closing": run, "invoiced": sum(l["debit"] for l in lines), "paid": sum(l["credit"] for l in lines),
             "open_mode": True}
+
+
+def unpaid_bills(customer_rows, as_of=None):
+    """For the 'Unpaid bills' download: one group per customer with each bill still owed (part paid ones at what is left),
+    its submission (summary) date and summary number, plus any opening balance or advance, so the total is the balance."""
+    groups = []
+    for c in customer_rows:
+        open_by_inv, opening_left, credit = open_items(c["id"])
+        ids = [k for k, v in open_by_inv.items() if v]
+        rows = []
+        if opening_left:
+            cc = q("SELECT opening_date FROM customers WHERE id = ?", (c["id"],), one=True)
+            rows.append({"date": cc["opening_date"] or "", "submitted": "", "number": "Opening balance", "summary": "", "amount": opening_left})
+        if ids:
+            sm, sd = summary_map(ids), summary_dates(ids)
+            marks = ",".join("?" * len(ids))
+            for i in q(f"SELECT id, number, date, total FROM invoices WHERE id IN ({marks}) ORDER BY date, number", ids):
+                owed = open_by_inv[i["id"]]
+                rows.append({"date": i["date"], "submitted": sd.get(i["id"], ""), "summary": sm.get(i["id"], ""), "amount": owed,
+                             "number": str(i["number"]) + ("" if owed == i["total"] else " (part paid)")})
+        if credit:
+            rows.append({"date": as_of or "", "submitted": "", "number": "Advance (not yet used)", "summary": "", "amount": -credit})
+        if not rows:
+            continue
+        title = c["name"] + "".join(f"  ·  {v}" for v in (c["code"], c["city"]) if v)
+        groups.append({"name": c["name"], "title": title, "rows": rows, "total": sum(r["amount"] for r in rows)})
+    return groups

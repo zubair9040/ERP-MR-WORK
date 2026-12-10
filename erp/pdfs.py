@@ -445,6 +445,9 @@ def _tx_text(l):
         return f"PMT#{m} {l.get('reference') or ''}".strip() + "."
     if l["type"] == "Credit note":
         return f"CR NOTE #{l['ref']}."
+    if l["type"] == "Summary":
+        n = l.get("bills", 0)
+        return f"SUMMARY #{l['ref']} · {n} bill{'s' if n != 1 else ''} ({nice_date(l['first'])}" + (f" to {nice_date(l['last'])}" if l["last"] != l["first"] else "") + ")."
     return l["type"] + (f" {l['ref']}" if l.get("ref") else "")
 
 

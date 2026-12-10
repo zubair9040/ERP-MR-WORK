@@ -22,6 +22,8 @@
   {% if filtered %}<a class="btn light clearf" href="{{ url_for('sales.customers') }}">✕ Clear filter</a>{% endif %}
   {% set qs = request.query_string.decode() %}<a class="btn light" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>
   <a class="btn light" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>
+  <a class="btn light" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=unpaid_pdf" title="Each customer with their unpaid invoices: date, date submitted, invoice no. and amount, with totals">{{ icon('pdf', 16) }} Unpaid bills PDF</a>
+  <a class="btn light" href="?{{ qs }}{{ '&' if qs }}export=unpaid_xlsx" title="Each customer with their unpaid invoices: date, date submitted, invoice no. and amount, with totals">{{ icon('excel', 16) }} Unpaid bills Excel</a>
 </form>
 {% if filtered %}<p class="muted" style="margin:-4px 0 10px;font-size:13px">Filter on: {{ rows|length }} customer(s) shown.{% if reps_sel %} Reps: {% for r in reps if r.id in reps_sel %}{{ r.code }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}{% if cities_sel %} Cities: {{ cities_sel|join(', ') }}.{% endif %}</p>{% endif %}
 <div class="tablewrap"><table>

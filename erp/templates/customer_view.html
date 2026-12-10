@@ -40,6 +40,7 @@
       </div>
       <div class="optrow" id="optsrow">
         <input type="hidden" name="aging" value="0"><label class="check"><input type="checkbox" name="aging" value="1" checked> Aging boxes (Current, 1-30 … over 90)</label>
+        <input type="hidden" name="by_summary" value="0"><label class="check"><input type="checkbox" name="by_summary" value="1" checked> One line per bill summary (not every invoice)</label>
         <label class="check"><input type="checkbox" name="details" value="1"> Item details of each invoice</label>
       </div>
       <div class="optrow">
@@ -64,6 +65,7 @@
         p.set('from', f.querySelector('[name=from]').value); p.set('to', f.querySelector('[name=to]').value);
         p.set('aging', f.querySelector('[name=aging][type=checkbox]').checked ? '1' : '0');
         if (f.querySelector('[name=details]').checked) p.set('details', '1');
+        p.set('by_summary', f.querySelector('[name=by_summary][type=checkbox]').checked ? '1' : '0');
         return p;
       }
       function refresh() {
