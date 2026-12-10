@@ -5,7 +5,8 @@
 <div class="card">
   <h3>Summary {{ s.number }} <span class="muted" style="font-weight:400">· {{ s.cocode }} · {{ s.date|d }}{% if s.gst_no %} · sales tax invoice {{ s.gst_no }}{% endif %}</span></h3>
   <p class="muted">These are the invoices on this summary. Click an invoice number to change its price or items, then print the summary again: it keeps the same number.
-    <b>Take out</b> removes one invoice from the summary and marks it <b>bill not done</b> again, so it can go on another summary.</p>
+    <b>Take out</b> removes one invoice from the summary and marks it <b>bill not done</b> again, so it can go on another summary.
+    <b>Add invoice</b> puts more invoices on this summary (marked <b>bill done</b>). An invoice that is already on another summary is stopped with a warning.</p>
   {% if can('invoices.edit') %}<form method="post" action="{{ url_for('sales.summary_date', sid=s.id) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">{{ csrf_field() }}<span>Summary date:</span><input type="date" name="date" value="{{ s.date }}" style="width:auto"><button class="btn light small">Save date</button>
     {% if s.gst_no %}<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" name="with_gst" value="1" checked style="width:auto"> also change the sales tax invoice {{ s.gst_no }} date</label>{% endif %}</form>{% endif %}
 </div>
@@ -16,6 +17,9 @@
   <button class="btn light small" name="what" value="{{ w }}" {{ 'disabled' if not rows }}>{{ icon('print', 14) }} Print {{ t }}</button>{% endfor %}
   <a class="btn light small" href="{{ url_for('sales.summary_excel', sid=s.id) }}">{{ icon('excel', 14) }} Excel (branch, item summary, item wise)</a></p>
 </form>
+{% if can('invoices.edit') %}<form method="post" action="{{ url_for('sales.summary_add', sid=s.id) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px">{{ csrf_field() }}
+  <span>Add invoice to summary {{ s.number }}:</span><input name="nums" placeholder="invoice no, e.g. 1203, 1204" style="width:240px" required>
+  <button class="btn small" style="background:#1e8449;color:#fff">+ Add invoice</button></form>{% endif %}
 <div class="tablewrap"><table>
 <tr><th>Invoice no</th><th>Date</th><th>Customer</th><th>Branch</th><th>PO no</th><th>Bill status</th><th class="n">Total</th><th></th></tr>
 {% for r in rows %}{% set st = stage_of(r) %}<tr class="{{ 'voided' if r.void }}"><td><a href="{{ url_for('sales.invoice_form', iid=r.id) }}"><b>{{ r.number }}</b></a></td><td>{{ r.date|d }}</td><td>{{ r.customer }}</td>

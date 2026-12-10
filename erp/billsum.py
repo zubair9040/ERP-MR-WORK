@@ -23,8 +23,35 @@ def next_summary_no(company_id):
     return last + 1
 
 
+class SummaryClash(Exception):
+    """Some ticked invoices already sit on another summary: the new summary is stopped."""
+
+
+def on_summaries(invoice_ids, except_summary=None):
+    """[(invoice number, summary number)] for those invoices that are already on a summary (other than except_summary)."""
+    ids = sorted(set(invoice_ids))
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    return [(r["inv_no"], r["sum_no"]) for r in q(f"""SELECT i.number AS inv_no, s.number AS sum_no FROM bill_summary_invoices l JOIN bill_summaries s ON s.id = l.summary_id
+        JOIN invoices i ON i.id = l.invoice_id WHERE l.invoice_id IN ({marks}) AND s.id != ? ORDER BY s.number, i.number""", ids + [except_summary or 0])]
+
+
+def clash_text(taken):
+    """'Stopped: invoice 12, 13 already made on summary 5001.' (grouped per summary)"""
+    per = {}
+    for inv_no, sum_no in taken:
+        per.setdefault(sum_no, []).append(str(inv_no))
+    parts = []
+    for sum_no, invs in per.items():
+        more = f" and {len(invs) - 8} more" if len(invs) > 8 else ""
+        parts.append(f"invoice {', '.join(invs[:8])}{more} already made on summary {sum_no}")
+    return "Stopped: " + "; ".join(parts) + "."
+
+
 def summary_for(company_id, invoice_ids, who_id=None, date=None):
     """The summary these exact invoices already belong to (reprint = same number), otherwise a new one with the next number.
+    If some of them are already on another summary, it stops with SummaryClash (an invoice goes on one summary only).
     Returns (summary row, created)."""
     ids = sorted(set(invoice_ids))
     marks = ",".join("?" * len(ids))
@@ -33,13 +60,9 @@ def summary_for(company_id, invoice_ids, who_id=None, date=None):
         have = sorted(r["invoice_id"] for r in q("SELECT invoice_id FROM bill_summary_invoices WHERE summary_id = ?", (c["summary_id"],)))
         if have == ids:
             return q("SELECT * FROM bill_summaries WHERE id = ?", (c["summary_id"],), one=True), False
-    from flask import flash
-    for c in cands:             # some of them were on an older summary: they move to the new one
-        old_no = q("SELECT number FROM bill_summaries WHERE id = ?", (c["summary_id"],), one=True)["number"]
-        moved = q(f"SELECT i.number FROM bill_summary_invoices b JOIN invoices i ON i.id = b.invoice_id WHERE b.summary_id = ? AND b.invoice_id IN ({marks})", [c["summary_id"]] + ids)
-        flash(f"Careful: invoice(s) {', '.join(str(m['number']) for m in moved[:6])} were already on summary {old_no}. They moved to the new summary. "
-              "If that was not what you wanted, use Undo on the Summaries page.", "err")
-        x(f"DELETE FROM bill_summary_invoices WHERE summary_id = ? AND invoice_id IN ({marks})", [c["summary_id"]] + ids)
+    taken = on_summaries(ids)
+    if taken:                   # some of them are already on another summary: stop, nothing is made
+        raise SummaryClash(clash_text(taken) + " No new summary was made. Untick them, or open that summary and press Take out first.")
     num = next_summary_no(company_id)
     sid = x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (company_id, num, date or today(), who_id, now()))
     for i in ids:

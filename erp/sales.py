@@ -1,6 +1,7 @@
 """Customers, items, invoices and payments."""
 import datetime
 import io
+import re
 import os
 from datetime import date, timedelta
 
@@ -1811,7 +1812,11 @@ def invoices_print():
     s_, imgs = co_settings(cid), co_images(cid)
     summ_no = ""
     if what in ("summary", "items", "pack", "billpack"):
-        sm, _created = billsum.summary_for(cid, ids, g.user["id"], today())
+        try:
+            sm, _created = billsum.summary_for(cid, ids, g.user["id"], today())
+        except billsum.SummaryClash as e:
+            flash(str(e), "err")
+            return _back_to_list()
         summ_no = sm["number"]
     if what == "pack":
         company = get_company(cid)
@@ -2083,6 +2088,62 @@ def summary_remove(sid, iid):
         msg += f" The sales tax invoice {s['gst_no']} was made with the old list: check it, and make the pack again if the amount changed."
     flash(msg, "ok")
     return redirect(url_for("sales.summary_view", sid=sid))
+
+
+@bp.route("/summaries/<int:sid>/add", methods=["POST"])
+def summary_add(sid):
+    """Put more invoices on a summary (type their numbers). An invoice that is already on another summary is stopped with a warning."""
+    from . import billsum
+    s = _summary_or_404(sid)
+    back = redirect(url_for("sales.summary_view", sid=sid))
+    nums = []
+    for t in re.split(r"[\s,;]+", request.form.get("nums") or ""):
+        d = "".join(ch for ch in t if ch.isdigit())
+        if d and int(d) not in nums:
+            nums.append(int(d))
+    if not nums:
+        flash("Type the invoice number(s) to add, e.g. 1203, 1204.", "err")
+        return back
+    have = q("SELECT i.id, i.number, COALESCE(NULLIF(i.branch_type, ''), b.branch_type, '') AS bt FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id "
+             "LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE l.summary_id = ?", (sid,))
+    kinds = {r["bt"] for r in have if r["bt"]}
+    errs, add, already = [], [], []
+    for n in nums:
+        r = q("SELECT i.id, i.number, i.void, i.customer_id, COALESCE(NULLIF(i.branch_type, ''), b.branch_type, '') AS bt FROM invoices i "
+              "LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE i.company_id = ? AND i.number = ? ORDER BY i.void LIMIT 1", (s["company_id"], n), one=True)
+        if not r:
+            errs.append(f"invoice {n} was not found in {s['cocode']}")
+        elif r["void"]:
+            errs.append(f"invoice {n} is voided")
+        elif any(h["id"] == r["id"] for h in have):
+            already.append(str(n))
+        elif r["bt"] and kinds and r["bt"] not in kinds:
+            errs.append(f"invoice {n} is branch type {r['bt']}, this summary is {', '.join(sorted(kinds))}")
+        else:
+            get_customer(r["customer_id"])
+            add.append(r)
+    taken = billsum.on_summaries([r["id"] for r in add], except_summary=sid)
+    if errs or taken:
+        msg = (billsum.clash_text(taken) + " ") if taken else "Stopped: "
+        if errs:
+            msg += "; ".join(errs) + "."
+        flash(msg + " Nothing was added.", "err")
+        return back
+    for r in add:
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, r["id"]))
+        inv = q("SELECT billed_on, submitted_on FROM invoices WHERE id = ?", (r["id"],), one=True)
+        if stage_of(inv) == 0:
+            set_stage(r["id"], 1, g.user["name"])
+    commit()
+    msg = ""
+    if add:
+        msg = f"Invoice {', '.join(str(r['number']) for r in add)} added to summary {s['number']} and marked: bill done."
+        if s["gst_no"]:
+            msg += f" The sales tax invoice {s['gst_no']} was made with the old list: check it, and make the pack again if the amount changed."
+    if already:
+        msg += f" Invoice {', '.join(already)} was already on this summary."
+    flash(msg.strip(), "ok")
+    return back
 
 
 @bp.route("/summaries/<int:sid>/cancel", methods=["POST"])

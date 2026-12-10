@@ -2420,3 +2420,52 @@ def test_po_incl_tax_price_taken_out_and_items_found_outside_customer_list(app):
             x("DELETE FROM items WHERE id IN (?, ?)", (a, b))
             x("DELETE FROM customers WHERE id = ?", (cid,))
             commit()
+
+
+def test_summary_stops_when_invoice_already_on_another_and_add_invoice(app):
+    from erp.db import commit, set_setting, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("DELETE FROM bill_summary_invoices")
+        x("DELETE FROM bill_summaries")
+        cid = q("SELECT c2.id FROM companies c2 JOIN invoices i2 ON i2.company_id = c2.id WHERE i2.void = 0 GROUP BY c2.id HAVING COUNT(*) >= 6 LIMIT 1", one=True)["id"]
+        set_setting(f"hbl_next_sumno_c{cid}", "7001")
+        rows = q("SELECT id, number, branch_type, billed_on, billed_by, submitted_on, submitted_by FROM invoices WHERE void = 0 AND company_id = ? ORDER BY id DESC LIMIT 6", (cid,))
+        ids = [r["id"] for r in rows]
+        num = {r["id"]: r["number"] for r in rows}
+        x(f"UPDATE invoices SET branch_type = 'TESTTYPE', billed_on = '', submitted_on = '' WHERE id IN ({','.join('?' * 6)})", ids)
+        commit()
+    try:
+        t = _tok(admin, "/invoices")
+        post = lambda sel: admin.post("/invoices/print", data={"_csrf": t, "what": "summary", "inv": [str(i) for i in sel]}, follow_redirects=True)
+        assert post(ids[:3]).status_code == 200                                    # summary 7001
+        assert post(ids[:3]).data[:4] == b"%PDF"                                  # reprint of the same set keeps 7001
+        with app.app_context():
+            assert q("SELECT COUNT(*) AS n FROM bill_summaries", one=True)["n"] == 1
+            sid = q("SELECT id FROM bill_summaries WHERE number = 7001", one=True)["id"]
+        r = post(ids[2:5])                                                         # ids[2] is already on 7001: stop
+        assert f"Stopped: invoice {num[ids[2]]} already made on summary 7001" in r.text and "No new summary was made" in r.text
+        with app.app_context():
+            assert q("SELECT COUNT(*) AS n FROM bill_summaries", one=True)["n"] == 1
+            assert q("SELECT COUNT(*) AS n FROM bill_summary_invoices WHERE summary_id = ?", (sid,), one=True)["n"] == 3
+        page = admin.get(f"/summaries/{sid}").text
+        assert "+ Add invoice" in page and "Take out" in page
+        add = lambda nums: admin.post(f"/summaries/{sid}/add", data={"_csrf": t, "nums": nums}, follow_redirects=True)
+        r = add(f"{num[ids[3]]}, {num[ids[4]]}")
+        assert f"added to summary 7001" in r.text
+        with app.app_context():
+            assert q("SELECT COUNT(*) AS n FROM bill_summary_invoices WHERE summary_id = ?", (sid,), one=True)["n"] == 5
+            assert q("SELECT billed_on FROM invoices WHERE id = ?", (ids[3],), one=True)["billed_on"]
+        post([ids[5]])                                                             # summary 7002
+        r = add(str(num[ids[5]]))
+        assert f"already made on summary 7002" in r.text and "Nothing was added" in r.text
+        assert "was not found" in add("99999999").text
+        assert "already on this summary" in add(str(num[ids[0]])).text
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices")
+            x("DELETE FROM bill_summaries")
+            for r in rows:
+                x("UPDATE invoices SET branch_type = ?, billed_on = ?, billed_by = ?, submitted_on = ?, submitted_by = ? WHERE id = ?",
+                  (r["branch_type"], r["billed_on"], r["billed_by"], r["submitted_on"], r["submitted_by"], r["id"]))
+            commit()
