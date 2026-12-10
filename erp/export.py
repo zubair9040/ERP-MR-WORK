@@ -36,7 +36,8 @@ def _xl_value(v, is_money):
     return v
 
 
-def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=()):
+def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=(), head_rows=(), no_head=False):
+    """head_rows: rows that repeat the column headings (e.g. under each customer); no_head: no heading row at the top."""
     wb = Workbook()
     ws = wb.active
     ws.title = re.sub(r"[\\/*?:\[\]]", "", title)[:31] or "Sheet1"
@@ -48,17 +49,22 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
     ws["A2"].font = Font(bold=True, size=12)
     ws.append([subtitle or f"Printed {datetime.now():%d-%b-%Y %H:%M}"])
     ws.append([])
-    ws.append(list(headers))
+    def head_style(row_no):
+        for k in range(1, len(headers) + 1):
+            c = ws.cell(row=row_no, column=k)
+            c.font = Font(bold=True, color="FFFFFF")
+            c.fill = HEAD_FILL
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    if not no_head:
+        ws.append(list(headers))
+        head_style(ws.max_row)
     hr = ws.max_row
-    for k in range(1, len(headers) + 1):
-        c = ws.cell(row=hr, column=k)
-        c.font = Font(bold=True, color="FFFFFF")
-        c.fill = HEAD_FILL
-        c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     band = PatternFill("solid", fgColor="DCE6F1")
     for n, r in enumerate(rows):
         ws.append([_xl_value(v, i in money_cols) for i, v in enumerate(r)])
-        if n in bold_rows or n in band_rows:
+        if n in head_rows:
+            head_style(ws.max_row)
+        elif n in bold_rows or n in band_rows:
             for k in range(1, len(headers) + 1):
                 c = ws.cell(row=ws.max_row, column=k)
                 c.font = Font(bold=True)
@@ -80,9 +86,10 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
                 c.number_format = MONEY_FMT
     for k, h in enumerate(headers, start=1):
         width = max([len(str(h))] + [len(f"{r[k - 1]:,.2f}" if (k - 1) in money_cols and isinstance(r[k - 1], (int, float))
-                                          else str(r[k - 1])) for n, r in enumerate(rows[:500]) if n not in band_rows] or [10])
+                                          else str(r[k - 1])) for n, r in enumerate(rows[:500]) if n not in band_rows and n not in head_rows] or [10])
         ws.column_dimensions[get_column_letter(k)].width = min(max(width + 2, 9), 60)
-    ws.freeze_panes = ws.cell(row=hr + 1, column=1)
+    if not no_head:
+        ws.freeze_panes = ws.cell(row=hr + 1, column=1)
     ws.sheet_properties.pageSetUpPr.fitToPage = True          # prints all the columns on the page width
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     buf = io.BytesIO()
@@ -90,7 +97,8 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
     return buf.getvalue()
 
 
-def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=(), widths_pct=None, portrait=False):
+def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=(), widths_pct=None, portrait=False,
+              head_rows=(), no_head=False):
     """bold_rows: rows (0 = first data row) in bold; band_rows: heading rows across the whole width (e.g. a customer name)."""
     from .companies import pdf_settings
     from .pdfs import GREY, INK, LINE, SOFT, _accent, _f, _image
@@ -112,8 +120,10 @@ def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bol
         return Paragraph(escape(str(v if v is not None else "")).replace("\n", "<br/>"), bcell if bold else cell)
 
     head_r = ParagraphStyle("hr", parent=head, alignment=2)
-    data = [[Paragraph(escape(str(h)), head_r if i in money_cols else head) for i, h in enumerate(headers)]]
-    data += [[txt(i, v, n in bold_rows or n in band_rows) for i, v in enumerate(r)] for n, r in enumerate(rows)]
+    head_cells = lambda: [Paragraph(escape(str(h)), head_r if i in money_cols else head) for i, h in enumerate(headers)]
+    off = 0 if no_head else 1
+    data = [] if no_head else [head_cells()]
+    data += [head_cells() if n in head_rows else [txt(i, v, n in bold_rows or n in band_rows) for i, v in enumerate(r)] for n, r in enumerate(rows)]
     if totals:
         data.append([Paragraph(escape(fmt(v) if i in money_cols and isinstance(v, int) else str(v)),
                                ParagraphStyle("t", parent=cell, fontName=_f(True), alignment=2 if i in money_cols else 0))
@@ -124,19 +134,21 @@ def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bol
     widths = [avail * l / sum(lens) for l in lens]
     if widths_pct:
         widths = [avail * p / sum(widths_pct) for p in widths_pct]
-    t = Table(data, colWidths=widths, repeatRows=1)
-    st = [("BACKGROUND", (0, 0), (-1, 0), ac), ("FONTSIZE", (0, 0), (-1, -1), 7.5),
-          ("LINEBELOW", (0, 1), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    t = Table(data, colWidths=widths, repeatRows=off)
+    st = ([] if no_head else [("BACKGROUND", (0, 0), (-1, 0), ac)]) + [("FONTSIZE", (0, 0), (-1, -1), 7.5),
+          ("LINEBELOW", (0, off), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-          ("ROWBACKGROUNDS", (0, 1), (-1, -1 if not totals else -2), [colors.white, colors.HexColor("#fafbfd")])]
+          ("ROWBACKGROUNDS", (0, off), (-1, -1 if not totals else -2), [colors.white, colors.HexColor("#fafbfd")])]
     for i in money_cols:
-        st.append(("ALIGN", (i, 1), (i, -1), "RIGHT"))
+        st.append(("ALIGN", (i, off), (i, -1), "RIGHT"))
     if totals:
         st += [("BACKGROUND", (0, -1), (-1, -1), SOFT), ("LINEABOVE", (0, -1), (-1, -1), 1, INK)]
     for n in band_rows:
-        st += [("SPAN", (0, n + 1), (-1, n + 1)), ("BACKGROUND", (0, n + 1), (-1, n + 1), _mix_white(ac, 0.85)), ("TOPPADDING", (0, n + 1), (-1, n + 1), 5)]
+        st += [("SPAN", (0, n + off), (-1, n + off)), ("BACKGROUND", (0, n + off), (-1, n + off), _mix_white(ac, 0.85)), ("TOPPADDING", (0, n + off), (-1, n + off), 5)]
+    for n in head_rows:
+        st += [("BACKGROUND", (0, n + off), (-1, n + off), ac)]
     for n in bold_rows:
-        st += [("LINEABOVE", (0, n + 1), (-1, n + 1), 0.8, INK), ("BACKGROUND", (0, n + 1), (-1, n + 1), colors.white)]
+        st += [("LINEABOVE", (0, n + off), (-1, n + off), 0.8, INK), ("BACKGROUND", (0, n + off), (-1, n + off), colors.white)]
     t.setStyle(TableStyle(st))
     co = [Paragraph(escape(s.get("company_name", "")), ParagraphStyle("co", fontName=_f(True), fontSize=12, leading=15, textColor=INK)),
           Paragraph(escape(" · ".join(x for x in (s.get("company_address", "").replace("\n", ", "), s.get("company_phone")) if x)),
@@ -250,21 +262,28 @@ def statement_xlsx(customer, st, aging=None, details=None):
 
 
 def unpaid_bills_response(fmt_, groups, subtitle=""):
-    """Unpaid bills, customer by customer: the customer's name, then each unpaid bill (date, date submitted, invoice no.,
-    summary no., amount still owed) and the customer's total; the grand total at the end."""
+    """Unpaid bills, customer by customer: the customer's name, the column headings, then each unpaid summary (one line for
+    all its bills) or loose bill, and the customer's total; the grand total at the end."""
     headers = ["Invoice date", "Submitted", "Invoice #", "Summary #", "Unpaid amount"]
-    rows, bold, band = [], [], []
+    rows, bold, band, heads = [], [], [], []
     for g in groups:
+        if rows:
+            rows.append(["", "", "", "", ""])
         band.append(len(rows))
         rows.append([g["title"], "", "", "", ""])
+        heads.append(len(rows))
+        rows.append(list(headers))
         for r in g["rows"]:
-            rows.append([nice_date(r["date"]) if r["date"] else "", nice_date(r["submitted"]) if r["submitted"] else "", r["number"], r["summary"], r["amount"]])
+            d = nice_date(r["date"]) if r["date"] else ""
+            if r.get("date_to") and r["date_to"] != r["date"]:
+                d += ("\nto " if fmt_ == "pdf" else " to ") + nice_date(r["date_to"])
+            rows.append([d, nice_date(r["submitted"]) if r["submitted"] else "", r["number"], r["summary"], r["amount"]])
         bold.append(len(rows))
         rows.append(["", "", "", f"Total {g['name']}"[:60], g["total"]])
     totals = [f"{len(groups)} customer{'s' if len(groups) != 1 else ''}", "", "", "Grand total", sum(g["total"] for g in groups)]
     title = "Unpaid bills"
     if fmt_ == "pdf":
-        return _send(table_pdf(title, headers, rows, {4}, totals, subtitle, bold, band, widths_pct=[16, 16, 18, 26, 24], portrait=True),
-                     "application/pdf", _filename(title, "pdf"))
-    return _send(table_xlsx(title, headers, rows, {4}, totals, subtitle, bold, band),
+        return _send(table_pdf(title, headers, rows, {4}, totals, subtitle, bold, band, widths_pct=[16, 16, 22, 22, 24], portrait=True,
+                               head_rows=heads, no_head=True), "application/pdf", _filename(title, "pdf"))
+    return _send(table_xlsx(title, headers, rows, {4}, totals, subtitle, bold, band, heads, no_head=True),
                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", _filename(title, "xlsx"))

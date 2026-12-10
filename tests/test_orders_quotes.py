@@ -2301,3 +2301,43 @@ def test_quotation_prints_in_invoice_layout_and_form_uses_invoice_grid(app):
 def test_missing_page_shows_not_found_not_a_crash(app):
     admin = _client(app, "admin", "admin12345")
     assert admin.get("/no-such-page-here").status_code == 404
+
+
+def test_statement_one_line_per_summary_and_unpaid_bills_report(app):
+    """Bills in one summary make one statement line (dated with the summary) and one line in the Unpaid bills report."""
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        from erp.db import x, commit
+        from erp.ledger import open_items, open_statement, collapse_summaries, unpaid_bills
+        cust = None
+        for c in q("SELECT * FROM customers"):
+            o = open_items(c["id"])[0]
+            ids = [k for k, v in o.items() if v]
+            if len(ids) >= 3:
+                cust, open_ids = c, ids
+                break
+        assert cust
+        pick = [r["id"] for r in q(f"SELECT id FROM invoices WHERE id IN ({','.join(map(str, open_ids))}) ORDER BY date, number LIMIT 2")]
+        sid = x("INSERT INTO bill_summaries (company_id, number, date, created_at) VALUES (?, 987654, '2026-12-01', '')", (cust["company_id"] or 1,))
+        for i in pick:
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sid, i))
+        commit()
+        try:
+            st = open_statement(cust["id"])
+            st2 = collapse_summaries(st)
+            sums = [l for l in st2["lines"] if l["type"] == "Summary"]
+            assert len(sums) == 1 and sums[0]["bills"] == 2 and sums[0]["date"] == "2026-12-01"
+            assert len(st2["lines"]) == len(st["lines"]) - 1 and st2["closing"] == st["closing"]
+            g = unpaid_bills([dict(cust)])[0]
+            line = [r for r in g["rows"] if r["summary"] == "987654"]
+            assert len(line) == 1 and line[0]["number"].startswith("2 bills") and line[0]["submitted"] == "2026-12-01"
+            assert g["total"] == st["closing"]
+            for k in ("unpaid_pdf", "unpaid_xlsx"):
+                r = admin.get("/customers?export=" + k)
+                assert r.status_code == 200 and len(r.data) > 1000
+            r = admin.get(f"/customers/{cust['id']}/statement.pdf?mode=open")
+            assert r.status_code == 200
+        finally:
+            x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
+            commit()

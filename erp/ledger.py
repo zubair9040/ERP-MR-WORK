@@ -337,10 +337,26 @@ def unpaid_bills(customer_rows, as_of=None):
         if ids:
             sm, sd = summary_map(ids), summary_dates(ids)
             marks = ",".join("?" * len(ids))
+            by_sum = {}
             for i in q(f"SELECT id, number, date, total FROM invoices WHERE id IN ({marks}) ORDER BY date, number", ids):
                 owed = open_by_inv[i["id"]]
-                rows.append({"date": i["date"], "submitted": sd.get(i["id"], ""), "summary": sm.get(i["id"], ""), "amount": owed,
-                             "number": str(i["number"]) + ("" if owed == i["total"] else " (part paid)")})
+                sn = sm.get(i["id"], "")
+                if sn and sn in by_sum:                    # the bills of one summary make one line
+                    g = by_sum[sn]
+                    g["amount"] += owed
+                    g["bills"].append(i["number"])
+                    g["part"] = g["part"] or owed != i["total"]
+                    g["date"], g["date_to"] = min(g["date"], i["date"]), max(g["date_to"], i["date"])
+                    continue
+                row = {"date": i["date"], "date_to": i["date"], "submitted": sd.get(i["id"], ""), "summary": sn, "amount": owed,
+                       "bills": [i["number"]], "part": owed != i["total"]}
+                rows.append(row)
+                if sn:
+                    by_sum[sn] = row
+            for r in rows:
+                if "bills" in r:
+                    b = r.pop("bills")
+                    r["number"] = (str(b[0]) if len(b) == 1 else f"{len(b)} bills ({min(b)} to {max(b)})") + (" (part paid)" if r.pop("part") else "")
         if credit:
             rows.append({"date": as_of or "", "submitted": "", "number": "Advance (not yet used)", "summary": "", "amount": -credit})
         if not rows:
