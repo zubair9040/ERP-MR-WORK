@@ -2629,3 +2629,35 @@ def test_paid_on_statement_summary_page_and_list(app):
             x("DELETE FROM invoices WHERE customer_id = ?", (cust,))
             x("DELETE FROM customers WHERE id = ?", (cust,))
             commit()
+
+
+def test_payment_view_by_summary_and_search_finds_summary(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("DELETE FROM bill_summary_invoices")
+        x("DELETE FROM bill_summaries")
+        cust = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('Sum Search Bank', 'SUMSRCH1', (SELECT MIN(id) FROM companies), '2026-01-01')")
+        co = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
+        ids = [x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES (?,?,?,?,?,?)", (991001 + k, f"2026-07-0{k + 1}", cust, co, 10000, 10000))
+               for k in range(4)]
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 7601, '2026-07-05')", (co,))
+        for i in ids[:3]:
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, i))
+        pid = x("INSERT INTO payments (number, date, customer_id, amount, method) VALUES (991001, '2026-07-20', ?, 40000, 'Bank')", (cust,))
+        commit()
+    try:
+        page = admin.get(f"/payments/{pid}").text
+        assert f'/summaries/{sid}"' in page and "Summary 7601" in page and "3 bills" in page and "#991004" in page
+        assert "#991001" not in page                                      # the 3 bills on the summary are one line
+        r = admin.get("/search?q=991002").text
+        assert "invoice 991002 is on this summary" in r and f"/summaries/{sid}" in r and "· Summary 7601" in r
+        assert "Summary 7601" in admin.get("/search?q=7601").text
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices")
+            x("DELETE FROM bill_summaries")
+            x("DELETE FROM payments WHERE customer_id = ?", (cust,))
+            x("DELETE FROM invoices WHERE customer_id = ?", (cust,))
+            x("DELETE FROM customers WHERE id = ?", (cust,))
+            commit()

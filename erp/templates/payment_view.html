@@ -40,9 +40,12 @@
 {% if not p.void %}
 <div class="card">
   <h3>Where this payment went <span class="tag">{{ 'Bill-wise' if p.apply_mode == 'manual' else 'Auto (oldest bills first)' }}</span></h3>
-  <table><tr><th>Invoice</th><th>Date</th><th class="n">Invoice total</th><th class="n">Paid by this payment</th></tr>
-  {% for w in went %}<tr><td>{% if w.inv %}<a href="{{ url_for('sales.invoice_view', iid=w.inv.id) }}">#{{ w.inv.number }}</a>{% if w.summary %} <span class="muted">· Summary {{ w.summary }}</span>{% endif %}{% else %}Opening balance{% endif %}</td>
-    <td>{{ w.inv.date|d if w.inv else '' }}</td><td class="n">{{ w.inv.total|money if w.inv else '' }}</td><td class="n">{{ w.amount|money }}</td></tr>{% endfor %}
+  <table><tr><th>Summary / invoice</th><th>Date</th><th class="n">Total</th><th class="n">Paid by this payment</th></tr>
+  {% for w in went %}{% if w.sum %}<tr><td><a href="{{ url_for('sales.summary_view', sid=w.sum.sid) }}" title="Open the summary to see its invoices"><b>Summary {{ w.sum.number }}</b></a>
+      <span class="muted">· {{ w.bills }} bill{{ 's' if w.bills != 1 }}{% if w.bills != w.sum.n_all %} of {{ w.sum.n_all }}{% endif %}{% if w.gst %} · {{ w.gst }}{% endif %}</span></td>
+    <td>{{ w.sum.date|d }}</td><td class="n">{{ (w.sum.t_all or 0)|money }}</td><td class="n">{{ w.amount|money }}</td></tr>
+  {% else %}<tr><td>{% if w.inv %}<a href="{{ url_for('sales.invoice_view', iid=w.inv.id) }}">#{{ w.inv.number }}</a>{% if w.summary %} <span class="muted">· Summary {{ w.summary }}</span>{% endif %}{% else %}Opening balance{% endif %}</td>
+    <td>{{ w.inv.date|d if w.inv else '' }}</td><td class="n">{{ w.inv.total|money if w.inv else '' }}</td><td class="n">{{ w.amount|money }}</td></tr>{% endif %}{% endfor %}
   {% if unapplied %}<tr><td colspan="3">Not applied yet (advance / credit)</td><td class="n">{{ unapplied|money }}</td></tr>{% endif %}
   </table>
 </div>

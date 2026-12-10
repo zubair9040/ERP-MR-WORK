@@ -2564,7 +2564,7 @@ def transactions():
 def search():
     """The big search box: customers, invoices, payments, POs and items in one place."""
     s_ = request.args.get("q", "").strip()
-    res = {}
+    res, inv_sum = {}, {}
     if s_:
         like = f"%{s_}%"
         where, args = rep_filter()
@@ -2574,6 +2574,22 @@ def search():
                                  {**args, "s": like})
         tx = _tx_rows(request.args.__class__({"q": s_, "status": "all"}), 60)
         res["tx"] = [r for r in tx if can({"invoice": "invoices.view", "payment": "payments.view", "credit": "returns.view"}[r["t"]])]
+        if can("invoices.view"):          # the summary each found invoice is on, and the summaries with this number
+            inv_ids = [r["id"] for r in res["tx"] if r["t"] == "invoice"]
+            if inv_ids:
+                for r in q(f"""SELECT bi.invoice_id, s.id, s.number FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
+                               WHERE bi.invoice_id IN ({','.join('?' * len(inv_ids))})""", inv_ids):
+                    inv_sum[r["invoice_id"]] = r
+            if s_.replace(",", "").isdigit():
+                cw_, ca_ = co_in("s.company_id")
+                res["summaries"] = q(f"""SELECT s.id, s.number, s.date, co.code AS cocode,
+                        (SELECT COUNT(*) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.void = 0) AS n,
+                        (SELECT SUM(i.total) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.void = 0) AS total,
+                        (SELECT group_concat(DISTINCT c.name) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id WHERE l.summary_id = s.id) AS custs,
+                        (SELECT group_concat(i.number) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.number = :n) AS hit
+                        FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id
+                        WHERE (s.number = :n OR EXISTS (SELECT 1 FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.number = :n)) {cw_}
+                        ORDER BY s.number DESC LIMIT 20""", {**ca_, "n": int(s_.replace(",", ""))})
         num = s_.replace(",", "")
         try:
             v = to_paisa(num)
@@ -2588,7 +2604,7 @@ def search():
         if can("items.view"):
             res["items"] = q("SELECT * FROM items WHERE active = 1 AND kind = 'item' AND (code LIKE ? OR name LIKE ? OR description LIKE ?) "
                              "ORDER BY code LIMIT 20", (like, like, like))
-    return render_template("search.html", s=s_, res=res, types=TX_TYPES)
+    return render_template("search.html", s=s_, res=res, types=TX_TYPES, inv_sum=inv_sum)
 
 
 def _read_allocations(f):
@@ -2753,6 +2769,27 @@ def payment_view(pid):
                         FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
                         WHERE bi.invoice_id IN (SELECT id FROM invoices WHERE customer_id = ?)""", (p["customer_id"],))}
     went = [{"inv": nums.get(i), "amount": a, "summary": sm.get(i)} for i, a in applied]
+    # bills on a summary: one line per summary (click it to see its invoices); other bills stay one line each
+    sinfo = {r["invoice_id"]: r for r in q("""SELECT bi.invoice_id, s.id AS sid, s.number, s.date,
+                    (SELECT COUNT(*) FROM bill_summary_invoices b2 JOIN invoices i2 ON i2.id = b2.invoice_id WHERE b2.summary_id = s.id AND i2.void = 0) AS n_all,
+                    (SELECT SUM(i2.total) FROM bill_summary_invoices b2 JOIN invoices i2 ON i2.id = b2.invoice_id WHERE b2.summary_id = s.id AND i2.void = 0) AS t_all
+                    FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
+                    WHERE bi.invoice_id IN (SELECT id FROM invoices WHERE customer_id = ?)""", (p["customer_id"],))}
+    grouped, by_sum = [], {}
+    for w in went:
+        si = sinfo.get(w["inv"]["id"]) if w["inv"] else None
+        if not si:
+            grouped.append(w)
+            continue
+        gw = by_sum.get(si["sid"])
+        if gw is None:
+            gst_txt = (w["summary"] or "").partition(" · ")[2]
+            gw = by_sum[si["sid"]] = {"sum": si, "gst": gst_txt, "amount": 0, "bills": 0, "first": w["inv"]["date"], "last": w["inv"]["date"]}
+            grouped.append(gw)
+        gw["amount"] += w["amount"]
+        gw["bills"] += 1
+        gw["first"], gw["last"] = min(gw["first"], w["inv"]["date"]), max(gw["last"], w["inv"]["date"])
+    went = grouped
     c_email = q("SELECT email FROM customers WHERE id = ?", (p["customer_id"],), one=True)["email"]
     return render_template("payment_view.html", c_email=c_email, p=p, bal=balance(p["customer_id"]), msgs=msgs, went=went,
                            unapplied=p["amount"] - sum(a for _, a in applied),
