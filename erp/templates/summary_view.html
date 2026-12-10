@@ -3,12 +3,21 @@
 {% block content %}
 <p><a href="{{ url_for('sales.summaries') }}">← Summaries</a></p>
 <div class="card">
-  <h3>Summary {{ s.number }} <span class="muted" style="font-weight:400">· {{ s.cocode }} · {{ s.date|d }}{% if s.gst_no %} · sales tax invoice {{ s.gst_no }}{% endif %}</span></h3>
+  <h3>Summary {{ s.number }} <span class="muted" style="font-weight:400">· {{ s.cocode }} · {{ s.date|d }}{% if gst %} · sales tax invoice {{ gst.no }}{% endif %}</span></h3>
   <p class="muted">These are the invoices on this summary. Click an invoice number to change its price or items, then print the summary again: it keeps the same number.
     <b>Take out</b> removes one invoice from the summary and marks it <b>bill not done</b> again, so it can go on another summary.
     <b>Add invoice</b> puts more invoices on this summary (marked <b>bill done</b>). An invoice that is already on another summary is stopped with a warning.</p>
   {% if can('invoices.edit') %}<form method="post" action="{{ url_for('sales.summary_date', sid=s.id) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">{{ csrf_field() }}<span>Summary date:</span><input type="date" name="date" value="{{ s.date }}" style="width:auto"><button class="btn light small">Save date</button>
     {% if s.gst_no %}<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" name="with_gst" value="1" checked style="width:auto"> also change the sales tax invoice {{ s.gst_no }} date</label>{% endif %}</form>{% endif %}
+  {% if gst_ok %}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line, #e5e7eb)">
+    <span><b>Sales tax (GST) invoice:</b></span>
+    {% if gst %}<a class="btn light small" href="{{ url_for('gst.view', gid=gst.id) }}">Open {{ gst.no }}</a>
+      <a class="btn small" href="{{ url_for('gst.pdf', gid=gst.id) }}" target="_blank" style="background:#1e8449;color:#fff">{{ icon('print', 14) }} GST invoice PDF</a>
+      <span class="muted">{{ gst.date|d }} · total {{ gst.total|money }}</span>
+    {% elif can('invoices.create') %}<form method="post" action="{{ url_for('sales.summary_gst', sid=s.id) }}" class="inl" onsubmit="return confirm('Make one sales tax invoice for all {{ rows|length }} bills on summary {{ s.number }}, dated {{ s.date|d }}?')">{{ csrf_field() }}
+      <button class="btn small" style="background:#1e8449;color:#fff" {{ 'disabled' if not rows }}>+ Make GST invoice</button></form>
+      <span class="muted">one MR- invoice for all bills on this summary, dated the summary date</span>
+    {% else %}<span class="muted">not made yet</span>{% endif %}</div>{% endif %}
 </div>
 <form method="post" id="selform" action="{{ url_for('sales.invoices_print') }}" target="_blank">{{ csrf_field() }}
 {% for r in rows %}<input type="hidden" name="inv" value="{{ r.id }}">{% endfor %}

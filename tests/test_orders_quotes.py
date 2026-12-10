@@ -2469,3 +2469,52 @@ def test_summary_stops_when_invoice_already_on_another_and_add_invoice(app):
                 x("UPDATE invoices SET branch_type = ?, billed_on = ?, billed_by = ?, submitted_on = ?, submitted_by = ? WHERE id = ?",
                   (r["branch_type"], r["billed_on"], r["billed_by"], r["submitted_on"], r["submitted_by"], r["id"]))
             commit()
+
+
+def test_summary_page_makes_gst_invoice(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("DELETE FROM bill_summary_invoices")
+        x("DELETE FROM bill_summaries")
+        linked = "SELECT invoice_id FROM gst_invoice_links l JOIN gst_invoices g ON g.id = l.gst_id WHERE g.void = 0"
+        r = q(f"SELECT i.company_id, i.customer_id FROM invoices i JOIN companies co ON co.id = i.company_id WHERE co.gst_registered = 1 AND i.void = 0 AND i.id NOT IN ({linked}) "
+              "GROUP BY i.company_id, i.customer_id HAVING COUNT(*) >= 3 LIMIT 1", one=True)
+        ids = [i["id"] for i in q(f"SELECT id FROM invoices WHERE company_id = ? AND customer_id = ? AND void = 0 AND id NOT IN ({linked}) ORDER BY id DESC LIMIT 3",
+                                  (r["company_id"], r["customer_id"]))]
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 7301, '2026-12-01')", (r["company_id"],))
+        for i in ids[:2]:
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, i))
+        commit()
+        sub = sum(q("SELECT subtotal FROM invoices WHERE id = ?", (i,), one=True)["subtotal"] for i in ids[:2])
+    gids = []
+    try:
+        page = admin.get(f"/summaries/{sid}").text
+        assert "+ Make GST invoice" in page
+        t = _tok(admin, f"/summaries/{sid}")
+        r = admin.post(f"/summaries/{sid}/gst", data={"_csrf": t}, follow_redirects=True)
+        assert "made for summary 7301 (2 bills)" in r.text
+        with app.app_context():
+            g_ = q("SELECT g.* FROM gst_invoices g JOIN bill_summaries s ON s.gst_id = g.id WHERE s.id = ?", (sid,), one=True)
+            gids.append(g_["id"])
+            assert g_["date"] == "2026-12-01" and g_["subtotal"] == sub and g_["notes"] == "Summary 7301" and not g_["void"]
+        page = admin.get(f"/summaries/{sid}").text
+        assert "GST invoice PDF" in page and "+ Make GST invoice" not in page
+        assert admin.get(f"/gst-invoices/{gids[0]}.pdf").data[:4] == b"%PDF"
+        # pressing again only opens the same one
+        r = admin.post(f"/summaries/{sid}/gst", data={"_csrf": t}, follow_redirects=True)
+        assert "already has sales tax invoice" in r.text
+        # an invoice added later: stopped until the old sales tax invoice is voided
+        with app.app_context():
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, ids[2]))
+            commit()
+        r = admin.post(f"/summaries/{sid}/gst", data={"_csrf": t}, follow_redirects=True)
+        assert "Stopped:" in r.text and "Void that sales tax invoice first" in r.text
+    finally:
+        with app.app_context():
+            for gid in gids:
+                x("DELETE FROM gst_invoice_links WHERE gst_id = ?", (gid,))
+                x("DELETE FROM gst_invoices WHERE id = ?", (gid,))
+            x("DELETE FROM bill_summary_invoices")
+            x("DELETE FROM bill_summaries")
+            commit()

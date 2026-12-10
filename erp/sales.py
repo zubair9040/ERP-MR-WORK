@@ -2031,7 +2031,7 @@ def summaries_excel():
 
 def _summary_or_404(sid):
     from .auth import allowed_companies
-    s = q("SELECT s.*, co.code AS cocode, (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id) AS gst_no FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE s.id = ?", (sid,), one=True)
+    s = q("SELECT s.*, co.code AS cocode, (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id AND g.void = 0) AS gst_no FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE s.id = ?", (sid,), one=True)
     if not s:
         abort(404)
     al = allowed_companies()
@@ -2047,7 +2047,9 @@ def summary_view(sid):
     cw, ca = rep_filter()
     rows = q(f"""SELECT i.*, c.name AS customer, b.name AS branch, b.code AS bcode FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id
                  LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE l.summary_id = :sid {cw} ORDER BY i.number""", dict(ca, sid=sid))
-    return render_template("summary_view.html", s=s, rows=rows, total=sum(r["total"] or 0 for r in rows), stage_of=stage_of)
+    gst_ok = bool(get_company(s["company_id"])["gst_registered"]) if s["company_id"] else False
+    gst = q("SELECT id, prefix || number AS no, total, date FROM gst_invoices WHERE id = ? AND void = 0", (s["gst_id"],), one=True) if s["gst_id"] else None
+    return render_template("summary_view.html", s=s, rows=rows, total=sum(r["total"] or 0 for r in rows), stage_of=stage_of, gst_ok=gst_ok, gst=gst)
 
 
 @bp.route("/summaries/<int:sid>/date", methods=["POST"])
@@ -2085,7 +2087,7 @@ def summary_remove(sid, iid):
         flash(msg + " " + billsum.cancel_summary(sid), "ok")
         return redirect(url_for("sales.summaries"))
     if s["gst_no"]:
-        msg += f" The sales tax invoice {s['gst_no']} was made with the old list: check it, and make the pack again if the amount changed."
+        msg += f" The sales tax invoice {s['gst_no']} was made with the old list: void it on the GST invoices page, then press Make GST invoice here again."
     flash(msg, "ok")
     return redirect(url_for("sales.summary_view", sid=sid))
 
@@ -2139,11 +2141,46 @@ def summary_add(sid):
     if add:
         msg = f"Invoice {', '.join(str(r['number']) for r in add)} added to summary {s['number']} and marked: bill done."
         if s["gst_no"]:
-            msg += f" The sales tax invoice {s['gst_no']} was made with the old list: check it, and make the pack again if the amount changed."
+            msg += f" The sales tax invoice {s['gst_no']} was made with the old list: void it on the GST invoices page, then press Make GST invoice here again."
     if already:
         msg += f" Invoice {', '.join(already)} was already on this summary."
     flash(msg.strip(), "ok")
     return back
+
+
+@bp.route("/summaries/<int:sid>/gst", methods=["POST"])
+def summary_gst(sid):
+    """Make the sales tax (GST) invoice of this summary: one MR- invoice for all its bills, dated the summary date. If it was made already, it opens."""
+    from . import batchpdf, gstinv
+    s = _summary_or_404(sid)
+    back = redirect(url_for("sales.summary_view", sid=sid))
+    if not get_company(s["company_id"])["gst_registered"]:
+        flash(f"{s['cocode']} is not GST registered, so it has no sales tax invoice.", "err")
+        return back
+    ids = [r["invoice_id"] for r in q("SELECT l.invoice_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = ? AND i.void = 0", (sid,))]
+    if not ids:
+        flash("This summary has no invoices.", "err")
+        return back
+    marks = ",".join("?" * len(ids))
+    other = q(f"""SELECT i.number, g.prefix || g.number AS gno, g.id AS gid FROM gst_invoice_links l JOIN gst_invoices g ON g.id = l.gst_id JOIN invoices i ON i.id = l.invoice_id
+                  WHERE g.void = 0 AND l.invoice_id IN ({marks}) ORDER BY i.number""", ids)
+    if other:
+        same = {o["gid"] for o in other}
+        if len(same) == 1 and len(other) == len(ids) and q("SELECT COUNT(*) AS n FROM gst_invoice_links WHERE gst_id = ?", (other[0]["gid"],), one=True)["n"] == len(ids):
+            x("UPDATE bill_summaries SET gst_id = ? WHERE id = ?", (other[0]["gid"], sid))
+            commit()
+            flash(f"This summary already has sales tax invoice {other[0]['gno']}.", "ok")
+            return redirect(url_for("gst.view", gid=other[0]["gid"]))
+        flash("Stopped: " + "; ".join(f"invoice {o['number']} is already on sales tax invoice {o['gno']}" for o in other[:8])
+              + ". Void that sales tax invoice first (GST invoices page), then press Make GST invoice again.", "err")
+        return back
+    custs = q(f"SELECT COUNT(DISTINCT customer_id) AS n FROM invoices WHERE id IN ({marks})", ids, one=True)["n"]
+    if custs > 1:
+        flash("The invoices on this summary belong to different customers. One sales tax invoice is for one customer.", "err")
+        return back
+    gi = gstinv.pack_gst(s["company_id"], batchpdf.collect(ids), s, g.user["id"], date=s["date"])
+    flash(f"Sales tax invoice {gstinv.label(gi)} made for summary {s['number']} ({len(ids)} bills): total {settings().get('currency', 'Rs')} {fmt(gi['total'])}.", "ok")
+    return redirect(url_for("gst.view", gid=gi["id"]))
 
 
 @bp.route("/summaries/<int:sid>/cancel", methods=["POST"])

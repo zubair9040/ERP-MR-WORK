@@ -198,7 +198,7 @@ def save_gst(company_id, date, r0, rows, sub, tax, total, tax_rate, qty_text, de
     return gid
 
 
-def pack_gst(company_id, items, summary, who_id):
+def pack_gst(company_id, items, summary, who_id, date=None):
     """The sales tax invoice of a bill pack: reuse the one these exact invoices are already on, else make the next MR- one. Returns the gst_invoices row."""
     ids = sorted(d["inv"]["id"] for d in items)
     marks = ",".join("?" * len(ids))
@@ -218,7 +218,7 @@ def pack_gst(company_id, items, summary, who_id):
     ntn, gst_no = buyer_defaults(i0["customer_id"], i0["cname"])
     r0 = {"customer_id": i0["customer_id"], "cname": i0["cname"], "caddress": i0["caddress"] or "", "cphone": i0["cphone"] or "", "cwhatsapp": i0["cwa"] or ""}
     pos = ", ".join(sorted({d["po"] for d in items if d["po"]}))
-    gid = save_gst(company_id, today(), r0, [{"id": i} for i in ids], sub, tax, sub + tax, rate, "1 LOT", "STATIONERY ITEMS", ntn, gst_no, pos, f"Summary {summary['number']}", uid=who_id)
+    gid = save_gst(company_id, date or today(), r0, [{"id": i} for i in ids], sub, tax, sub + tax, rate, "1 LOT", "STATIONERY ITEMS", ntn, gst_no, pos, f"Summary {summary['number']}", uid=who_id)
     x("UPDATE bill_summaries SET gst_id = ? WHERE id = ?", (gid, summary["id"]))
     commit()
     return q("SELECT * FROM gst_invoices WHERE id = ?", (gid,), one=True)
