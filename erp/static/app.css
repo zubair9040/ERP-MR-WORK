@@ -38,6 +38,19 @@ h2 { margin: 0 0 6px; font-size: 18px; letter-spacing: -.01em } h3 { margin: 0 0
 .navtoggle { background: transparent; border: 1px solid var(--line); border-radius: 9px; width: 36px; height: 36px; display: grid; place-items: center; cursor: pointer; color: var(--ink); padding: 0; flex: none }
 .navtoggle:hover { background: var(--accent-soft, rgba(99, 102, 241, .1)) }
 .shell.nav-hidden .side { display: none }
+.navfold { display: flex; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 7px 10px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--side-fg) 18%, transparent);
+  background: color-mix(in srgb, var(--side-fg) 6%, transparent); color: var(--side-fg); cursor: pointer; font: inherit; font-size: 13px; font-weight: 600 }
+.navfold:hover { background: color-mix(in srgb, var(--side-fg) 14%, transparent) }
+.navfold .fold-ic { font-size: 16px; line-height: 1; width: 18px; text-align: center }
+.shell.nav-mini .side { width: 64px; min-width: 64px }
+.shell.nav-mini .brand-text, .shell.nav-mini .xlrow, .shell.nav-mini .navhead, .shell.nav-mini .side nav a span, .shell.nav-mini .me-text, .shell.nav-mini .me > a, .shell.nav-mini .fold-tx { display: none }
+.shell.nav-mini .brand { justify-content: center; padding: 16px 0 12px }
+.shell.nav-mini .navfold { justify-content: center; margin: 0 10px 6px; padding: 7px 0 }
+.shell.nav-mini .navfold .fold-ic { transform: scaleX(-1) }
+.shell.nav-mini .side nav { padding: 4px 8px 12px }
+.shell.nav-mini .side nav a { justify-content: center; padding: 9px 0 }
+.shell.nav-mini .me { flex-direction: column; padding: 10px 0; gap: 4px }
+@media print { .navfold { display: none } }
 @media print { .navtoggle { display: none } }
 .brand { display: flex; gap: 11px; align-items: center; padding: 18px 16px 14px; color: inherit; text-decoration: none !important }
 .logo { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-weight: 800; font-size: 14px; color: #fff; letter-spacing: .02em;
@@ -657,3 +670,4 @@ th.movable { cursor: grab } th.movable.dragging { opacity: .4 } th.movable.dropt
 .qb-courier > div { grid-column: 1 / -1 }
 @media (max-width: 800px) { .qb-courier { grid-template-columns: 1fr } }
 .qb-row2.qb-row3 { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-top: 0 } .qb-row3 .grow2 { grid-column: span 2 }
+@media (max-width: 860px) { .navfold { display: none } .shell.nav-mini .side { width: auto; min-width: 0 } .shell.nav-mini .side nav a span, .shell.nav-mini .brand-text { display: inline } }

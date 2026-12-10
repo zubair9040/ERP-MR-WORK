@@ -11,7 +11,7 @@
 <body>
 {% if g.user %}
 <div class="shell">
-  <script>try { if (localStorage.getItem('erp_nav_hidden') === '1') document.querySelector('.shell').classList.add('nav-hidden'); } catch (e) {}</script>
+  <script>try { const sh = document.querySelector('.shell'); if (localStorage.getItem('erp_nav_hidden') === '1') sh.classList.add('nav-hidden'); if (localStorage.getItem('erp_nav_mini') === '1') sh.classList.add('nav-mini'); } catch (e) {}</script>
   <aside class="side">
     <a class="brand" href="{{ url_for('core.dashboard') }}">
       {% set CURS = cur_companies() %}{% set CUR = CURS[0] if CURS|length == 1 else None %}
@@ -20,6 +20,7 @@
     </a>
     {% if can('admin.settings') %}<div class="xlrow"><a class="xlbtn" href="{{ url_for('xl.index') }}" title="Download everything to Excel">{{ icon('download', 14) }} Excel</a>
       <a class="xlbtn" href="{{ url_for('bk.download') }}" title="Download a full backup now (zip)">{{ icon('shield', 14) }} Backup</a></div>{% endif %}
+    <button type="button" class="navfold" id="navfold" title="Fold / expand the menu (Ctrl+B)"><span class="fold-ic">«</span><span class="fold-tx">Fold menu</span></button>
     {% set ep = request.endpoint or '' %}
     <nav>
       {% if is_store() %}
@@ -270,10 +271,15 @@
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});</script>
 <script>
 (function () {
-  const shell = document.querySelector('.shell'), btn = document.getElementById('navtoggle'); if (!shell || !btn) return;
-  const flip = () => { const h = shell.classList.toggle('nav-hidden'); try { localStorage.setItem('erp_nav_hidden', h ? '1' : '0'); } catch (e) {} };
-  btn.addEventListener('click', flip);
-  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); flip(); } });
+  const shell = document.querySelector('.shell'), btn = document.getElementById('navtoggle'), fold = document.getElementById('navfold'); if (!shell) return;
+  const save = (k, v) => { try { localStorage.setItem(k, v ? '1' : '0'); } catch (e) {} };
+  const flip = () => save('erp_nav_hidden', shell.classList.toggle('nav-hidden'));          // top button: hide the menu completely / show it again
+  const mini = () => { const m = shell.classList.toggle('nav-mini'); shell.classList.remove('nav-hidden'); save('erp_nav_mini', m); save('erp_nav_hidden', false);
+    fold.title = m ? 'Expand the menu (Ctrl+B)' : 'Fold the menu to icons (Ctrl+B)'; };   // side button: fold to a narrow strip of icons / expand
+  document.querySelectorAll('.side nav a').forEach(a => { const s = a.querySelector('span'); if (s && !a.title) a.title = s.textContent.trim(); });   // folded: the name shows on hover
+  if (btn) btn.addEventListener('click', flip);
+  if (fold) fold.addEventListener('click', mini);
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); mini(); } });
 })();
 </script>
 {% block scripts %}{% endblock %}
