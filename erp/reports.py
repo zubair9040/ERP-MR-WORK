@@ -402,7 +402,7 @@ def _open_rows(where, args, with_credit=False):
             for i in q(f"SELECT id, number, date, due_date, total FROM invoices WHERE id IN ({','.join('?' * len(ids))}) "
                        "ORDER BY date, number", ids):
                 due = i["due_date"] or i["date"]
-                out.append({"c": c, "type": "Invoice", "date": i["date"], "num": i["number"], "due": due,
+                out.append({"c": c, "type": "Invoice", "id": i["id"], "date": i["date"], "num": i["number"], "due": due,
                             "days": (today_d - date.fromisoformat(due)).days, "age_inv": (today_d - date.fromisoformat(i["date"])).days,
                             "open": open_by_inv[i["id"]], "total": i["total"]})
     return out
@@ -433,8 +433,11 @@ def open_invoices():
         min_days = max(0, int(a.get("min") or 0))
     except ValueError:
         min_days = 0
-    rows = [r for r in _open_rows(where, args) if r["age_inv"] >= min_days]
-    rows.sort(key=lambda r: (r["c"]["name"].lower(), r["date"]))
+    rows = _open_rows(where, args)
+    if a.get("bills") != "each":
+        rows = _by_summary(rows)
+    rows = [r for r in rows if r["age_inv"] >= min_days]
+    rows.sort(key=lambda r: (r["c"]["name"].lower(), r["date"], str(r["num"])))
     data, cur_c, sub_open, sub_n = [], None, 0, 0
 
     def flush():
@@ -450,10 +453,43 @@ def open_invoices():
         data.append([r["c"]["name"], r["type"], nice_date(r["date"]), r["num"], nice_date(r["due"]), r["age_inv"], r["total"], r["open"]])
     flush()
     custs = len({r["c"]["id"] for r in rows})
+    n_bills = sum(r.get("n", 1) for r in rows)
+    n_sums = sum(1 for r in rows if r.get("n"))
     return _table("Unpaid bills - all customers", ["Customer", "Type", "Date", "Num", "Due date", "Days old", "Bill amount", "Open balance"],
-                  data, {6, 7}, [f"Total · {custs} customers", f"{len(rows)} bills", "", "", "", "", sum(r["total"] for r in rows),
-                                 sum(r["open"] for r in rows)], ["min"] + CUST_F,
-                  "Every unpaid bill for every customer. Payments are applied to the oldest bills first.")
+                  data, {6, 7}, [f"Total · {custs} customers", f"{n_bills} bills" + (f" ({n_sums} summaries)" if n_sums else ""), "", "", "", "",
+                                 sum(r["total"] for r in rows), sum(r["open"] for r in rows)], ["min", "sumview"] + CUST_F,
+                  "Every unpaid bill for every customer. Bills that are on a summary show as one line with the summary number "
+                  "(choose 'Each bill' to see them one by one). Payments are applied to the oldest bills first.")
+
+
+def _by_summary(rows):
+    """Unpaid invoices that are on a bill summary become one line per summary (Num = summary number)."""
+    ids = [r["id"] for r in rows if r.get("id")]
+    on = {}
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        for m in q(f"""SELECT bi.invoice_id, s.id, s.number, s.date FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
+                       WHERE bi.invoice_id IN ({','.join('?' * len(part))}) ORDER BY s.id""", part):
+            on[m["invoice_id"]] = m                      # the latest summary wins
+    out, groups = [], {}
+    for r in rows:
+        m = on.get(r.get("id"))
+        if not m:
+            out.append(r)
+            continue
+        g_ = groups.get(m["id"])
+        if g_ is None:
+            g_ = groups[m["id"]] = {"c": r["c"], "type": "", "date": m["date"] or r["date"], "num": m["number"], "due": r["due"], "days": r["days"],
+                                    "age_inv": r["age_inv"], "open": 0, "total": 0, "n": 0}
+            out.append(g_)
+        g_["n"] += 1
+        g_["open"] += r["open"]
+        g_["total"] += r["total"]
+        g_["due"] = min(g_["due"], r["due"])
+        g_["days"], g_["age_inv"] = max(g_["days"], r["days"]), max(g_["age_inv"], r["age_inv"])
+    for g_ in groups.values():
+        g_["type"] = f"Summary ({g_['n']} bill{'s' if g_['n'] != 1 else ''})"
+    return out
 
 
 @bp.route("/collections")

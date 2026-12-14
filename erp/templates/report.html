@@ -65,6 +65,7 @@
     {% if 'city' in filters %}{% set cs = request.args.getlist('city') %}<details class="msel"><summary>City{% if cs %} <b>({{ cs|length }})</b>{% endif %}</summary><div class="msel-box">
       {% for c_ in cities %}<label class="check"><input type="checkbox" name="city" value="{{ c_ }}" {{ 'checked' if c_ in cs }}> {{ c_ }}</label>{% else %}<span class="muted">No cities yet.</span>{% endfor %}</div></details>{% endif %}
     {% if 'min' in filters %}<label>Bills older than<select name="min"><option value="">All</option>{% for d in (30, 60, 90, 120, 150, 180) %}<option value="{{ d }}" {{ 'selected' if request.args.min == d|string }}>{{ d }}+ days</option>{% endfor %}</select></label>{% endif %}
+    {% if 'sumview' in filters %}<label>Bills on a summary<select name="bills"><option value="">One line per summary</option><option value="each" {{ 'selected' if request.args.bills == 'each' }}>Each bill</option></select></label>{% endif %}
     {% if 'as_of' in filters %}<label>As of<input type="date" name="as_of" value="{{ request.args.as_of or today }}"></label>{% endif %}
     {% if 'sort' in filters %}<label>Sort<select name="sort">{% for k, t in sorts %}<option value="{{ k }}" {{ 'selected' if request.args.sort == k }}>{{ t }}</option>{% endfor %}</select></label>{% endif %}
     <button class="btn grey">Show</button>

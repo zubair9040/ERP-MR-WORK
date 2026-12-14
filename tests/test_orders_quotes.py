@@ -2661,3 +2661,33 @@ def test_payment_view_by_summary_and_search_finds_summary(app):
             x("DELETE FROM invoices WHERE customer_id = ?", (cust,))
             x("DELETE FROM customers WHERE id = ?", (cust,))
             commit()
+
+
+def test_unpaid_bills_report_shows_summary_number_for_bills_on_a_summary(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with admin.session_transaction() as ss:
+        ss["cos"] = []                                    # All companies
+    with app.app_context():
+        x("DELETE FROM bill_summary_invoices")
+        x("DELETE FROM bill_summaries")
+        cust = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('Summary Report Bank', 'SUMREP1', (SELECT MIN(id) FROM companies), '2026-01-01')")
+        co = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
+        ids = [x("INSERT INTO invoices (number, date, due_date, customer_id, company_id, subtotal, total) VALUES (?,?,?,?,?,?,?)",
+                 (981141 + k, "2026-11-03", "2026-11-03", cust, co, 10000 * (k + 1), 10000 * (k + 1))) for k in range(4)]
+        sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 7777, '2026-11-04')", (co,))
+        for i in ids[:3]:
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, i))
+        commit()
+    try:
+        page = admin.get("/reports/open-invoices?cust=SUMREP1").text
+        assert "Summary (3 bills)" in page and ">7777<" in page and "600.00" in page          # 100 + 200 + 300
+        assert ">981141<" not in page and ">981144<" in page                                     # the bill not on a summary stays as it is
+        assert "4 bills (1 summaries)" in page
+        each = admin.get("/reports/open-invoices?cust=SUMREP1&bills=each").text
+        assert ">981141<" in each and "Summary (" not in each
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices")
+            x("DELETE FROM bill_summaries")
+            commit()
