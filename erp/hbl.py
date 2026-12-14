@@ -542,7 +542,7 @@ def newsums():
                 return redirect(url_for("hbl.newsums"))
             try:
                 sums, items = hblconvert.read_record(path)
-                ns, made, notes, dc_max, inv_max = hblconvert.apply_new(company["id"], cust["id"], sums, items)
+                ns, made, notes, dc_max, inv_max = hblconvert.apply_new(company["id"], cust["id"], sums, items, request.form.getlist("older"))
             finally:
                 os.remove(path)
             if dc_max and dc_max + 1 > int(settings().get(_key("hbl_next_dc")) or 0):

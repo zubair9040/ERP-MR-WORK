@@ -240,6 +240,7 @@ def plan_new(cid, sums, items, include_older=False):
     out, older = [], []
     top = q("""SELECT MAX(sno) AS m FROM hbl_hist_summaries WHERE company_id = ?
                AND date >= date((SELECT MAX(date) FROM hbl_hist_summaries WHERE company_id = ?), '-60 day')""", (cid, cid), one=True)["m"] or 0     # the running series (a few odd manual numbers are far higher)
+    stubs = open_summary_invoices(cid)      # a summary imported earlier as one line ("HBL summary N"): replaced by its real DC invoices
     for sno in sorted(sums):
         if q("SELECT 1 FROM hbl_hist_summaries WHERE company_id = ? AND sno = ?", (cid, sno)) or q("SELECT 1 FROM bill_summaries WHERE company_id = ? AND number = ?", (cid, sno)):
             continue
@@ -248,17 +249,28 @@ def plan_new(cid, sums, items, include_older=False):
         if not bills:
             continue
         row = {"sno": sno, "date": sums[sno]["date"], "pos": sorted({b["po"] for b in bills}), "dcs": len(bills), "with_items": sum(1 for b in bills if items.get(b["dc"])),
-               "net": sum(rnd(_dec(b["net"]) * 100) for b in bills), "bills": bills}
+               "net": sum(rnd(_dec(b["net"]) * 100) for b in bills), "bills": bills, "stub": stubs.get(sno), "problem": ""}
+        if row["stub"] and q("SELECT 1 FROM payment_allocations WHERE invoice_id = ? LIMIT 1", (row["stub"]["id"],)):
+            row["problem"] = f"its one-line imported invoice {row['stub']['number']} already has a payment on it"
         (out if (sno > top or include_older) else older).append(row)
     return (out, older) if not include_older else out
 
 
-def apply_new(cid, cust, sums, items):
-    """Creates the DC invoices (delivered + bill done, NOT submitted, nothing paid) for every new summary. Returns (summaries, invoices, notes, highest dc, highest invoice no)."""
+def apply_new(cid, cust, sums, items, older_pick=()):
+    """Creates the DC invoices (delivered + bill done, NOT submitted, nothing paid) for every new summary, and for the older ones ticked in
+    older_pick. A one-line imported invoice of the same summary is removed first. Returns (summaries, invoices, notes, highest dc, highest invoice no)."""
     user = g.user["id"]
     rep = q("SELECT rep_id FROM customers WHERE id = ?", (cust,), one=True)["rep_id"]
     ns, made, notes, dc_max, inv_max = 0, 0, [], 0, 0
-    for row in plan_new(cid, sums, items)[0]:
+    new, older = plan_new(cid, sums, items)
+    pick = {int(n) for n in older_pick}
+    for row in new + [r for r in older if r["sno"] in pick]:
+        if row["problem"]:
+            notes.append(f"Summary {row['sno']} not added: {row['problem']}.")
+            continue
+        if row["stub"]:
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (row["stub"]["id"],))
+            x("DELETE FROM invoices WHERE id = ?", (row["stub"]["id"],))
         sid = x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (cid, row["sno"], row["date"], user, now()))
         billings = {}
         for b in row["bills"]:

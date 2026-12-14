@@ -488,6 +488,56 @@ def test_newer_summaries_from_the_record_file_are_added_and_numbers_continue(app
     assert "Nothing new" in again.text
 
 
+def _older_record_xlsx():
+    import datetime
+    import io
+    import openpyxl
+    wb = openpyxl.Workbook()
+    d = wb.active
+    d.title = "DATA"
+    d.append(["DATE", "PO NO", "DC NO", "INVOICE NO", "REQ NO", "BRANCH CODE", "BRANCH NAME", "CONTACT PERSON", "PHONE", "SE CODE", "ITEM", "UNIT", "PO QTY", "QTY", "PRICE", "AMOUNT EXCL TAX", "TAX %"])
+    d.append([None, "48466-50", 650, 1650, "R5", "102", "BAHAWALPUR", "Ali", "0300", "SE00000081", "BALL PEN BLUE", "PCS", 10, 10, 50, 500, 0.18])
+    d.append([None, "48466-51", 651, 1651, "R6", "102", "BAHAWALPUR", "Ali", "0300", "SE00000081", "BALL PEN BLUE", "PCS", 10, 10, 50, 500, 0.18])
+    b = wb.create_sheet("BRANCH SUMMARY")
+    b.append(["SUMMARY NO", "DATE", "BR. / COST CODE", "DC NO.", "INVOICE NO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED AMOUNT", "AMOUNT WITHOUT GST", "GST AMOUNT", "NET AMOUNT", "SALES TAX INV", "STATUS"])
+    b.append([50, datetime.datetime(2026, 11, 25), "102", 650, 1650, "R5", "48466-50", "BAHAWALPUR", 0, 500, 90, 590, 12507, "BILLED"])
+    b.append([51, datetime.datetime(2026, 11, 25), "102", 651, 1651, "R6", "48466-51", "BAHAWALPUR", 0, 500, 90, 590, 12508, "BILLED"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def test_older_summaries_are_added_only_when_ticked_and_replace_the_one_line_import(app):
+    import re
+    cust = _setup(app)
+    admin = _client(app)
+    t = _csrf(admin)
+    admin.post("/hbl/history/upload", data={"_csrf": t, "master": (_master_xlsx(), "m.xlsx")}, content_type="multipart/form-data")
+    with app.app_context():
+        c = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
+        iid = x("INSERT INTO invoices (number, date, due_date, customer_id, notes, subtotal, total, company_id) VALUES (?,?,?,?,?,?,?,?)",
+                (50, "2026-11-25", "2026-11-25", cust, "Imported (balance brought forward)", 59000, 59000, c))
+        x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', ?, NULL, ?, ?, 'item', 1)",
+          (iid, "HBL summary 50, PO 48466-50, 1 bills", 59000, 59000))
+        commit()
+        from erp.ledger import balance
+        before = balance(cust)
+    r = admin.post("/hbl/newsums", data={"_csrf": t, "step": "preview", "file": (_older_record_xlsx(), "r.xlsx")}, content_type="multipart/form-data")
+    assert "Older summaries" in r.text and 'name="older" value="50"' in r.text and 'name="older" value="51"' in r.text
+    assert "Replaces the one-line import 50" in r.text
+    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    r = admin.post("/hbl/newsums", data={"_csrf": t, "step": "apply", "token": token, "older": ["50"]}, follow_redirects=True)
+    assert "Added 1 summaries" in r.text
+    with app.app_context():
+        assert not q("SELECT 1 FROM invoices WHERE number = 50 AND company_id = ?", (c,))      # the one-line import is gone
+        inv = q("SELECT * FROM invoices WHERE number = 1650 AND company_id = ?", (c,), one=True)
+        assert inv and inv["total"] == 59000 and inv["billed_on"] and not inv["submitted_on"]
+        assert q("SELECT 1 FROM bill_summaries WHERE number = 50 AND company_id = ?", (c,))
+        assert not q("SELECT 1 FROM bill_summaries WHERE number = 51 AND company_id = ?", (c,))     # not ticked: not added
+        assert balance(cust) == before                                                       # same money owed, now with the real bills
+
+
 def _open_xlsx(light=True):
     import datetime
     import io

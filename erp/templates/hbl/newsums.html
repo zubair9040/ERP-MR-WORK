@@ -4,7 +4,7 @@
 <div class="card" style="max-width:760px">
   <h3>Add newer HBL summaries from the record file</h3>
   <p class="muted">Summaries that are in your HBL_RECORD file but not in the ERP yet (made after the MASTER file). Each one becomes real DC invoices with their items, marked delivered and bill done, <b>not submitted</b> and <b>not paid</b>. The next summary and DC numbers continue after them.</p>
-  {% if not plan %}
+  {% if plan is none %}
   <p><a href="{{ url_for('hbl.openbills') }}">Delivered DCs that are not billed yet? Add them as open DCs here.</a></p>
   <form method="post" enctype="multipart/form-data">{{ csrf_field() }}<input type="hidden" name="step" value="preview">
     <label>HBL_RECORD_01-Dec-2026.xlsx<input type="file" name="file" accept=".xlsx,.xlsm" required></label>
@@ -13,15 +13,22 @@
   {% endif %}
 </div>
 {% if plan is not none %}
+<form method="post">{{ csrf_field() }}<input type="hidden" name="step" value="apply"><input type="hidden" name="token" value="{{ token }}">
 <div class="card" style="margin-top:14px">
   {% if plan %}<p><b>{{ plan|length }}</b> summaries · <b>{{ plan|sum(attribute='dcs') }}</b> DC invoices ({{ plan|sum(attribute='with_items') }} with items) · {{ plan|sum(attribute='net')|money }} to receive.</p>
-  <form method="post">{{ csrf_field() }}<input type="hidden" name="step" value="apply"><input type="hidden" name="token" value="{{ token }}">
-    <button class="btn">Add them now</button> <a class="btn light" href="{{ url_for('hbl.newsums') }}">Cancel</a></form>
-  {% else %}<p class="muted">Nothing new: every summary in this file is already in the ERP.</p><a class="btn light" href="{{ url_for('hbl.newsums') }}">Back</a>{% endif %}
+  {% elif older %}<p>No summaries after the last one in the ERP. Tick the older ones below that you want to add.</p>
+  {% else %}<p class="muted">Nothing new: every summary in this file is already in the ERP.</p>{% endif %}
+  {% if plan or older %}<button class="btn">Add them now</button> {% endif %}<a class="btn light" href="{{ url_for('hbl.newsums') }}">{{ 'Cancel' if plan or older else 'Back' }}</a>
 </div>
-{% if plan %}<div class="tablewrap"><table><tr><th>Summary</th><th>Date</th><th>PO</th><th class="n">DCs</th><th class="n">With items</th><th class="n">Net amount</th></tr>
-{% for r in plan %}<tr><td>{{ r.sno }}</td><td>{{ r.date|d }}</td><td>{{ r.pos|join(', ') }}</td><td class="n">{{ r.dcs }}</td><td class="n">{{ r.with_items }}</td><td class="n">{{ r.net|money }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% if plan %}<div class="tablewrap"><table><tr><th>Summary</th><th>Date</th><th>PO</th><th class="n">DCs</th><th class="n">With items</th><th class="n">Net amount</th><th>Note</th></tr>
+{% for r in plan %}<tr><td>{{ r.sno }}</td><td>{{ r.date|d }}</td><td>{{ r.pos|join(', ') }}</td><td class="n">{{ r.dcs }}</td><td class="n">{{ r.with_items }}</td><td class="n">{{ r.net|money }}</td>
+<td>{% if r.problem %}<span class="tag over">Not added: {{ r.problem }}</span>{% elif r.stub %}Replaces the one-line import {{ r.stub.number }} ({{ r.stub.total|money }}){% endif %}</td></tr>{% endfor %}</table></div>{% endif %}
+{% if older %}<div class="card" style="margin-top:14px;border-color:#fde68a;background:#fffbeb"><h3>Older summaries (not ticked = not added)</h3>
+  <p>The record has <b>{{ older|length }}</b> older summaries that are not in the ERP, worth {{ older|sum(attribute='net')|money }}. They may already be paid, so they are added <b>only if you tick them</b>. Ticked ones come in unpaid, like the new ones.</p>
+  <p><label style="display:inline"><input type="checkbox" onclick="document.querySelectorAll('input[name=older]:not(:disabled)').forEach(c=>c.checked=this.checked)"> Tick all</label></p></div>
+<div class="tablewrap"><table><tr><th></th><th>Summary</th><th>Date</th><th>PO</th><th class="n">DCs</th><th class="n">With items</th><th class="n">Net amount</th><th>Note</th></tr>
+{% for r in older %}<tr><td><input type="checkbox" name="older" value="{{ r.sno }}"{% if r.problem %} disabled{% endif %}></td><td>{{ r.sno }}</td><td>{{ r.date|d }}</td><td>{{ r.pos|join(', ') }}</td><td class="n">{{ r.dcs }}</td><td class="n">{{ r.with_items }}</td><td class="n">{{ r.net|money }}</td>
+<td>{% if r.problem %}<span class="tag over">Can't add: {{ r.problem }}</span>{% elif r.stub %}Replaces the one-line import {{ r.stub.number }} ({{ r.stub.total|money }}){% endif %}</td></tr>{% endfor %}</table></div>{% endif %}
+</form>
 {% endif %}
-{% if older %}<div class="card" style="margin-top:14px;border-color:#fde68a;background:#fffbeb"><h3>Not added: older summaries your MASTER file does not list</h3>
-  <p>The record has <b>{{ older|length }}</b> older summaries ({{ older|map(attribute='sno')|join(', ') }}) that are missing from the MASTER file's summary list, worth {{ older|sum(attribute='net')|money }}. They may already be paid, so they were <b>not added</b>. Tell me if they are unpaid and I will add them.</p></div>{% endif %}
 {% endblock %}
