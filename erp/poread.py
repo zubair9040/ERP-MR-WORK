@@ -300,14 +300,28 @@ def read_pdf_alfalah(doc, text):
     ou = m.group(1) if m else ""
     out["bank_type"] = "Islamic" if "islamic" in ou.lower() else ("Conventional" if "conventional" in ou.lower() else "")
     stream = []                                  # every body word with a y that keeps counting across pages
+    last_y = None
+    trailer = {"Serial", "(From", "-", "To)"}
     for pn, page in enumerate(doc):
         words = page.get_text("words")
         hdr = next((w for w in words if w[4] == "Sr." and w[0] < 40), None)
         top = (hdr[3] + 3) if hdr else 60        # page 1: below the column headings; later pages: below the 'Purchase Order' title
         stop = min([w[1] for w in words if w[4] == "Grand" and w[1] > top] or [page.rect.height])
-        for w in words:
-            if top < w[1] < stop - 2:
-                stream.append((pn * 2000 + w[1], w))
+        body = [w for w in words if top < w[1] < stop - 2]
+        if pn and last_y is not None:
+            # an item cut by the page break: the end of its Serial / Req.# / Need By lines is printed at the top of this page, above the next
+            # item. Those words go back to the end of the page before, so the cut item keeps its own Req.# (and the next item its own qty).
+            first = min([w[1] for w in body if 40 <= w[0] < 165 and w[4] not in trailer] or [stop])
+            carried = [w for w in body if w[3] <= first + 1 and (w[0] < 430 or re.fullmatch(r"Need|By|Date:|\d{2}-[A-Z]{3}-\d{2}", w[4]))]
+            if carried:
+                y0 = min(w[1] for w in carried)
+                for w in carried:
+                    stream.append((last_y + 0.5 + (w[1] - y0) / 100, w))
+                body = [w for w in body if w not in carried]
+        for w in body:
+            stream.append((pn * 2000 + w[1], w))
+        if body:
+            last_y = max(pn * 2000 + w[1] for w in body)
     stream.sort(key=lambda t: (t[0], t[1][0]))
     marks = [y for y, w in stream if w[4] == "Date:"]                # the 'Need By Date:' word ends every item block
     start = -1
@@ -336,13 +350,30 @@ def read_pdf_alfalah(doc, text):
         if desc and qty is not None and sn.isdigit():
             ship = re.sub(r",?\s*PK\s*$", "", ship).strip()
             out["rows"].append({"desc": desc, "unit": unit, "req": req, "branch": ship, "location": "", "ship_to": ship, "qty": qty, "price": price or 0})
-    last = next((r["req"] for r in out["rows"] if r["req"]), "")        # an item cut by the page break loses its Req.# (it is printed on the next page): it belongs to the REQ above it
+    m = re.search(r"Grand\s+Total\s*\n?\s*([\d,]+(?:\.\d+)?)", text)
+    out["grand_total"] = _num(m.group(1)) if m else None
+    out["n_items"] = len(re.findall(r"Req\.#:", text))                # every item on the PO has one 'Req.#:' label
+    last = next((r["req"] for r in out["rows"] if r["req"]), "")        # no Req.# found anywhere for an item (very rare): it belongs to the REQ above it
     for r in out["rows"]:
         if r["req"]:
             last = r["req"]
         else:
             r["req"] = last
     return out
+
+
+def check_read(parsed):
+    """'' when everything on the PO was read; otherwise what does not add up (items missed, or the total differs from the PO's Grand Total)."""
+    rows = parsed.get("rows") or []
+    msg = []
+    n = parsed.get("n_items")
+    if n and n != len(rows):
+        msg.append(f"the PO has {n} items but {len(rows)} were read")
+    gt = parsed.get("grand_total")
+    got = round(sum((r["qty"] or 0) * (r["price"] or 0) for r in rows), 2)
+    if gt and abs(got - gt) > 1:
+        msg.append(f"the PO Grand Total is {gt:,.2f} but the items read add up to {got:,.2f}")
+    return ("CHECK THIS PO against the PDF: " + "; ".join(msg) + ".") if msg else ""
 
 
 def read_xlsx(data):
@@ -668,6 +699,9 @@ def index():
             if not parsed["rows"]:
                 problems.append(f"{f.filename}: no items with a quantity were found")
                 continue
+            chk = check_read(parsed)
+            if chk:
+                problems.append(f"{f.filename}: {chk}")
             if not parsed["po_no"]:
                 parsed["po_no"] = re.sub(r"\.[A-Za-z]+$", "", f.filename)         # an Excel order sheet has no PO number inside: its file name is offered, change it if needed
             groups += build(parsed, cid, bool(parsed["incl_tax"]))

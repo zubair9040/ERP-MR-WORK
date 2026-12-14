@@ -2691,3 +2691,62 @@ def test_unpaid_bills_report_shows_summary_number_for_bills_on_a_summary(app):
             x("DELETE FROM bill_summary_invoices")
             x("DELETE FROM bill_summaries")
             commit()
+
+
+def _alfalah_pdf(items, cut_after):
+    """A made-up two-page Bank Alfalah PO in the real layout. Item `cut_after` is cut by the page break: its Req.# number and the end of
+    its 'Non Capex Item-Not Applicable' text are printed at the top of page 2."""
+    import pymupdf
+    doc = pymupdf.open()
+
+    def t(page, x, y, s):
+        page.insert_text((x, y + 11), s, fontsize=9)
+    p = doc.new_page(width=842, height=842)
+    for x, y, s in ((14, 20, "Purchase Order"), (14, 40, "Order #:"), (80, 40, "411999"), (14, 55, "Order Date:"), (80, 55, "11-DEC-26"),
+                    (14, 70, "Operating Unit:"), (100, 70, "BAFL Pakistan Conventional - OU"), (14, 100, "Note 02: This PO is exclusive of GST")):
+        t(p, x, y, s)
+    for x, s in ((14, "Sr."), (46, "Item Description"), (178, "Unit"), (244, "Quantity"), (307, "Unit Price"), (373, "Amount"), (433, "Ship To")):
+        t(p, x, 130, s)
+    y, total = 160, 0
+    for n, (qty, req, branch) in enumerate(items, start=1):
+        if n == cut_after + 1:
+            p = doc.new_page(width=842, height=842)
+            t(p, 125, 41, "Purchase Order")
+            t(p, 195, 86, "Applicable")
+            t(p, 284, 88, items[cut_after - 1][1])
+            y = 99
+        t(p, 433, y, branch)
+        t(p, 433, y + 13, "Some street")
+        t(p, 46, y + 13, "Cash Packet Binding")
+        t(p, 46, y + 26, "Rolls (40 MM)")
+        t(p, 178, y + 19, "Each")
+        t(p, 244, y + 19, str(qty))
+        t(p, 307, y + 19, "625.00")
+        t(p, 373, y + 19, f"{qty * 625:,.2f}")
+        t(p, 22, y + 31, str(n))
+        total += qty * 625
+        ty = y + 52
+        t(p, 55, ty, "Serial (From - To)")
+        t(p, 169, ty, "Non Capex Item-Not")
+        t(p, 284, ty + 2, "Req.#:")
+        t(p, 352, ty + 2, "BY:BAFL1")
+        t(p, 433, ty, "Need By Date: 04-DEC-26")
+        if n != cut_after:
+            t(p, 195, ty + 12, "Applicable")
+            t(p, 284, ty + 13, req)
+        y = ty + 40
+    t(p, 187, y, "Grand Total")
+    t(p, 535, y, f"{total:,.2f}")
+    return doc.tobytes()
+
+
+def test_alfalah_req_cut_by_page_break_is_its_own_request_and_next_item_is_kept():
+    from erp import poread
+    items = [(20, "341374", "0186 - PMP Peepal Mandi"), (10, "341428", "0672-Akbarabad Chowk"), (25, "341278", "Gulbahar.Sialkot"),
+             (50, "341095", "Jamrud Road.Peshawar"), (30, "341547", "Tariq Road Sialkot"), (20, "341320", "Bedian Road.Lahore")]
+    r = poread.read_pdf(_alfalah_pdf(items, cut_after=4))
+    assert [(x["req"], x["qty"]) for x in r["rows"]] == [(req, float(q_)) for q_, req, _b in items]
+    assert r["rows"][3]["branch"].startswith("Jamrud") and r["rows"][4]["branch"].startswith("Tariq")
+    assert r["grand_total"] == 96875 and r["n_items"] == 6 and poread.check_read(r) == ""
+    bad = dict(r, rows=r["rows"][:5])                                         # an item missed: the preview says so
+    assert "6 items but 5 were read" in poread.check_read(bad) and "Grand Total is 96,875.00" in poread.check_read(bad)
