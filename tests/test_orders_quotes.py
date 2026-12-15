@@ -2750,3 +2750,67 @@ def test_alfalah_req_cut_by_page_break_is_its_own_request_and_next_item_is_kept(
     assert r["grand_total"] == 96875 and r["n_items"] == 6 and poread.check_read(r) == ""
     bad = dict(r, rows=r["rows"][:5])                                         # an item missed: the preview says so
     assert "6 items but 5 were read" in poread.check_read(bad) and "Grand Total is 96,875.00" in poread.check_read(bad)
+
+
+def _bipl_year_xlsx():
+    import datetime
+    import io
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "BILLS"
+    ws.append([])
+    ws.append([])
+    ws.append(["DENO", "NAME OF ITEMS", "UNIT", "PRICE", "AMOUNT EXCL S.Tax", "TAX %", "TAX VALUE ", "TOTAL AMOUNT INCLS TAX ", "COST CODE ", "DC/ NO", "INVOICE NO.", "Requisition", "PONO", "Deliver-To",
+               "COST CODE", None, None, "DATE"])
+
+    def row(qty, price, inv, dc, d, br="Loralai Branch"):
+        n = float(qty)
+        ws.append([qty, "Rulled Register 200 Page", "Piece", price, n * price, 0.18, n * price * 0.18, n * price * 1.18, "200p", dc, inv, 0, "0", br, 1043, "Adnan", "Cell: 0334", d])
+    row(5, 100, 74001, 1, datetime.datetime(2025, 1, 31))
+    row(2, 50, 74001, 1, datetime.datetime(2025, 1, 31))
+    row("2", 10, 74002, 2, datetime.datetime(2025, 2, 28))
+    row(1, 200, 74003, 3, datetime.datetime(2026, 1, 1))              # 1 January: counted in December
+    row(3, 40, "74004A", 4, datetime.datetime(2025, 2, 28))
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def test_bipl_yearly_sheet_makes_paid_bills_and_adds_a_letter_when_the_number_is_taken(app):
+    import re
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with admin.session_transaction() as ss:
+        ss["cos"] = []
+    with app.app_context():
+        co = q("SELECT MIN(id) AS m FROM companies", one=True)["m"]
+        cust = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('Bank Islami Pakistan Limited', 'BIPLY', ?, '2026-01-01')", (co,))
+        other = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('Other Bank Y', 'OTHY', ?, '2026-01-01')", (co,))
+        x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES (74001, '2025-01-01', ?, ?, 1, 1)", (other, co))
+        x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES ('74001A', '2025-01-01', ?, ?, 1, 1)", (other, co))
+        commit()
+    t = re.search(r'name="_csrf" value="([^"]+)"', admin.get("/import/").text).group(1)
+
+    def upload():
+        r = admin.post("/import/", data={"_csrf": t, "kind": "bipl_year", "file": (_bipl_year_xlsx(), "y.xlsx")}, content_type="multipart/form-data")
+        return r, re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    r, token = upload()
+    assert "Number used: becomes 74001B" in r.text
+    admin.post("/import/", data={"_csrf": t, "step": "confirm", "token": token}, follow_redirects=True)
+    with app.app_context():
+        rows = {str(i["number"]): i for i in q("SELECT * FROM invoices WHERE customer_id = ?", (cust,))}
+        assert set(rows) == {"74001B", "74002", "74003", "74004A"}
+        assert rows["74001B"]["total"] == 70800 and rows["74002"]["total"] == 2360 and rows["74003"]["date"] == "2025-12-31"      # (500+100) * 1.18 ; qty given as text
+        assert rows["74001B"]["billed_on"] and rows["74001B"]["delivered_on"] and rows["74001B"]["submitted_on"] and rows["74001B"]["contact_person"] == "Adnan"
+        from erp.ledger import balance, paid_status
+        assert balance(cust) == 0
+        assert q("SELECT COUNT(*) AS n FROM payments WHERE customer_id = ?", (cust,), one=True)["n"] == 3          # one per bill date
+        from erp.companies import next_invoice_number
+        assert next_invoice_number(co) > 74004                                                                   # '74004A' does not break the next number
+    r, token = upload()
+    assert "Already loaded: skipped" in r.text
+    admin.post("/import/", data={"_csrf": t, "step": "confirm", "token": token}, follow_redirects=True)
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM invoices WHERE customer_id = ?", (cust,), one=True)["n"] == 4

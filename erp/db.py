@@ -626,7 +626,7 @@ def set_setting(key, value):
 
 def next_number(table, setting_key):
     start = int(settings().get(setting_key) or 1)
-    cur_max = q(f"SELECT MAX(number) AS m FROM {table}", one=True)["m"] or 0
+    cur_max = q(f"SELECT MAX(CAST(number AS INTEGER)) AS m FROM {table}", one=True)["m"] or 0
     return max(start, cur_max + 1)
 
 

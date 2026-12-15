@@ -33,13 +33,16 @@
         <label style="flex-direction:row;gap:6px"><input type="checkbox" name="resync" value="1" checked> <b>Replace the bills of an earlier import</b> (so you can upload the file again after a fix)</label>
         <label style="flex-direction:row;gap:6px"><input type="checkbox" name="delivered" value="1" checked> Mark the bills as <b>delivered</b> (on their DC date)</label>
         <label>Date for a bill whose DC has no date in the sheet<input type="date" name="bill_date" value=""></label></div>
+      <div id="yearopts" style="display:none;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:6px 0">
+        <b>Bank Islami yearly sheet:</b>
+        <p class="muted" style="margin:2px 0 6px;font-size:12.5px">Reads the tab <b>BILLS</b>. Every bill is made as delivered, bill done and submitted, and marked <b>paid</b> (one payment for each bill date). A bill dated 1 January is moved to 31 December. If a bill number is already used by another bill of the company, the new one gets a letter (A, B...). Uploading the file again skips the bills that are already loaded. Choose the Bank Islami customer in the customer box below (or leave it to find the customer with ISLAMI in its name).</p></div>
       <label>Cut-over date (the day you stop entering in QuickBooks)<input type="date" name="cutover" value="{{ today }}"></label>
       <label class="check"><input type="checkbox" name="update" value="1"> Update records that already exist (otherwise they're skipped)</label>
-      <label>Open invoices only: put every row on this customer (leave blank to use the names in the file)<select name="force_customer"><option value="">— use the names in the file —</option>{% for c in custs %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
+      <label>Open invoices and the Bank Islami yearly sheet: put every row on this customer (leave blank to use the names in the file / the customer with ISLAMI in its name)<select name="force_customer"><option value="">— use the names in the file —</option>{% for c in custs %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></label>
       <label class="check" id="ubal"><input type="checkbox" name="use_balance" value="1"> Use the customer's total balance as a single opening balance
         <span class="muted">(only if you are NOT importing Open Invoices; for bill-wise payments import Open Invoices instead)</span></label>
       <button class="btn">Upload and preview</button>
-      <script>(function(){const k=document.getElementById('kind'),b=document.getElementById('priceopts');const bo=document.getElementById('billopts');const f=()=>{b.style.display=k.value==='items'?'':'none';bo.style.display=k.value==='old_bills'?'':'none';const bb=document.getElementById('biplopts');bb.style.display=k.value==='bipl_bills'?'':'none';bb.querySelectorAll('input').forEach(i=>i.disabled=k.value!=='bipl_bills');bo.querySelectorAll('input').forEach(i=>{if(k.value==='bipl_bills')i.disabled=true;else i.disabled=false})};k.addEventListener('change',f);f();})();</script>
+      <script>(function(){const k=document.getElementById('kind'),b=document.getElementById('priceopts');const bo=document.getElementById('billopts');const f=()=>{b.style.display=k.value==='items'?'':'none';bo.style.display=k.value==='old_bills'?'':'none';document.getElementById('yearopts').style.display=k.value==='bipl_year'?'':'none';const bb=document.getElementById('biplopts');bb.style.display=k.value==='bipl_bills'?'':'none';bb.querySelectorAll('input').forEach(i=>i.disabled=k.value!=='bipl_bills');bo.querySelectorAll('input').forEach(i=>{if(k.value==='bipl_bills')i.disabled=true;else i.disabled=false})};k.addEventListener('change',f);f();})();</script>
       <p class="muted">Nothing is saved until you check the preview and press Import.</p>
     </form>
   </div>
@@ -62,6 +65,11 @@
     <tr><th>Customer</th><th>Contact</th><th>Mobile / WhatsApp</th><th>Phone</th><th>Address</th><th>Rep</th><th>Terms</th><th class="n">Balance</th></tr>
     {% for r in preview %}<tr><td>{{ r.name }}</td><td>{{ r.contact }}</td><td>{{ r.whatsapp }}</td><td>{{ r.phone }}</td>
       <td style="white-space:pre-line">{{ r.address }}</td><td>{{ r.rep }}</td><td>{{ r.terms or '' }}</td><td class="n">{{ r.balance|money }}</td></tr>{% endfor %}
+  {% elif kind == 'bipl_year' %}
+    <tr><td colspan="7"><b>{{ count }} invoices</b> · all marked <b>paid</b>: {{ '{:,.2f}'.format(rows_all|sum(attribute='total_incl')) }} · numbers that will get a letter: <b>{{ taken|length }}</b></td></tr>
+    <tr><th>Invoice no (file)</th><th>DC</th><th>Date</th><th>Branch</th><th class="n">Items</th><th class="n">Total (with GST)</th><th>Will be</th></tr>
+    {% for r in preview %}<tr><td><b>{{ r.number }}</b></td><td>{{ r.dc }}</td><td>{{ r.date }}</td><td>{{ r.cc }} {{ r.branch }}</td><td class="n">{{ r.lines|length }}</td><td class="n">{{ '{:,.2f}'.format(r.total_incl) }}</td>
+      <td>{% if taken.get(r.number) == 'already loaded' %}<span class="tag void">Already loaded: skipped</span>{% elif taken.get(r.number) %}<span class="tag open">Number used: becomes {{ taken[r.number] }}</span> <span class="tag paid">Paid</span>{% else %}<span class="tag paid">Paid</span>{% endif %}</td></tr>{% endfor %}
   {% elif kind == 'old_bills' or kind == 'bipl_bills' %}
     {% set paid_tot = namespace(v=0) %}{% set unp_tot = namespace(v=0) %}{% for r in rows_all %}{% if r.number in unpaid_ids %}{% set unp_tot.v = unp_tot.v + r.total_incl %}{% else %}{% set paid_tot.v = paid_tot.v + r.total_incl %}{% endif %}{% endfor %}
     <tr><td colspan="7"><b>{{ count }} invoices</b> · marked <b>paid</b>: {{ '{:,.2f}'.format(paid_tot.v) }} · stay <b>unpaid</b>: {{ '{:,.2f}'.format(unp_tot.v) }}</td></tr>

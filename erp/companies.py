@@ -124,7 +124,7 @@ def price_mode(co):
 def next_invoice_number(cid):
     c = get_company(cid)
     start = (c["next_invoice_number"] if c else 1) or 1
-    cur = q("SELECT MAX(number) AS m FROM invoices WHERE company_id = ?", (cid,), one=True)["m"] or 0
+    cur = q("SELECT MAX(CAST(number AS INTEGER)) AS m FROM invoices WHERE company_id = ?", (cid,), one=True)["m"] or 0     # 44250A counts as 44250
     return max(start, cur + 1)
 
 
