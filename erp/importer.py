@@ -19,7 +19,7 @@ KINDS = {
     "items": "Items (an Excel price list, or QuickBooks: Reports > List > Item Price List). A column 'Rates GST exclusive' is used as the price",
     "open_invoices": "Open invoices / bill-wise balances (QuickBooks: Reports > Customers & Receivables > Open Invoices)",
     "bipl_bills": "Bank Islami working sheet: the UNPAID bills of the tab COMBINE BILLING (bill date = its DC date from the tab FROM DC, address from the tab Address)",
-    "bipl_year": "Bank Islami yearly sales sheet (tab BILLS, one row per item): every bill is made and marked PAID. A number that is already used by another bill gets a letter (A, B...)",
+    "bipl_year": "Bank Islami yearly sales sheet (tab BILLS, one row per item, or the checked file with the tab ITEMS (every line)): every bill is made and marked PAID, unless its 'Will be' column says Unpaid. A number already used by another customer's bill gets a letter (A, B...); a Bank Islami bill already in the ERP is skipped",
     "old_bills": "Old bills with their items (the Excel working sheet, tab BILLS: one row per item, with INVO# and DC no). Each invoice number becomes an invoice; you choose which stay unpaid",
 }
 
@@ -450,10 +450,17 @@ def parse_bipl_combine(named):
     return sorted(out.values(), key=lambda d: d["number"])
 
 
-def _parse_bipl_items_tab(rows):
+def _txt(v):
+    return "" if v in (None, "", 0, "0") else " ".join((str(int(v)) if isinstance(v, float) and v == int(v) else str(v)).split())
+
+
+def _parse_bipl_items_tab(rows, inv_rows=None):
     """The tab 'ITEMS (every line)' of BIPL_2025_invoices_with_items.xlsx: Invoice no (file), DC, Date in ERP, Branch code, Branch, Item code, Item, Unit, Qty,
-    Price (excl GST), Amount excl GST, GST 18%, Amount with GST. The dates are already final (1 January moved to 31 December)."""
+    Price (excl GST), Amount excl GST, GST 18%, Amount with GST. The dates are already final (1 January moved to 31 December).
+    The 2026 file also has PO no, REQ no and 'Will be' (Paid / Unpaid); its tab INVOICES gives the contact person and number of each bill.
+    No 'Will be' column: every bill is paid."""
     cells = [norm(c) for c in rows[0]]
+    k_po, k_req, k_will = (cells.index(n) if n in cells else None for n in ("po no", "req no", "will be"))
     k = {name: cells.index(name) for name in ("invoice no file", "dc", "date in erp", "branch code", "branch", "item code", "item", "unit", "qty")}
     k_price = next(i for i, c in enumerate(cells) if c.startswith("price"))
     k_tot = next((i for i, c in enumerate(cells) if c.startswith("amount with gst")), None)
@@ -476,12 +483,34 @@ def _parse_bipl_items_tab(rows):
             order.append(key)
         code = cell(row, k["item code"])
         code = str(int(code)) if isinstance(code, float) and code == int(code) else code
+        for key_, c_ in (("po", k_po), ("req", k_req)):
+            if c_ is not None and not d[key_]:
+                d[key_] = _txt(cell(row, c_))
+        if k_will is not None and str(cell(row, k_will) or "").strip().lower() == "unpaid":
+            d["paid"] = False
         d["lines"].append({"desc": " ".join(str(cell(row, k["item"]) or "").split()), "unit": str(cell(row, k["unit"]) or "").strip(), "qty": float(qty), "excl": float(price),
                            "incl": round(float(price) * 1.18, 6), "code": " ".join(str(code or "").upper().split())})
         t_ = cell(row, k_tot) if k_tot is not None else None
         d["total_incl"] += float(t_) if isinstance(t_, (int, float)) else float(qty) * float(price) * 1.18
+    if inv_rows:                                            # tab INVOICES: contact person / number, PO, REQ and Paid / Unpaid of each bill
+        ic = [norm(c) for c in inv_rows[0]]
+        if "invoice no file" in ic:
+            ki = {n: (ic.index(n) if n in ic else None) for n in ("invoice no file", "po no", "req no", "contact person", "contact no", "will be", "total with gst")}
+            for row in inv_rows[1:]:
+                d = out.get(_txt(cell(row, ki["invoice no file"])))
+                if not d:
+                    continue
+                for key_, n in (("po", "po no"), ("req", "req no"), ("person", "contact person"), ("phone", "contact no")):
+                    if ki[n] is not None and not d[key_]:
+                        d[key_] = _txt(cell(row, ki[n]))
+                if ki["will be"] is not None and str(cell(row, ki["will be"]) or "").strip().lower() == "unpaid":
+                    d["paid"] = False
+                tot = cell(row, ki["total with gst"]) if ki["total with gst"] is not None else None
+                if isinstance(tot, (int, float)) and abs(tot - d["total_incl"]) < 2:
+                    d["_bill_total"] = float(tot)             # the bill's own total, not the sum of rounded line amounts
     for d in out.values():
-        d["total_incl"] = round(d["total_incl"], 2)
+        d["total_incl"] = round(d.pop("_bill_total", d["total_incl"]), 2)
+        d.setdefault("paid", True)
     return [out[k_] for k_ in order]
 
 
@@ -491,7 +520,7 @@ def parse_bipl_year(named):
     year before, so the sales are counted in December. A bill with several DCs / dates / branches is one invoice with the first of each."""
     items_tab = next((rows for n, rows in named if n.strip().upper().startswith("ITEMS")), None)
     if items_tab and any(norm(c) == "invoice no file" for c in items_tab[0]):
-        return _parse_bipl_items_tab(items_tab)                 # the checked list made from the yearly sheet (tab ITEMS (every line))
+        return _parse_bipl_items_tab(items_tab, next((rows for n, rows in named if n.strip().upper() == "INVOICES"), None))                 # the checked list made from the yearly sheet (tab ITEMS (every line))
     tab = next((rows for n, rows in named if n.strip().upper() == "BILLS"), None) or (named[0][1] if named else None)
     if not tab:
         raise ValueError("The tab BILLS was not found in this file.")
@@ -559,6 +588,7 @@ def parse_bipl_year(named):
             d["date"] = (date.fromisoformat(d["date"]) - timedelta(days=1)).isoformat()         # 1 January counts in December
         d["branch"] = d["loc"]
         d["deliver_to"] = d["loc"]
+        d["paid"] = True
         res.append(d)
     return res
 
@@ -815,11 +845,15 @@ def do_import(kind, rows, opts):
         rate_c = q("SELECT rep_id, terms_days FROM customers WHERE id = ?", (cust,), one=True)
         MARK = "BIPL yearly sheet"
         by_date = {}                                         # bill date -> [(invoice id, total)]: one payment per date
-        renamed = []
+        renamed, in_erp, unpaid = [], [], []
         for r in rows:
             orig = r["number"]
             if q("SELECT 1 FROM invoices WHERE company_id = ? AND customer_id = ? AND notes LIKE ?", (co, cust, f"{MARK}, file no {orig} %")):
                 stats["skipped"] += 1                        # this file was loaded before
+                continue
+            if q("SELECT 1 FROM invoices WHERE company_id = ? AND customer_id = ? AND number = ?", (co, cust, int(orig) if str(orig).isdigit() else orig)):
+                stats["skipped"] += 1                        # this Bank Islami bill was already made in the ERP
+                in_erp.append(str(orig))
                 continue
 
             def taken(n):
@@ -848,17 +882,22 @@ def do_import(kind, rows, opts):
             total = subtotal + tax
             day = r["date"] or opts.get("bill_date") or today()
             br = q("SELECT id FROM customer_branches WHERE customer_id = ? AND LTRIM(code, '0') = ? ORDER BY id LIMIT 1", (cust, r["cc"].lstrip("0")), one=True) if r["cc"] else None
+            paid = r.get("paid", True)
+            due = day if paid else (date.fromisoformat(day) + timedelta(days=rate_c["terms_days"] or 0)).isoformat()
             iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, tax_rate, subtotal, discount, tax, total, ref_no, po_no, deliver_to, contact_person, contact_phone,
                        branch_code, branch_id, created_by, created_at, company_id, delivered_on, delivered_by, billed_on, billed_by, submitted_on, submitted_by)
                        VALUES (?,?,?,?,?,?,18,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (number, day, day, cust, rate_c["rep_id"], f"{MARK}, file no {orig} (DC {r['dc']})" if r["dc"] else f"{MARK}, file no {orig} ",
+                    (number, day, due, cust, rate_c["rep_id"], f"{MARK}, file no {orig} (DC {r['dc']})" if r["dc"] else f"{MARK}, file no {orig} ",
                      subtotal, tax, total, r["req"], r["po"], r.get("deliver_to") or r["loc"], r.get("person") or "", r.get("phone") or "", r["cc"], br["id"] if br else None,
                      g.user["id"], now(), co, day, "Imported", day, "Imported", day, "Imported"))
             for l in lines:
                 x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent, amount, kind, sort)
                      VALUES (?,?,?,?,?,'',?,?,NULL,?,'item',?)""", (iid, l["item_id"], l["code"], l["description"], l["unit"], l["qty"], l["rate"], l["amount"], l["sort"]))
             stats["added"] += 1
-            by_date.setdefault(day, []).append((iid, total))
+            if paid:
+                by_date.setdefault(day, []).append((iid, total))
+            else:
+                unpaid.append((str(number), total))
         for day, lst in sorted(by_date.items()):             # every bill was paid before the ERP: one payment for each bill date, applied bill by bill
             pid = x("""INSERT INTO payments (number, date, customer_id, amount, method, reference, notes, apply_mode, created_by, created_at, company_id)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
@@ -867,7 +906,11 @@ def do_import(kind, rows, opts):
             for iid, t in lst:
                 x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?,?,?)", (pid, iid, t))
         if by_date:
-            stats["notes"].append(f"{stats['added']} bills added and marked paid ({len(by_date)} payments, one per bill date).")
+            stats["notes"].append(f"{sum(len(v) for v in by_date.values())} bills added and marked paid ({len(by_date)} payments, one per bill date).")
+        if unpaid:
+            stats["notes"].append(f"{len(unpaid)} bills added and left UNPAID ({sum(t for _, t in unpaid) / 100:,.2f}): " + ", ".join(n for n, _ in unpaid))
+        if in_erp:
+            stats["notes"].append(f"{len(in_erp)} bills were already in the ERP for Bank Islami and were skipped: " + ", ".join(in_erp))
         if renamed:
             stats["notes"].append(f"{len(renamed)} numbers were already used in this company and got a letter: " + ", ".join(renamed))
     elif kind == "open_invoices":
@@ -927,12 +970,16 @@ def _taken_numbers(kind, rows, opts):
     out = {}
     if co is None:
         return out
-    have = {str(r["number"]) for r in q("SELECT number FROM invoices WHERE company_id = ?", (co,))}
+    rows_ = q("SELECT number, customer_id FROM invoices WHERE company_id = ?", (co,))
+    have = {str(r["number"]) for r in rows_}
+    own = {str(r["number"]) for r in rows_ if r["customer_id"] == cust}
     mine = {r["notes"] for r in q("SELECT notes FROM invoices WHERE company_id = ? AND customer_id = ? AND notes LIKE 'BIPL yearly sheet, file no %'", (co, cust))}
     for r in rows:
         n = r["number"]
         if any(m.startswith(f"BIPL yearly sheet, file no {n} ") for m in mine):
             out[n] = "already loaded"
+        elif n in own:
+            out[n] = "in the ERP"
         elif n in have:
             out[n] = next((f"{n}{c}" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if f"{n}{c}" not in have), "?")
     return out
@@ -1007,7 +1054,7 @@ def index():
         token = secrets.token_hex(8)
         json.dump({"kind": kind, "rows": rows, "opts": opts}, open(_stash_path(token), "w"))
         total = sum(r.get("open", r.get("balance", 0)) or 0 for r in rows)
-        return render_template("import.html", kinds=KINDS_, preview=rows[:400], count=len(rows), kind=kind, token=token,
+        return render_template("import.html", kinds=KINDS_, preview=rows if kind == "bipl_year" else rows[:400], count=len(rows), kind=kind, token=token,
                                total=total, opts=opts, unpaid_ids=({r["number"] for r in rows} if kind == "bipl_bills" else _unpaid_set(opts.get("unpaid"))) if kind in ("old_bills", "bipl_bills") else set(), rows_all=rows, taken=_taken_numbers(kind, rows, opts))
     counts = {k: q(f"SELECT COUNT(*) AS n FROM {t}", one=True)["n"] for k, t in
               (("customers", "customers"), ("items", "items"), ("invoices", "invoices"))}

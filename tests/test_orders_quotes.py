@@ -2847,3 +2847,47 @@ def test_bipl_yearly_import_also_reads_the_checked_items_file(app):
         assert set(inv) == {"75001", "75002A"} and inv["75001"]["total"] == 70800 and inv["75001"]["date"] == "2025-12-31" and inv["75001"]["deliver_to"] == "Loralai Branch"
         lines = q("SELECT code, qty FROM invoice_lines WHERE invoice_id = ? ORDER BY sort", (inv["75001"]["id"],))
         assert [(l["code"], l["qty"]) for l in lines] == [("ZZ200P", 5), ("ZZ400P", 2)]          # the item code is kept even when the item is not in the list
+
+
+def test_bipl_2026_file_keeps_unpaid_bills_open_and_skips_bills_already_in_the_erp(app):
+    import io
+    import re
+    import openpyxl
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with admin.session_transaction() as ss:
+        ss["cos"] = []
+    with app.app_context():
+        co = q("SELECT MIN(id) AS m FROM companies", one=True)["m"]
+        cust = x("INSERT INTO customers (name, code, company_id, created_at, terms_days) VALUES ('BIPL 2026 Test', 'BIPL26', ?, '2026-01-01', 30)", (co,))
+        x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES (76003, '2026-10-20', ?, ?, 100, 118)", (cust, co))   # made in the ERP already
+        commit()
+    wb = openpyxl.Workbook()
+    inv = wb.active
+    inv.title = "INVOICES"
+    inv.append(["Invoice no (file)", "DC", "Date in ERP", "Month", "PO no", "REQ no", "Branch code", "Branch", "Contact person", "Contact no", "Items", "Amount excl GST", "GST 18%",
+                "Total with GST", "Will be", "From file / tab"])
+    inv.append(["76001", "1", "2026-03-31", "Mar 2026", None, None, "1043", "Loralai Branch", "Adnan", "0334", 1, 500, 90, 590, "Paid", "x"])
+    inv.append(["76002", "2", "2026-08-31", "Aug 2026", "BI-00999", "BI-00888", "1050", "Badin branch", "Sana", "0300", 1, 100, 18, 118, "Unpaid", "x"])
+    inv.append(["76003", "3", "2026-10-20", "Oct 2026", None, None, "1050", "Badin branch", "", "", 1, 100, 18, 118, "Paid", "x"])
+    it = wb.create_sheet("ITEMS (every line)")
+    it.append(["Invoice no (file)", "DC", "Date in ERP", "Branch code", "Branch", "Item code", "Item", "Unit", "Qty", "Price (excl GST)", "Amount excl GST", "GST 18%",
+               "Amount with GST", "PO no", "REQ no", "Will be"])
+    it.append(["76001", "1", "2026-03-31", "1043", "Loralai Branch", "ZZ200P", "Rulled Register 200 Page", "Piece", 5, 100, 500, 90, 590, None, None, "Paid"])
+    it.append(["76002", "2", "2026-08-31", "1050", "Badin branch", "ZZ200P", "Rulled Register 200 Page", "Piece", 1, 100, 100, 18, 118, "BI-00999", "BI-00888", "Unpaid"])
+    it.append(["76003", "3", "2026-10-20", "1050", "Badin branch", "ZZ200P", "Rulled Register 200 Page", "Piece", 1, 100, 100, 18, 118, None, None, "Paid"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    t = re.search(r'name="_csrf" value="([^"]+)"', admin.get("/import/").text).group(1)
+    r = admin.post("/import/", data={"_csrf": t, "kind": "bipl_year", "file": (buf, "i.xlsx"), "force_customer": cust}, content_type="multipart/form-data")
+    assert "Already in the ERP for Bank Islami: skipped" in r.text and "stay <b>unpaid</b>: 1 bills, 118.00" in r.text and "BI-00999" in r.text
+    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    admin.post("/import/", data={"_csrf": t, "step": "confirm", "token": token}, follow_redirects=True)
+    with app.app_context():
+        from erp.ledger import balance
+        got = {str(i["number"]): i for i in q("SELECT * FROM invoices WHERE customer_id = ?", (cust,))}
+        assert set(got) == {"76001", "76002", "76003"} and got["76003"]["total"] == 118          # 76003 untouched, no 76003A
+        assert got["76002"]["po_no"] == "BI-00999" and got["76002"]["ref_no"] == "BI-00888" and got["76002"]["due_date"] == "2026-09-30"
+        assert got["76001"]["contact_person"] == "Adnan" and got["76002"]["contact_phone"] == "0300"
+        assert balance(cust) == 11800 + 118                                                   # 76002 unpaid; 76001 paid; 76003 was there before

@@ -59,17 +59,18 @@
 {% else %}
 <div class="card">
   <h3>Preview: {{ count }} rows found <span class="muted">({{ kinds[kind].split('(')[0] }})</span></h3>
-  <p class="muted">Check the columns came across correctly. Only the first 200 rows are shown.</p>
+  <p class="muted">Check the columns came across correctly. {% if kind != 'bipl_year' %}Only the first 400 rows are shown.{% endif %}</p>
   <div class="tablewrap" style="max-height:520px;overflow:auto"><table>
   {% if kind == 'customers' %}
     <tr><th>Customer</th><th>Contact</th><th>Mobile / WhatsApp</th><th>Phone</th><th>Address</th><th>Rep</th><th>Terms</th><th class="n">Balance</th></tr>
     {% for r in preview %}<tr><td>{{ r.name }}</td><td>{{ r.contact }}</td><td>{{ r.whatsapp }}</td><td>{{ r.phone }}</td>
       <td style="white-space:pre-line">{{ r.address }}</td><td>{{ r.rep }}</td><td>{{ r.terms or '' }}</td><td class="n">{{ r.balance|money }}</td></tr>{% endfor %}
   {% elif kind == 'bipl_year' %}
-    <tr><td colspan="7"><b>{{ count }} invoices</b> · all marked <b>paid</b>: {{ '{:,.2f}'.format(rows_all|sum(attribute='total_incl')) }} · numbers that will get a letter: <b>{{ taken|length }}</b></td></tr>
-    <tr><th>Invoice no (file)</th><th>DC</th><th>Date</th><th>Branch</th><th class="n">Items</th><th class="n">Total (with GST)</th><th>Will be</th></tr>
-    {% for r in preview %}<tr><td><b>{{ r.number }}</b></td><td>{{ r.dc }}</td><td>{{ r.date }}</td><td>{{ r.cc }} {{ r.branch }}</td><td class="n">{{ r.lines|length }}</td><td class="n">{{ '{:,.2f}'.format(r.total_incl) }}</td>
-      <td>{% if taken.get(r.number) == 'already loaded' %}<span class="tag void">Already loaded: skipped</span>{% elif taken.get(r.number) %}<span class="tag open">Number used: becomes {{ taken[r.number] }}</span> <span class="tag paid">Paid</span>{% else %}<span class="tag paid">Paid</span>{% endif %}</td></tr>{% endfor %}
+    {% set yp = namespace(n=0, v=0, un=0, uv=0, skip=0, letter=0) %}{% for r in rows_all %}{% set tk = taken.get(r.number) %}{% if tk in ('already loaded', 'in the ERP') %}{% set yp.skip = yp.skip + 1 %}{% else %}{% if tk %}{% set yp.letter = yp.letter + 1 %}{% endif %}{% if r.paid is sameas false %}{% set yp.un = yp.un + 1 %}{% set yp.uv = yp.uv + r.total_incl %}{% else %}{% set yp.n = yp.n + 1 %}{% set yp.v = yp.v + r.total_incl %}{% endif %}{% endif %}{% endfor %}
+    <tr><td colspan="8"><b>{{ count }} invoices</b> · marked <b>paid</b>: {{ yp.n }} bills, {{ '{:,.2f}'.format(yp.v) }} · stay <b>unpaid</b>: {{ yp.un }} bills, {{ '{:,.2f}'.format(yp.uv) }} · numbers that will get a letter: <b>{{ yp.letter }}</b> · skipped (already in the ERP): <b>{{ yp.skip }}</b></td></tr>
+    <tr><th>Invoice no (file)</th><th>DC</th><th>Date</th><th>Branch</th><th>PO / REQ</th><th class="n">Items</th><th class="n">Total (with GST)</th><th>Will be</th></tr>
+    {% for r in preview %}{% set pd = '<span class="tag open">Unpaid</span>' if r.paid is sameas false else '<span class="tag paid">Paid</span>' %}<tr><td><b>{{ r.number }}</b></td><td>{{ r.dc }}</td><td>{{ r.date }}</td><td>{{ r.cc }} {{ r.branch }}</td><td>{{ r.po }} {{ r.req }}</td><td class="n">{{ r.lines|length }}</td><td class="n">{{ '{:,.2f}'.format(r.total_incl) }}</td>
+      <td>{% if taken.get(r.number) == 'already loaded' %}<span class="tag void">Already loaded: skipped</span>{% elif taken.get(r.number) == 'in the ERP' %}<span class="tag void">Already in the ERP for Bank Islami: skipped</span>{% elif taken.get(r.number) %}<span class="tag open">Number used: becomes {{ taken[r.number] }}</span> {{ pd|safe }}{% else %}{{ pd|safe }}{% endif %}</td></tr>{% endfor %}
   {% elif kind == 'old_bills' or kind == 'bipl_bills' %}
     {% set paid_tot = namespace(v=0) %}{% set unp_tot = namespace(v=0) %}{% for r in rows_all %}{% if r.number in unpaid_ids %}{% set unp_tot.v = unp_tot.v + r.total_incl %}{% else %}{% set paid_tot.v = paid_tot.v + r.total_incl %}{% endif %}{% endfor %}
     <tr><td colspan="7"><b>{{ count }} invoices</b> · marked <b>paid</b>: {{ '{:,.2f}'.format(paid_tot.v) }} · stay <b>unpaid</b>: {{ '{:,.2f}'.format(unp_tot.v) }}</td></tr>
