@@ -2814,3 +2814,36 @@ def test_bipl_yearly_sheet_makes_paid_bills_and_adds_a_letter_when_the_number_is
     admin.post("/import/", data={"_csrf": t, "step": "confirm", "token": token}, follow_redirects=True)
     with app.app_context():
         assert q("SELECT COUNT(*) AS n FROM invoices WHERE customer_id = ?", (cust,), one=True)["n"] == 4
+
+
+def test_bipl_yearly_import_also_reads_the_checked_items_file(app):
+    import io
+    import re
+    import openpyxl
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with admin.session_transaction() as ss:
+        ss["cos"] = []
+    with app.app_context():
+        co = q("SELECT MIN(id) AS m FROM companies", one=True)["m"]
+        cust = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('BIPL Items Test', 'BIPLI', ?, '2026-01-01')", (co,))
+        commit()
+    wb = openpyxl.Workbook()
+    wb.active.title = "INVOICES"
+    it = wb.create_sheet("ITEMS (every line)")
+    it.append(["Invoice no (file)", "DC", "Date in ERP", "Branch code", "Branch", "Item code", "Item", "Unit", "Qty", "Price (excl GST)", "Amount excl GST", "GST 18%", "Amount with GST"])
+    it.append([75001, 1, "2025-12-31", 1043, "Loralai Branch", "ZZ200P", "Rulled Register 200 Page", "Piece", 5, 100, 500, 90, 590])
+    it.append([75001, 1, "2025-12-31", 1043, "Loralai Branch", "ZZ400P", "Rulled Register 400 Page", "Piece", 2, 50, 100, 18, 118])
+    it.append(["75002A", 2, "2025-11-30", 1050, "Badin branch", "ZZ200P", "Rulled Register 200 Page", "Piece", 1, 100, 100, 18, 118])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    t = re.search(r'name="_csrf" value="([^"]+)"', admin.get("/import/").text).group(1)
+    r = admin.post("/import/", data={"_csrf": t, "kind": "bipl_year", "file": (buf, "i.xlsx"), "force_customer": cust}, content_type="multipart/form-data")
+    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    admin.post("/import/", data={"_csrf": t, "step": "confirm", "token": token}, follow_redirects=True)
+    with app.app_context():
+        inv = {str(i["number"]): i for i in q("SELECT * FROM invoices WHERE customer_id = ?", (cust,))}
+        assert set(inv) == {"75001", "75002A"} and inv["75001"]["total"] == 70800 and inv["75001"]["date"] == "2025-12-31" and inv["75001"]["deliver_to"] == "Loralai Branch"
+        lines = q("SELECT code, qty FROM invoice_lines WHERE invoice_id = ? ORDER BY sort", (inv["75001"]["id"],))
+        assert [(l["code"], l["qty"]) for l in lines] == [("ZZ200P", 5), ("ZZ400P", 2)]          # the item code is kept even when the item is not in the list

@@ -450,10 +450,48 @@ def parse_bipl_combine(named):
     return sorted(out.values(), key=lambda d: d["number"])
 
 
+def _parse_bipl_items_tab(rows):
+    """The tab 'ITEMS (every line)' of BIPL_2025_invoices_with_items.xlsx: Invoice no (file), DC, Date in ERP, Branch code, Branch, Item code, Item, Unit, Qty,
+    Price (excl GST), Amount excl GST, GST 18%, Amount with GST. The dates are already final (1 January moved to 31 December)."""
+    cells = [norm(c) for c in rows[0]]
+    k = {name: cells.index(name) for name in ("invoice no file", "dc", "date in erp", "branch code", "branch", "item code", "item", "unit", "qty")}
+    k_price = next(i for i, c in enumerate(cells) if c.startswith("price"))
+    k_tot = next((i for i, c in enumerate(cells) if c.startswith("amount with gst")), None)
+    out, order = {}, []
+    for row in rows[1:]:
+        inv, qty, price = cell(row, k["invoice no file"]), cell(row, k["qty"]), cell(row, k_price)
+        if isinstance(inv, float) and inv == int(inv):
+            inv = int(inv)
+        if inv in ("", None) or not isinstance(qty, (int, float)) or not isinstance(price, (int, float)) or not qty:
+            continue
+        key = str(inv).strip()
+        d = out.get(key)
+        if d is None:
+            dcv, cc = cell(row, k["dc"]), cell(row, k["branch code"])
+            loc = " ".join(str(cell(row, k["branch"]) or "").split())
+            d = out[key] = {"number": key, "dc": str(int(dcv)) if isinstance(dcv, float) and dcv == int(dcv) else str(dcv or "").strip(),
+                            "date": to_date(cell(row, k["date in erp"])) or "", "req": "", "po": "", "loc": loc, "branch": loc, "deliver_to": loc,
+                            "cc": str(int(cc)) if isinstance(cc, float) and cc == int(cc) else str(cc or "").strip(), "customer": "", "lines": [], "person": "", "phone": "",
+                            "address": "", "date_from_dc": True, "total_incl": 0.0}
+            order.append(key)
+        code = cell(row, k["item code"])
+        code = str(int(code)) if isinstance(code, float) and code == int(code) else code
+        d["lines"].append({"desc": " ".join(str(cell(row, k["item"]) or "").split()), "unit": str(cell(row, k["unit"]) or "").strip(), "qty": float(qty), "excl": float(price),
+                           "incl": round(float(price) * 1.18, 6), "code": " ".join(str(code or "").upper().split())})
+        t_ = cell(row, k_tot) if k_tot is not None else None
+        d["total_incl"] += float(t_) if isinstance(t_, (int, float)) else float(qty) * float(price) * 1.18
+    for d in out.values():
+        d["total_incl"] = round(d["total_incl"], 2)
+    return [out[k_] for k_ in order]
+
+
 def parse_bipl_year(named):
     """The Bank Islami yearly sales sheet. Tab BILLS: DENO (qty), NAME OF ITEMS, UNIT, PRICE (without tax), ..., COST CODE (our item code), DC/ NO, INVOICE NO., Requisition, PONO,
     Deliver-To, COST CODE (branch), person, phone, DATE. One dict per invoice number (a number like 45294A is kept as text). A bill dated 1 January is moved to 31 December of the
     year before, so the sales are counted in December. A bill with several DCs / dates / branches is one invoice with the first of each."""
+    items_tab = next((rows for n, rows in named if n.strip().upper().startswith("ITEMS")), None)
+    if items_tab and any(norm(c) == "invoice no file" for c in items_tab[0]):
+        return _parse_bipl_items_tab(items_tab)                 # the checked list made from the yearly sheet (tab ITEMS (every line))
     tab = next((rows for n, rows in named if n.strip().upper() == "BILLS"), None) or (named[0][1] if named else None)
     if not tab:
         raise ValueError("The tab BILLS was not found in this file.")
@@ -800,7 +838,7 @@ def do_import(kind, rows, opts):
             lines = []
             for n, l in enumerate(r["lines"], start=1):
                 it_ = q("SELECT id, code FROM items WHERE UPPER(TRIM(code)) = ? ORDER BY active DESC, id LIMIT 1", (l["code"],), one=True) if l.get("code") else None
-                lines.append({"description": l["desc"], "unit": l["unit"], "ctn_qty": "", "code": it_["code"] if it_ else "", "item_id": it_["id"] if it_ else None, "qty": l["qty"],
+                lines.append({"description": l["desc"], "unit": l["unit"], "ctn_qty": "", "code": it_["code"] if it_ else (l.get("code") or ""), "item_id": it_["id"] if it_ else None, "qty": l["qty"],
                               "rate": to_rate(f"{l['excl']:.4f}"), "percent": None, "kind": "item", "sort": n})
             subtotal = compute(lines)
             tax = pct_rnd(subtotal, 18.0)
