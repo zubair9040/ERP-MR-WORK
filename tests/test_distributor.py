@@ -183,3 +183,34 @@ def test_operator_named_roles_lose_the_full_dashboard_and_amounts_once(app):
         r = q("SELECT perms FROM roles WHERE name = 'Sales computer operator'", one=True)
         assert "dashboard.full" not in r["perms"] and "amounts.view" not in r["perms"] and "invoices.view" in r["perms"]
         assert "amounts.view" in q("SELECT perms FROM roles WHERE name = 'Accountant'", one=True)["perms"]
+
+
+def test_staff_locked_to_a_company_with_the_hbl_list_still_sees_every_item(app):
+    """A staff login limited to MR1 (role: create / edit invoices only) must see a newly added item; the distributor still only sees its HBL list."""
+    ours, theirs, custs = _two_companies(app)
+    from erp import hbl
+    with app.app_context():
+        seeded = [cid for cid in (ours, theirs) if not q("SELECT 1 FROM hbl_company_items WHERE company_id = ? LIMIT 1", (cid,), one=True)]
+        for cid in (ours, theirs):
+            hbl.ensure_items(q("SELECT * FROM companies WHERE id = ?", (cid,), one=True))
+        x("INSERT INTO items (code, name, description, unit, price, kind, active) VALUES ('ZZNEWITEM', 'Brand new item', 'Brand new item', 'PCS', 5000, 'item', 1)")
+        rid = x("INSERT INTO roles (name, description, perms, builtin, sort) VALUES ('Invoice maker', '', ?, 0, 99)",
+                ('["customers.view", "invoices.create", "invoices.edit", "invoices.view"]',))
+        x("INSERT INTO users (username, name, password_hash, role, role_id, created_at, company_ids, active) VALUES ('clerk1','Clerk',?,?,?,'',?,1)",
+          (generate_password_hash("clerk-pass-1"), "accounts", rid, str(ours)))
+        iid = x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES (987654, '2026-12-01', ?, ?, 0, 0)", (custs[theirs], theirs))
+        commit()
+    try:
+        clerk = _client(app, "clerk1", "clerk-pass-1")
+        page = clerk.get("/invoices/new").text
+        assert '<option value="ZZNEWITEM">' in page
+        dist = _client(app, "rana", "rana-pass-1")
+        r = dist.get(f"/invoices/{iid}/edit")
+        assert r.status_code == 200 and '<option value="ZZNEWITEM">' not in r.text
+    finally:   # the test app is shared: leave no HBL list, invoice number or item behind for later tests
+        with app.app_context():
+            x("DELETE FROM invoices WHERE id = ?", (iid,))
+            x("DELETE FROM items WHERE code = 'ZZNEWITEM'")
+            for cid in seeded:
+                x("DELETE FROM hbl_company_items WHERE company_id = ?", (cid,))
+            commit()

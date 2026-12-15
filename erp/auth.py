@@ -83,6 +83,18 @@ def is_locked():
     return bool(allowed_companies())
 
 
+def is_distributor():
+    """An outside HBL distributor login: locked to its company and given the Distributor role (or a role that can neither create invoices nor see
+    items). Only such a login is kept to its own HBL item list; your own staff locked to MR1 / MR2 see every item."""
+    if not is_locked():
+        return False
+    from .perms import role_name, user_perms
+    if role_name() == "Distributor (HBL billing)":
+        return True
+    p = user_perms()
+    return "invoices.create" not in p and "items.view" not in p
+
+
 def current_companies():
     """Ids of the companies ticked in the company bar (sorted list). Empty = 'All companies'. A locked login only gets its own."""
     if "co_ids" not in g:
