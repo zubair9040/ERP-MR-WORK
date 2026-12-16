@@ -42,6 +42,7 @@ PATHS = {
     "tag": '<path d="M3 12V3.5h8.5l9 9-8.5 8.5z"/><circle cx="7.5" cy="7.5" r="1.4"/>',
     "edit": '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     "layers": '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+    "summary": '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M8.5 10h7M8.5 13.5h7M8.5 17h4"/>',
 }
 
 

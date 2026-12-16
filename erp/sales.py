@@ -833,6 +833,15 @@ def invoices():
         where += " AND i.delivered_on != ''"
     elif a.get("delivered") == "no":
         where += " AND i.delivered_on = '' AND i.void = 0"
+    if a.get("summary") == "none":            # not on any summary yet (the ones to make a summary of)
+        where += f" AND i.void = 0 AND {NO_SUMMARY_SQL}"
+    elif a.get("summary") == "yes":
+        where += f" AND NOT {NO_SUMMARY_SQL}"
+    if (a.get("sumno") or "").strip():
+        sn = a["sumno"].strip()
+        where += """ AND (i.id IN (SELECT l.invoice_id FROM bill_summary_invoices l JOIN bill_summaries bs ON bs.id = l.summary_id WHERE CAST(bs.number AS TEXT) = :sumno)
+                     OR i.id IN (SELECT hl.invoice_id FROM hbl_billing_lines hl JOIN hbl_billings bl ON bl.id = hl.billing_id WHERE TRIM(bl.sumno) = :sumno))"""
+        args["sumno"] = sn
     if a.get("btype") in ("Conventional", "Islamic"):
         where += f" AND {BTYPE_SQL} = :btype"
         args["btype"] = a["btype"]
@@ -883,6 +892,17 @@ def invoices():
                            total=sum(r["i"]["total"] for r in out if not r["i"]["void"]),
                            open_total=sum(r["open"] for r in out))
 
+
+def inv_no_key(n):
+    """Sort key for invoice numbers that may carry a letter (46200 < 46200A < 46201): plain numbers and lettered ones sort together."""
+    t = str(n or "")
+    d = "".join(ch for ch in t if ch.isdigit())
+    return (int(d) if d else 0, t)
+
+
+# an invoice that is on no summary (neither one made from the Invoices tab nor an HBL batch billing)
+NO_SUMMARY_SQL = """NOT EXISTS (SELECT 1 FROM bill_summary_invoices nsl WHERE nsl.invoice_id = i.id)
+                    AND NOT EXISTS (SELECT 1 FROM hbl_billing_lines nhl WHERE nhl.invoice_id = i.id)"""
 
 # an invoice's branch type (Conventional / Islamic): its own, else its branch's
 BTYPE_SQL = "COALESCE(NULLIF(i.branch_type, ''), (SELECT NULLIF(bb.branch_type, '') FROM customer_branches bb WHERE bb.id = i.branch_id), '')"
@@ -1866,11 +1886,49 @@ def invoices_print():
                 set_stage(d["inv"]["id"], 1, g.user["name"])
         commit()
     label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "pack": "Bill_pack", "billpack": "Bill_pack", "invdc": "Invoice_DC"}[what]
-    nums = sorted(d["inv"]["number"] for d in items)
+    nums = sorted((d["inv"]["number"] for d in items), key=inv_no_key)
     names = {d["inv"]["cname"] for d in items}
     span = str(nums[0]) if nums[0] == nums[-1] else f"{nums[0]}-{nums[-1]}"
     fname = f"{span}_{batchpdf.safe_name(next(iter(names)) if len(names) == 1 else 'customers')}_{label}.pdf"
     return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": f'inline; filename="{fname}"'})
+
+
+def _summary_filter(a):
+    """The filters of the Summaries tab (same idea as the Invoices tab): search, customer, dates, submitted. Returns (where, args) on bill_summaries s."""
+    from .auth import co_in
+    cw, ca = co_in("s.company_id")
+    where, args = " " + cw + " ", dict(ca)
+    on = "SELECT l.summary_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id WHERE "
+    sq = (a.get("q") or "").strip()
+    if sq.isdigit():                    # a number: the summary itself, or the summary that holds that invoice / DC
+        where += f" AND (s.number = :sqn OR s.id IN ({on}i.number = :sqn) OR s.id IN ({on}i.id IN (SELECT invoice_id FROM hbl_dcs WHERE dc_no = :sqn)))"
+        args["sqn"] = int(sq)
+    elif sq:
+        where += f" AND s.id IN ({on}c.name LIKE :sq OR i.po_no LIKE :sq OR i.ref_no LIKE :sq OR CAST(i.number AS TEXT) LIKE :sq OR i.deliver_to LIKE :sq)"
+        args["sq"] = f"%{sq}%"
+    if (a.get("customer") or "").strip():
+        where += f" AND s.id IN ({on}c.name LIKE :cust)"
+        args["cust"] = f"%{a['customer'].strip()}%"
+    if a.get("rep", type=int) and not is_rep():
+        where += f" AND s.id IN ({on}i.rep_id = :rep)"
+        args["rep"] = a.get("rep", type=int)
+    if (a.get("po") or "").strip():
+        where += f" AND s.id IN ({on}i.po_no = :po)"
+        args["po"] = a["po"].strip()
+    if parse_date(a.get("from")):
+        where += " AND s.date >= :from"
+        args["from"] = a["from"]
+    if parse_date(a.get("to")):
+        where += " AND s.date <= :to"
+        args["to"] = a["to"]
+    live = "FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.void = 0"
+    if a.get("submitted") == "all":
+        where += f" AND EXISTS (SELECT 1 {live}) AND NOT EXISTS (SELECT 1 {live} AND i.submitted_on = '')"
+    elif a.get("submitted") == "part":
+        where += f" AND EXISTS (SELECT 1 {live} AND i.submitted_on != '') AND EXISTS (SELECT 1 {live} AND i.submitted_on = '')"
+    elif a.get("submitted") == "none":
+        where += f" AND NOT EXISTS (SELECT 1 {live} AND i.submitted_on != '')"
+    return where, args
 
 
 @bp.route("/summaries")
@@ -1878,11 +1936,8 @@ def summaries():
     """Every summary made from the Invoices tab (and the HBL batch billings), with an Undo for the wrong ones."""
     from .auth import co_in
     cw, ca = co_in("s.company_id")
-    sq = (request.args.get("q") or "").strip()
-    sq_w, sq_a = " ", {}
-    if sq.isdigit():
-        sq_w = " AND s.number = :sq "
-        sq_a = {"sq": int(sq)}
+    sf_w, sf_a = _summary_filter(request.args)
+    paid_f = request.args.get("paid") if request.args.get("paid") in ("unpaid", "part", "paid", "notpaid") else ""
     rows = q(f"""SELECT s.*, co.code AS cocode,
                    (SELECT COUNT(*) FROM bill_summary_invoices l WHERE l.summary_id = s.id) AS n,
                    (SELECT group_concat(number, ', ') FROM (SELECT i.number FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id ORDER BY i.number LIMIT 6)) AS nums,
@@ -1892,7 +1947,7 @@ def summaries():
                    (SELECT COUNT(*) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.void = 0) AS n_live,
                    (SELECT COUNT(*) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.void = 0 AND i.submitted_on != '') AS n_sub,
                    (SELECT MAX(i.submitted_on) FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id WHERE l.summary_id = s.id AND i.void = 0) AS sub_last
-                 FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE 1 = 1 {cw} {sq_w} ORDER BY s.number DESC LIMIT 300""", dict(ca, **sq_a))
+                 FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE 1 = 1 {sf_w} ORDER BY s.number DESC LIMIT {2000 if paid_f else 300}""", sf_a)
     hbl = q(f"""SELECT bl.sumno, bl.sinv, bl.po_no, bl.date, b.company_id FROM hbl_billings bl JOIN po_batches b ON b.id = bl.batch_id
                 WHERE 1 = 1 {cw.replace('s.company_id', 'b.company_id')} ORDER BY bl.id DESC LIMIT 100""", ca)
     groups = {r["id"]: [] for r in rows}
@@ -1901,11 +1956,12 @@ def summaries():
                        WHERE i.void = 0 AND l.summary_id IN ({','.join('?' * len(groups))})""", list(groups)):
             groups[r["summary_id"]].append(r)
     pay = _summary_paid(groups)
-    paid_f = request.args.get("paid") if request.args.get("paid") in ("unpaid", "part", "paid", "notpaid") else ""
     if paid_f:
-        rows = [r for r in rows if (pay[r["id"]]["state"] in ("unpaid", "part") if paid_f == "notpaid" else pay[r["id"]]["state"] == paid_f)]
+        rows = [r for r in rows if (pay[r["id"]]["state"] in ("unpaid", "part") if paid_f == "notpaid" else pay[r["id"]]["state"] == paid_f)][:300]
     due = sum(pay[r["id"]]["open"] for r in rows)
-    return render_template("summaries.html", rows=rows, hbl=hbl, pay=pay, paid_f=paid_f, due=due)
+    free = q(f"""SELECT COUNT(*) AS n FROM invoices i WHERE i.void = 0 {cw.replace('s.company_id', 'i.company_id')} AND {NO_SUMMARY_SQL}""", ca, one=True)["n"]
+    return render_template("summaries.html", rows=rows, hbl=hbl, pay=pay, paid_f=paid_f, due=due, total=sum(r["total"] or 0 for r in rows), free=free,
+                           custs=scoped_customer_list(False), reps=q("SELECT * FROM reps ORDER BY name"))
 
 
 def _xlsx_response(wb, name):
@@ -1924,14 +1980,8 @@ def _style_head(ws, row=1):
 @bp.route("/summaries/export")
 def summaries_export():
     """Every summary of the list (same company / search filter as the page) in one Excel with the 3 tabs: Branch summary, Item summary, Item wise."""
-    from .auth import co_in
-    cw, ca = co_in("s.company_id")
-    sq = (request.args.get("q") or "").strip()
-    sq_w, sq_a = " ", {}
-    if sq.isdigit():
-        sq_w = " AND s.number = :sq "
-        sq_a = {"sq": int(sq)}
-    sids = [r["id"] for r in q(f"SELECT s.id FROM bill_summaries s WHERE 1 = 1 {cw} {sq_w} ORDER BY s.number LIMIT 300", dict(ca, **sq_a))]
+    sf_w, sf_a = _summary_filter(request.args)
+    sids = [r["id"] for r in q(f"SELECT s.id FROM bill_summaries s WHERE 1 = 1 {sf_w} ORDER BY s.number LIMIT 300", sf_a)]
     return _excel_or_message(lambda: _xlsx_response(_summaries_workbook(sids), f"summaries {today()}.xlsx"))
 
 
@@ -2025,7 +2075,7 @@ def _summaries_workbook(sids):
     head(iw, ["Item code", "Description", "Invoice no", "Branch code", "Branch", "PO no", "Unit", "Qty", "Rate", "Amount", "SUMMARY NO"], [14, 46, 11, 12, 34, 16, 8, 10, 12, 16, 12])
     for s, items in per:
         lines = [(d, l) for d in items for l in d["lines"] if l["kind"] == "item" and l["percent"] is None]
-        lines.sort(key=lambda t: ((t[1]["hcode"] or t[1]["code"] or "").upper(), (t[1]["description"] or "").upper(), t[0]["inv"]["number"]))
+        lines.sort(key=lambda t: ((t[1]["hcode"] or t[1]["code"] or "").upper(), (t[1]["description"] or "").upper(), inv_no_key(t[0]["inv"]["number"])))
         prev = prev_key = None
         sub_q = sub_a = 0
         for d, l in lines + [(None, None)]:

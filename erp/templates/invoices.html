@@ -14,12 +14,17 @@
   <label>From<input type="date" name="from" value="{{ request.args.get('from', '') }}"></label>
   <label>To<input type="date" name="to" value="{{ request.args.to or '' }}"></label>
   <label>Bill status<select name="bill">{% for v, t in [('', 'All'), ('none', 'Not done'), ('done', 'Done, not submitted'), ('submitted', 'Submitted')] %}<option value="{{ v }}" {{ 'selected' if (request.args.bill or '') == v }}>{{ t }}</option>{% endfor %}</select></label>
+  <label>Summary<select name="summary">{% for v, t in [('', 'All'), ('none', 'No summary yet'), ('yes', 'On a summary')] %}<option value="{{ v }}" {{ 'selected' if (request.args.summary or '') == v }}>{{ t }}</option>{% endfor %}</select></label>
+  <label>Summary no.<input name="sumno" value="{{ request.args.sumno or '' }}" size="8" placeholder="e.g. 23470"></label>
   <label>Type<select name="btype">{% for v, t in [('', 'All'), ('Conventional', 'Conventional'), ('Islamic', 'Islamic'), ('none', 'Type not set')] %}<option value="{{ v }}" {{ 'selected' if (request.args.btype or '') == v }}>{{ t }}</option>{% endfor %}</select></label>
   <label>Delivery<select name="delivered">{% for v, t in [('', 'All'), ('no', 'Not delivered'), ('yes', 'Delivered')] %}<option value="{{ v }}" {{ 'selected' if (request.args.delivered or '') == v }}>{{ t }}</option>{% endfor %}</select></label>
   <button class="btn grey">Filter</button>
   {% set qs = request.query_string.decode() %}<a class="btn light" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>
   <a class="btn light" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>
 </form>
+{% if request.args.summary == 'none' %}<p class="note" style="margin:8px 0;padding:8px 12px;border-radius:10px;background:var(--accent-soft);border:1px solid var(--accent-line)"><b>Make a summary:</b> these invoices are not on any summary yet.
+  Tick the bills for one summary (one company, one branch type) and press <b>Branch summary</b>, <b>Item summary</b> or <b>BILL PACK</b> below: they get the next summary number.
+  An invoice can only be on one summary, so the ones you put on a summary drop off this list. <a href="{{ url_for('sales.summaries') }}">See all summaries</a></p>{% endif %}
 <form method="post" id="selform" action="{{ url_for('sales.bulk_delivered') }}">{{ csrf_field() }}<input type="hidden" name="back" value="{{ request.full_path }}">
 <div class="selbar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;margin:8px 0;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:10px">
   <b id="selcount">0 invoices ticked</b>

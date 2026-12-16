@@ -2891,3 +2891,62 @@ def test_bipl_2026_file_keeps_unpaid_bills_open_and_skips_bills_already_in_the_e
         assert got["76002"]["po_no"] == "BI-00999" and got["76002"]["ref_no"] == "BI-00888" and got["76002"]["due_date"] == "2026-09-30"
         assert got["76001"]["contact_person"] == "Adnan" and got["76002"]["contact_phone"] == "0300"
         assert balance(cust) == 11800 + 118                                                   # 76002 unpaid; 76001 paid; 76003 was there before
+
+
+def test_summaries_tab_has_filters_and_make_summary_and_invoices_filter_by_summary(app):
+    from erp.db import commit, set_setting, x
+    admin = _client(app, "admin", "admin12345")
+    with admin.session_transaction() as ss:
+        ss["cos"] = []
+    with app.app_context():
+        x("DELETE FROM hbl_billing_lines")
+        x("DELETE FROM hbl_billings")
+        x("DELETE FROM bill_summary_invoices")
+        x("DELETE FROM bill_summaries")
+        cid = q("SELECT company_id FROM invoices WHERE void = 0 GROUP BY company_id HAVING COUNT(*) >= 5 ORDER BY company_id LIMIT 1", one=True)["company_id"]
+        set_setting(f"hbl_next_sumno_c{cid}", "7701")
+        commit()
+        inv = q("SELECT i.id, i.number, c.name FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 AND i.company_id = ? ORDER BY i.id DESC LIMIT 5", (cid,))
+    ids = [r["id"] for r in inv]
+    home = admin.get("/invoices").text
+    assert 'href="/summaries"' in home and ">Summaries<" in home                                  # the menu button below Invoices
+    t = _tok(admin, "/invoices")
+    post = lambda sel: admin.post("/invoices/print", data={"_csrf": t, "what": "summary", "inv": [str(i) for i in sel]})
+    assert post(ids[:2]).status_code == 200                                                         # summary 7701
+    # Make summary opens the invoices that are on no summary yet
+    page = admin.get("/summaries").text
+    assert "Make summary" in page and "/invoices?summary=none" in page
+    free = admin.get("/invoices?summary=none").text
+    assert "Make a summary:" in free
+    assert f">{inv[2]['number']}</a>" in free and f">{inv[0]['number']}</a>" not in free and f">{inv[1]['number']}</a>" not in free
+    on = admin.get("/invoices?summary=yes").text
+    assert f">{inv[0]['number']}</a>" in on and f">{inv[2]['number']}</a>" not in on
+    by_no = admin.get("/invoices?sumno=7701").text
+    assert f">{inv[0]['number']}</a>" in by_no and f">{inv[1]['number']}</a>" in by_no and f">{inv[2]['number']}</a>" not in by_no
+    # one invoice goes on one summary only: the rule still stops a second summary with it
+    r = admin.post("/invoices/print", data={"_csrf": t, "what": "summary", "inv": [str(ids[1]), str(ids[2])]}, follow_redirects=True)
+    assert "already made on summary 7701" in r.text
+    assert post(ids[2:4]).status_code == 200                                                        # summary 7702
+    # the filters of the Summaries tab
+    def nums(qs):
+        txt = admin.get("/summaries" + qs).text
+        return {n for n in (7701, 7702) if f"<b>{n}</b>" in txt}
+    assert nums("") == {7701, 7702}
+    assert nums(f"?q={inv[0]['number']}") == {7701}                                                # an invoice number finds its summary
+    assert nums("?q=7702") == {7702}
+    with app.app_context():
+        x(f"UPDATE invoices SET submitted_on = '' WHERE id IN ({','.join(str(i) for i in ids[:4])})")
+        commit()
+    assert nums("?submitted=none") == {7701, 7702} and nums("?submitted=all") == set()
+    with app.app_context():
+        x("UPDATE invoices SET submitted_on = '2026-12-01' WHERE id IN (?, ?, ?)", (ids[0], ids[1], ids[2]))
+        commit()
+    assert nums("?submitted=all") == {7701} and nums("?submitted=part") == {7702} and nums("?submitted=none") == set()
+    assert nums("?from=2999-01-01") == set()
+    assert nums(f"?customer={inv[2]['name']}") >= {7702}
+    assert admin.get("/summaries/export?q=7702").status_code == 200
+
+
+def test_lettered_invoice_numbers_sort_with_plain_ones():
+    from erp.sales import inv_no_key
+    assert sorted([46201, "46200A", 46200, "45742"], key=inv_no_key) == [45742 if False else "45742", 46200, "46200A", 46201]
