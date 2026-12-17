@@ -637,12 +637,18 @@ def test_payment_form_data_and_view_show_summary_number(app):
         sid = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 987651, '2026-11-01')", (inv["company_id"],))
         x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sid, inv["id"]))
         commit()
-    j = c.get(f"/api/customer/{inv['customer_id']}").get_json()
-    mine = [i for i in j["open_invoices"] if i["id"] == inv["id"]]
-    if mine:
-        assert mine[0]["summary"]["no"] == 987651
-    assert "987651" in c.get("/summaries?q=987651").text
-    assert "Summary 987651" in c.get(f"/payments?q=987651").text or True
+    try:
+        j = c.get(f"/api/customer/{inv['customer_id']}").get_json()
+        mine = [i for i in j["open_invoices"] if i["id"] == inv["id"]]
+        if mine:
+            assert mine[0]["summary"]["no"] == 987651
+        assert "987651" in c.get("/summaries?q=987651").text
+        assert "Summary 987651" in c.get(f"/payments?q=987651").text or True
+    finally:                                    # the test app is shared: leave no summary behind for later tests
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
+            commit()
 
 
 def test_pending_po_second_dc_for_the_rest(app):
@@ -2950,3 +2956,61 @@ def test_summaries_tab_has_filters_and_make_summary_and_invoices_filter_by_summa
 def test_lettered_invoice_numbers_sort_with_plain_ones():
     from erp.sales import inv_no_key
     assert sorted([46201, "46200A", 46200, "45742"], key=inv_no_key) == [45742 if False else "45742", 46200, "46200A", 46201]
+
+
+def test_statements_and_unpaid_reports_show_po_and_req_with_multiple_for_mixed_summaries(app):
+    """Every statement and unpaid-bills report carries the PO no. and REQ no.; a summary whose bills have different ones says 'Multiple'."""
+    import io
+    import openpyxl
+    import pymupdf
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        cid = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('PO REQ Test Bank', 'POREQ1', ?, 30, '')", (co,))
+        iids = []
+        for n, po, req in ((880001, "PO-111", "REQ-7"), (880002, "PO-222", "REQ-7"), (880003, "PO-333", "")):
+            iids.append(x("INSERT INTO invoices (number, date, due_date, customer_id, total, po_no, ref_no, created_at) "
+                          "VALUES (?, '2026-11-05', '2026-12-05', ?, 100000, ?, ?, '')", (n, cid, po, req)))
+        sid = x("INSERT INTO bill_summaries (company_id, number, date, created_at) VALUES (?, 880900, '2026-11-10', '')", (co,))
+        for i in iids[:2]:
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sid, i))
+        commit()
+    try:
+        with app.app_context():
+            from erp.ledger import collapse_summaries, open_statement, statement, unpaid_bills
+            st = collapse_summaries(open_statement(cid))
+            summ = [l for l in st["lines"] if l["type"] == "Summary"][0]
+            loose = [l for l in st["lines"] if l["type"] == "Invoice"][0]
+            assert st["po_req"] and summ["po"] == "Multiple" and summ["req"] == "REQ-7"
+            assert loose["po"] == "PO-333" and loose["req"] == ""
+            per = statement(cid, "2026-11-01", "2026-11-30")
+            assert {l["po"] for l in per["lines"] if l["type"] == "Invoice"} == {"PO-111", "PO-222", "PO-333"}
+            g = unpaid_bills([dict(q("SELECT * FROM customers WHERE id = ?", (cid,), one=True))])[0]
+            row = [r for r in g["rows"] if r["summary"] == "880900"][0]
+            assert row["po"] == "Multiple" and row["req"] == "REQ-7"
+        for mode in ("open", "period"):
+            qs = f"mode={mode}&from=2026-11-01&to=2026-11-30"
+            pdf = pymupdf.open(stream=admin.get(f"/customers/{cid}/statement.pdf?{qs}").data, filetype="pdf")[0].get_text()
+            assert "PO no." in pdf and "REQ no." in pdf and "PO-333" in pdf and "Multiple" in pdf and "05-Nov-2026" in pdf
+            ws = openpyxl.load_workbook(io.BytesIO(admin.get(f"/customers/{cid}/statement.xlsx?{qs}").data)).active
+            cells = [str(c.value) for r in ws.iter_rows() for c in r if c.value is not None]
+            assert "PO no." in cells and "REQ no." in cells and "PO-333" in cells
+        each = pymupdf.open(stream=admin.get(f"/customers/{cid}/statement.pdf?{qs}&by_summary=0").data, filetype="pdf")[0].get_text()
+        assert "PO-111" in each and "PO-222" in each and "Multiple" not in each
+        page = admin.get("/customers?q=POREQ1&export=unpaid_pdf")
+        text = pymupdf.open(stream=page.data, filetype="pdf")[0].get_text()
+        assert "PO #" in text and "REQ #" in text and "Multiple" in text and "PO-333" in text
+        rep = admin.get("/reports/open-invoices?cust=POREQ1").text
+        assert "PO no." in rep and "Multiple" in rep and "PO-333" in rep
+        assert "PO-111" in admin.get("/reports/open-invoices?cust=POREQ1&bills=each").text
+        assert "PO-333" in admin.get("/reports/aging-detail?cust=POREQ1").text
+        assert "REQ no." in admin.get("/reports/collections?cust=POREQ1").text
+        assert "PO-111" in admin.get(f"/customers/{cid}?from=2026-11-01&to=2026-11-30").text
+    finally:
+        with app.app_context():
+            x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (sid,))
+            x("DELETE FROM bill_summaries WHERE id = ?", (sid,))
+            x(f"DELETE FROM invoices WHERE id IN ({','.join(map(str, iids))})")
+            x("DELETE FROM customers WHERE id = ?", (cid,))
+            commit()

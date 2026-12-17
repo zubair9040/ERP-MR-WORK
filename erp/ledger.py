@@ -127,6 +127,37 @@ def summary_map(invoice_ids):
     return out
 
 
+def po_req_map(invoice_ids):
+    """{invoice id: (PO no, REQ no)} - the PO from the invoice (or its HBL delivery record), the request number from the
+    HBL delivery record (or the invoice's ref no, where the Bank Islami import keeps it)."""
+    ids = [i for i in invoice_ids if i]
+    out = {}
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        for r in q(f"""SELECT i.id, COALESCE(NULLIF(TRIM(i.po_no), ''), NULLIF(TRIM(hd.po_no), ''), '') AS po,
+                              COALESCE(NULLIF(TRIM(hd.req), ''), NULLIF(TRIM(i.ref_no), ''), '') AS req
+                       FROM invoices i LEFT JOIN hbl_dcs hd ON hd.invoice_id = i.id WHERE i.id IN ({','.join('?' * len(part))})""", part):
+            out[r["id"]] = (str(r["po"]), str(r["req"]))
+    return out
+
+
+def one_or_multiple(values):
+    """'' when none, the value when all bills share it, 'Multiple' when the bills of a summary have different ones."""
+    vals = list(dict.fromkeys(str(v).strip() for v in values if v not in (None, "") and str(v).strip()))
+    return "" if not vals else vals[0] if len(vals) == 1 else "Multiple"
+
+
+def add_po_req(lines):
+    """Puts 'po' and 'req' on every invoice line (a summary line gets 'Multiple' when its bills differ)."""
+    ids = [i for l in lines if l.get("type") in ("Invoice", "Summary") for i in (l.get("ids") or [l.get("id")]) if i]
+    m = po_req_map(ids)
+    for l in lines:
+        if l.get("type") in ("Invoice", "Summary"):
+            got = [m.get(i, ("", "")) for i in (l.get("ids") or [l.get("id")]) if i]
+            l["po"], l["req"] = one_or_multiple(g[0] for g in got), one_or_multiple(g[1] for g in got)
+    return lines
+
+
 def _add_summaries(lines):
     sm = summary_map([l["id"] for l in lines if l["type"] == "Invoice" and l.get("id")])
     for l in lines:
@@ -175,6 +206,7 @@ def collapse_summaries(st):
         g["bills"] += 1
         g["ids"].append(l["id"])
         g["first"], g["last"] = min(g["first"], l["date"]), max(g["last"], l["date"])
+    add_po_req(list(groups.values()))
     rank = {"Opening balance": 0, "Unapplied payment": 3}
     if st.get("open_mode"):
         out.sort(key=lambda l: (rank.get(l["type"], 1), l["date"] or ""))
@@ -184,7 +216,7 @@ def collapse_summaries(st):
     for l in out:
         run += l["debit"] - l["credit"]
         l["balance"] = run
-    return {**st, "lines": out, "by_summary": True}
+    return {**st, "lines": out, "by_summary": True, "po_req": st.get("po_req") or any(l.get("po") or l.get("req") for l in out)}
 
 
 def paid_by_invoice(customer_id):
@@ -254,7 +286,7 @@ def statement(customer_id, start, end):
     for i in q("""SELECT i.id, i.number, i.date, i.due_date, i.total, i.po_no, COALESCE(co.gst_registered, 0) AS gst FROM invoices i
                   JOIN customers c ON c.id = i.customer_id LEFT JOIN companies co ON co.id = c.company_id
                   WHERE i.customer_id = ? AND i.void = 0 AND i.date BETWEEN ? AND ?""", (customer_id, start, end)):
-        lines.append({"date": i["date"], "type": "Invoice", "ref": str(i["number"]) + (f" · PO {i['po_no']}" if i["po_no"] and i["gst"] else ""), "sort": 1,
+        lines.append({"date": i["date"], "type": "Invoice", "ref": str(i["number"]), "sort": 1,
                       "debit": i["total"], "credit": 0, "due": i["due_date"], "id": i["id"]})
     for p in q("""SELECT id, number, date, amount, method, reference FROM payments
                   WHERE customer_id = ? AND void = 0 AND date BETWEEN ? AND ?""", (customer_id, start, end)):
@@ -267,6 +299,7 @@ def statement(customer_id, start, end):
         lines.append({"date": n["date"], "type": "Credit note", "ref": str(n["number"]) + (f" (inv {n['invoice_ref']})" if n["invoice_ref"] else ""),
                       "sort": 3, "debit": 0, "credit": n["total"], "id": n["id"]})
     _add_summaries(lines)
+    add_po_req(lines)
     lines.sort(key=lambda l: (l["date"], l["sort"], l["ref"]))
     run = brought_forward
     for l in lines:
@@ -275,6 +308,7 @@ def statement(customer_id, start, end):
     return {
         "start": start, "end": end, "brought_forward": brought_forward, "lines": lines, "closing": run,
         "invoiced": sum(l["debit"] for l in lines), "paid": sum(l["credit"] for l in lines),
+        "po_req": any(l.get("po") or l.get("req") for l in lines),
     }
 
 
@@ -370,13 +404,21 @@ def open_statement(customer_id, as_of=None):
         lines.append({"date": as_of or date.today().isoformat(), "type": "Unapplied payment", "ref": "advance",
                       "debit": 0, "credit": credit})
     _add_summaries(lines)
+    add_po_req(lines)
     run = 0
     for l in lines:
         run += l["debit"] - l["credit"]
         l["balance"] = run
     return {"start": None, "end": as_of or date.today().isoformat(), "brought_forward": 0, "lines": lines,
             "closing": run, "invoiced": sum(l["debit"] for l in lines), "paid": sum(l["credit"] for l in lines),
-            "open_mode": True}
+            "open_mode": True, "po_req": any(l.get("po") or l.get("req") for l in lines)}
+
+
+def _no_key(n):
+    """Sorts invoice numbers like 46200 and 46200A together (numbers can be text)."""
+    t = str(n)
+    d = "".join(ch for ch in t if ch.isdigit())
+    return (int(d) if d else 0, t)
 
 
 def unpaid_bills(customer_rows, as_of=None):
@@ -391,7 +433,7 @@ def unpaid_bills(customer_rows, as_of=None):
             cc = q("SELECT opening_date FROM customers WHERE id = ?", (c["id"],), one=True)
             rows.append({"date": cc["opening_date"] or "", "submitted": "", "number": "Opening balance", "summary": "", "amount": opening_left})
         if ids:
-            sm, sd = summary_map(ids), summary_dates(ids)
+            sm, sd, pr = summary_map(ids), summary_dates(ids), po_req_map(ids)
             marks = ",".join("?" * len(ids))
             by_sum = {}
             for i in q(f"SELECT id, number, date, total FROM invoices WHERE id IN ({marks}) ORDER BY date, number", ids):
@@ -401,18 +443,21 @@ def unpaid_bills(customer_rows, as_of=None):
                     g = by_sum[sn]
                     g["amount"] += owed
                     g["bills"].append(i["number"])
+                    g["ids"].append(i["id"])
                     g["part"] = g["part"] or owed != i["total"]
                     g["date"], g["date_to"] = min(g["date"], i["date"]), max(g["date_to"], i["date"])
                     continue
                 row = {"date": i["date"], "date_to": i["date"], "submitted": sd.get(i["id"], ""), "summary": sn, "amount": owed,
-                       "bills": [i["number"]], "part": owed != i["total"]}
+                       "bills": [i["number"]], "ids": [i["id"]], "part": owed != i["total"]}
                 rows.append(row)
                 if sn:
                     by_sum[sn] = row
             for r in rows:
                 if "bills" in r:
                     b = r.pop("bills")
-                    r["number"] = (str(b[0]) if len(b) == 1 else f"{len(b)} bills ({min(b)} to {max(b)})") + (" (part paid)" if r.pop("part") else "")
+                    got = [pr.get(i, ("", "")) for i in r.pop("ids")]
+                    r["po"], r["req"] = one_or_multiple(g[0] for g in got), one_or_multiple(g[1] for g in got)
+                    r["number"] = (str(b[0]) if len(b) == 1 else f"{len(b)} bills ({min(b, key=_no_key)} to {max(b, key=_no_key)})") + (" (part paid)" if r.pop("part") else "")
         if credit:
             rows.append({"date": as_of or "", "submitted": "", "number": "Advance (not yet used)", "summary": "", "amount": -credit})
         if not rows:

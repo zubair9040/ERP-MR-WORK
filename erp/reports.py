@@ -10,7 +10,7 @@ from .auth import co_filter, is_rep, rep_filter
 from .hr import allowed as hr_allowed
 from .db import fmt, fmt_rate, nice_date, parse_date, q, settings, today
 from .export import table_response
-from .ledger import BUCKETS, aging as aging_calc, customers_with_balance, open_items
+from .ledger import BUCKETS, aging as aging_calc, customers_with_balance, one_or_multiple, open_items, po_req_map
 
 bp = Blueprint("reports", __name__, url_prefix="/reports")
 
@@ -405,6 +405,9 @@ def _open_rows(where, args, with_credit=False):
                 out.append({"c": c, "type": "Invoice", "id": i["id"], "date": i["date"], "num": i["number"], "due": due,
                             "days": (today_d - date.fromisoformat(due)).days, "age_inv": (today_d - date.fromisoformat(i["date"])).days,
                             "open": open_by_inv[i["id"]], "total": i["total"]})
+    pr = po_req_map([r["id"] for r in out if r.get("id")])
+    for r in out:
+        r["po"], r["req"] = pr.get(r.get("id"), ("", ""))
     return out
 
 
@@ -415,11 +418,11 @@ def aging_detail():
     rows = [r for r in _open_rows(where, args) if _age(r, basis) >= min_days]
     order = {b: k for k, b in enumerate(buckets)}
     rows.sort(key=lambda r: (-order[bucket_of(_age(r, basis), scale)], -_age(r, basis), r["c"]["name"].lower()))
-    data = [[bucket_of(_age(r, basis), scale), r["c"]["name"], r["type"], nice_date(r["date"]), r["num"], nice_date(r["due"]),
+    data = [[bucket_of(_age(r, basis), scale), r["c"]["name"], r["type"], nice_date(r["date"]), r["num"], r["po"], r["req"], nice_date(r["due"]),
              r["age_inv"], max(r["days"], 0), r["open"]] for r in rows]
-    return _table("A/R aging detail", ["Aging", "Customer", "Type", "Date", "Num", "Due date", "Days since bill", "Days overdue",
-                                       "Open balance"], data, {8}, ["Total", f"{len(data)} bills", "", "", "", "", "", "",
-                                                                    sum(r["open"] for r in rows)], ["aging"] + CUST_F,
+    return _table("A/R aging detail", ["Aging", "Customer", "Type", "Date", "Num", "PO no.", "REQ no.", "Due date", "Days since bill", "Days overdue",
+                                       "Open balance"], data, {10}, ["Total", f"{len(data)} bills", "", "", "", "", "", "", "", "",
+                                                                     sum(r["open"] for r in rows)], ["aging"] + CUST_F,
                   "Exact days for every bill: days since the invoice date and days past the due date. "
                   f"The Aging column uses the {'invoice date' if basis == 'invoice' else 'due date'}.")
 
@@ -442,7 +445,7 @@ def open_invoices():
 
     def flush():
         if cur_c is not None and sub_n > 1:
-            data.append([f"   Total {cur_c}", "", "", "", "", "", None, sub_open])
+            data.append([f"   Total {cur_c}", "", "", "", "", "", "", "", None, sub_open])
 
     for r in rows:
         if r["c"]["name"] != cur_c:
@@ -450,13 +453,15 @@ def open_invoices():
             cur_c, sub_open, sub_n = r["c"]["name"], 0, 0
         sub_open += r["open"]
         sub_n += 1
-        data.append([r["c"]["name"], r["type"], nice_date(r["date"]), r["num"], nice_date(r["due"]), r["age_inv"], r["total"], r["open"]])
+        data.append([r["c"]["name"], r["type"], nice_date(r["date"]), r["num"], r.get("po", ""), r.get("req", ""), nice_date(r["due"]), r["age_inv"],
+                     r["total"], r["open"]])
     flush()
     custs = len({r["c"]["id"] for r in rows})
     n_bills = sum(r.get("n", 1) for r in rows)
     n_sums = sum(1 for r in rows if r.get("n"))
-    return _table("Unpaid bills - all customers", ["Customer", "Type", "Date", "Num", "Due date", "Days old", "Bill amount", "Open balance"],
-                  data, {6, 7}, [f"Total · {custs} customers", f"{n_bills} bills" + (f" ({n_sums} summaries)" if n_sums else ""), "", "", "", "",
+    return _table("Unpaid bills - all customers", ["Customer", "Type", "Date", "Num", "PO no.", "REQ no.", "Due date", "Days old", "Bill amount",
+                                                   "Open balance"],
+                  data, {8, 9}, [f"Total · {custs} customers", f"{n_bills} bills" + (f" ({n_sums} summaries)" if n_sums else ""), "", "", "", "", "", "",
                                  sum(r["total"] for r in rows), sum(r["open"] for r in rows)], ["min", "sumview"] + CUST_F,
                   "Every unpaid bill for every customer. Bills that are on a summary show as one line with the summary number "
                   "(choose 'Each bill' to see them one by one). Payments are applied to the oldest bills first.")
@@ -480,15 +485,18 @@ def _by_summary(rows):
         g_ = groups.get(m["id"])
         if g_ is None:
             g_ = groups[m["id"]] = {"c": r["c"], "type": "", "date": m["date"] or r["date"], "num": m["number"], "due": r["due"], "days": r["days"],
-                                    "age_inv": r["age_inv"], "open": 0, "total": 0, "n": 0}
+                                    "age_inv": r["age_inv"], "open": 0, "total": 0, "n": 0, "pos": [], "reqs": []}
             out.append(g_)
         g_["n"] += 1
+        g_["pos"].append(r.get("po"))
+        g_["reqs"].append(r.get("req"))
         g_["open"] += r["open"]
         g_["total"] += r["total"]
         g_["due"] = min(g_["due"], r["due"])
         g_["days"], g_["age_inv"] = max(g_["days"], r["days"]), max(g_["age_inv"], r["age_inv"])
     for g_ in groups.values():
         g_["type"] = f"Summary ({g_['n']} bill{'s' if g_['n'] != 1 else ''})"
+        g_["po"], g_["req"] = one_or_multiple(g_.pop("pos")), one_or_multiple(g_.pop("reqs"))
     return out
 
 
@@ -498,9 +506,9 @@ def collections():
     rows = [r for r in _open_rows(where, args) if r["days"] > 0]
     rows.sort(key=lambda r: (r["c"]["name"].lower(), r["date"]))
     data = [[r["c"]["name"], r["c"]["whatsapp"] or r["c"]["phone"] or "", r["c"]["rep_code"] or "", nice_date(r["date"]),
-             r["num"], nice_date(r["due"]), r["days"], r["open"]] for r in rows]
-    return _table("Payments due (overdue bills)", ["Customer", "Phone", "Rep", "Date", "Num", "Due date", "Days overdue",
-                  "Open balance"], data, {7}, ["Total", "", "", "", "", "", "", sum(r["open"] for r in rows)], CUST_F)
+             r["num"], r["po"], r["req"], nice_date(r["due"]), r["days"], r["open"]] for r in rows]
+    return _table("Payments due (overdue bills)", ["Customer", "Phone", "Rep", "Date", "Num", "PO no.", "REQ no.", "Due date", "Days overdue",
+                  "Open balance"], data, {9}, ["Total", "", "", "", "", "", "", "", "", sum(r["open"] for r in rows)], CUST_F)
 
 
 @bp.route("/transactions")

@@ -167,14 +167,16 @@
   </table></div>
   {% else %}
   <div class="tablewrap"><table>
-  <tr><th>Date</th><th>Type</th><th>Ref</th><th class="n">Invoiced</th><th class="n">Paid</th><th class="n">Balance</th><th>Paid on</th></tr>
-  <tr><td>{{ st.start|d }}</td><td colspan="4"><i>Balance brought forward</i></td><td class="n">{{ st.brought_forward|money }}</td><td></td></tr>
+  {% set prq = st.po_req %}
+  <tr><th>Date</th><th>Type</th><th>Ref</th>{% if prq %}<th>PO no.</th><th>REQ no.</th>{% endif %}<th class="n">Invoiced</th><th class="n">Paid</th><th class="n">Balance</th><th>Paid on</th></tr>
+  <tr><td>{{ st.start|d }}</td><td colspan="{{ 6 if prq else 4 }}"><i>Balance brought forward</i></td><td class="n">{{ st.brought_forward|money }}</td><td></td></tr>
   {% for l in st.lines %}<tr><td>{{ l.date|d }}</td><td>{{ l.type }}</td>
     <td>{% if l.type == 'Invoice' %}<a href="{{ url_for('sales.invoice_view', iid=l.id) }}">{{ l.ref }}</a>{% elif l.type == 'Payment' %}<a href="{{ url_for('sales.payment_view', pid=l.id) }}">{{ l.ref }}</a>{% else %}{{ l.ref }}{% endif %}</td>
+    {% if prq %}<td>{{ l.po or '' }}</td><td>{{ l.req or '' }}</td>{% endif %}
     <td class="n">{{ l.debit|money(true) }}</td><td class="n">{{ l.credit|money(true) }}</td><td class="n">{{ l.balance|money }}</td>
     <td>{% set po = paid_on.get(l.id) if l.type == 'Invoice' else '' %}{% if po %}<span class="tag {{ 'paid' if po.startswith('✓') else 'open' }}" style="white-space:nowrap">{{ po }}</span>{% endif %}</td></tr>
   {% endfor %}
-  <tr class="total"><td colspan="3">Closing balance {{ st.end|d }}</td><td class="n">{{ st.invoiced|money }}</td><td class="n">{{ st.paid|money }}</td><td class="n">{{ st.closing|money }}</td><td></td></tr>
+  <tr class="total"><td colspan="{{ 5 if prq else 3 }}">Closing balance {{ st.end|d }}</td><td class="n">{{ st.invoiced|money }}</td><td class="n">{{ st.paid|money }}</td><td class="n">{{ st.closing|money }}</td><td></td></tr>
   </table></div>
   {% endif %}
 </div>
