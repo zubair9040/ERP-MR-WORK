@@ -128,7 +128,7 @@ def _item_rows(where, args, iw):
     """Sales by item, one row per item of YOUR item list and cost code. HBL bills loaded earlier carry HBL's cost code (SE... / SS...) as the line code, or only
     inside the description, and the loads also left items whose code IS the cost code. Each line is matched to your item list: by its cost code (this
     customer's own row first), else by its name; items whose code is just a cost code never win. One-line 'HBL summary N' imports have no item inside and are left out."""
-    lines = q(f"""SELECT i.id AS iid, i.customer_id AS cust, l.code AS lcode, l.description AS ldesc, l.qty, l.amount, l.kind, it.code AS icode, it.name AS iname
+    lines = q(f"""SELECT i.id AS iid, i.customer_id AS cust, l.code AS lcode, l.description AS ldesc, l.qty, l.amount, l.kind, l.unit AS lunit, it.unit AS iunit, it.code AS icode, it.name AS iname
                   FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id LEFT JOIN items it ON it.id = l.item_id
                   WHERE i.void = 0 AND l.kind != 'subtotal' AND i.date BETWEEN :a AND :b {where} {iw} AND l.description NOT LIKE 'HBL summary %'""", args)
     costlike = lambda v: bool(_COST.fullmatch((v or "").strip()))
@@ -166,14 +166,17 @@ def _item_rows(where, args, iw):
             icode, name = l["icode"], l["iname"] or clean
         else:
             icode = name = clean or code or "(no code)"            # not in the item list: the name without the cost code
-        a = agg.setdefault((icode, cc), {"name": icode, "descr": name, "qty": 0.0, "amt": 0, "inv": set(), "cust": set(), "cost": cc, "words": {}})
+        a = agg.setdefault((icode, cc), {"name": icode, "descr": name, "qty": 0.0, "amt": 0, "inv": set(), "cust": set(), "cost": cc, "words": {}, "units": {}})
+        u = (l["lunit"] or l["iunit"] or "").strip().upper()
+        if u:
+            a["units"][u] = a["units"].get(u, 0) + 1
         if clean and not costlike(clean):
             a["words"][clean] = a["words"].get(clean, 0) + 1
         a["qty"] += (l["qty"] or 0) if l["kind"] == "item" else 0
         a["amt"] += l["amount"] or 0
         a["inv"].add(l["iid"])
         a["cust"].add(l["cust"])
-    out = [{"name": a["name"], "descr": max(a["words"], key=a["words"].get) if a["words"] else a["descr"], "qty": a["qty"], "amt": a["amt"], "n": len(a["inv"]), "nc": len(a["cust"]), "cost": a["cost"]}
+    out = [{"name": a["name"], "descr": max(a["words"], key=a["words"].get) if a["words"] else a["descr"], "qty": a["qty"], "amt": a["amt"], "n": len(a["inv"]), "nc": len(a["cust"]), "cost": a["cost"], "unit": max(a["units"], key=a["units"].get) if a["units"] else ""}
            for a in agg.values()]
     return sorted(out, key=lambda r: -r["amt"])
 
@@ -202,9 +205,9 @@ def sales():
                          GROUP BY {key} ORDER BY amt DESC""", args)
         head = {"item": "Item", "group": "Item group", "rep": "Rep", "customer": "Customer"}.get(by, "Customer")
         it_ = by == "item"
-        cols = [head] + (["Description", "Cost code"] if it_ else []) + ["Qty", "Invoices", "Customers"] + (["Rate (before tax)"] if it_ else []) + ["Amount (before tax)"]
+        cols = [head] + (["Description", "Cost code"] if it_ else []) + ["Qty"] + (["U/M"] if it_ else []) + ["Invoices", "Customers"] + (["Rate (before tax)"] if it_ else []) + ["Amount (before tax)"]
         data = [[r["name"]] + ([r["descr"] or "", r["cost"] or ""] if it_ else []) +
-                [f"{r['qty']:g}", r["n"], r["nc"]] + ([int(round(r["amt"] / r["qty"])) if r["qty"] else None] if it_ else []) + [r["amt"]] for r in rows]
+                [f"{r['qty']:g}"] + ([r["unit"]] if it_ else []) + [r["n"], r["nc"]] + ([int(round(r["amt"] / r["qty"])) if r["qty"] else None] if it_ else []) + [r["amt"]] for r in rows]
         k = len(cols) - 1
         note = ""
         if it_:
@@ -215,10 +218,10 @@ def sales():
         slim = None
         if it_:       # the download: no Item column (the description says it), one line per item, portrait
             slim = {"headers": cols[1:], "rows": [[d[1] or d[0]] + d[2:] for d in data], "money_cols": {k - 1, k - 2},
-                    "totals": ["Total", ""] + [f"{sum(r['qty'] for r in rows):g}", "", "", "", sum(r["amt"] for r in rows)],
-                    "widths_pct": [29, 14, 8, 9, 12, 12, 16]}
+                    "totals": ["Total", ""] + [f"{sum(r['qty'] for r in rows):g}", "", "", "", "", sum(r["amt"] for r in rows)],
+                    "widths_pct": [27, 13, 8, 6, 9, 12, 12, 13]}
         return _table(f"Sales by {head.lower()}", cols, data, {k} | ({k - 1} if it_ else set()),
-                      ["Total"] + (["", ""] if it_ else []) + [f"{sum(r['qty'] for r in rows):g}", "", ""] + ([""] if it_ else []) + [sum(r["amt"] for r in rows)], flt,
+                      ["Total"] + (["", ""] if it_ else []) + [f"{sum(r['qty'] for r in rows):g}"] + ([""] if it_ else []) + ["", ""] + ([""] if it_ else []) + [sum(r["amt"] for r in rows)], flt,
                       "Amounts are before sales tax. Rate = amount / qty." + (" Filtered by item / group." if iw else "") + note, export=slim)
     key = {"rep": "COALESCE(r.code || ' · ' || r.name, '(no rep)')", "customer": "c.name"}.get(by, "c.name")
     rows = q(f"""SELECT {key} AS name, COUNT(*) AS n, SUM(i.subtotal - i.discount) AS net, SUM(i.tax) AS tax, SUM(i.total) AS total
