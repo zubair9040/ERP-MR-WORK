@@ -123,22 +123,33 @@ def sales():
     flt = ["dates", "by"] + CUST_F + ITEM_F
     if by in ("item", "group") or iw:
         # from the invoice lines, so item / group filters work for every grouping
-        key = {"item": "COALESCE(NULLIF(l.code, ''), it.name, l.description)", "group": "COALESCE(NULLIF(it.grp, ''), '(no group)')",
+        key = {"item": "COALESCE(NULLIF(it.code, ''), NULLIF(l.code, ''), it.name, l.description)", "group": "COALESCE(NULLIF(it.grp, ''), '(no group)')",
                "rep": "COALESCE(r.code || ' · ' || r.name, '(no rep)')", "customer": "c.name"}.get(by, "c.name")
+        # an old one-line import of a whole HBL summary has no item inside it, so it is kept out of the item lists
+        stub = " AND l.description NOT LIKE 'HBL summary %'" if by == "item" else ""
         rows = q(f"""SELECT {key} AS name, MAX(COALESCE(it.name, l.description)) AS descr, SUM(CASE WHEN l.kind = 'item' THEN COALESCE(l.qty, 0) ELSE 0 END) AS qty,
-                            SUM(l.amount) AS amt, COUNT(DISTINCT i.id) AS n, COUNT(DISTINCT i.customer_id) AS nc
+                            SUM(l.amount) AS amt, COUNT(DISTINCT i.id) AS n, COUNT(DISTINCT i.customer_id) AS nc,
+                            GROUP_CONCAT(DISTINCT NULLIF(TRIM(COALESCE(cp.cost_code, '')), '')) AS cost
                      FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id
                      LEFT JOIN items it ON it.id = l.item_id LEFT JOIN reps r ON r.id = i.rep_id
-                     WHERE i.void = 0 AND l.kind != 'subtotal' AND i.date BETWEEN :a AND :b {where} {iw}
+                     LEFT JOIN customer_prices cp ON cp.item_id = l.item_id AND cp.customer_id = i.customer_id
+                     WHERE i.void = 0 AND l.kind != 'subtotal' AND i.date BETWEEN :a AND :b {where} {iw}{stub}
                      GROUP BY {key} ORDER BY amt DESC""", args)
         head = {"item": "Item", "group": "Item group", "rep": "Rep", "customer": "Customer"}.get(by, "Customer")
-        cols = [head] + (["Description"] if by == "item" else []) + ["Qty", "Invoices", "Customers", "Amount (before tax)"]
-        data = [[r["name"]] + ([r["descr"] if r["descr"] != r["name"] else ""] if by == "item" else []) +
-                [f"{r['qty']:g}", r["n"], r["nc"], r["amt"]] for r in rows]
+        it_ = by == "item"
+        cols = [head] + (["Description", "Cost code"] if it_ else []) + ["Qty", "Invoices", "Customers"] + (["Rate (before tax)"] if it_ else []) + ["Amount (before tax)"]
+        data = [[r["name"]] + ([r["descr"] if r["descr"] != r["name"] else "", (r["cost"] or "").replace(",", ", ")] if it_ else []) +
+                [f"{r['qty']:g}", r["n"], r["nc"]] + ([int(round(r["amt"] / r["qty"])) if r["qty"] else None] if it_ else []) + [r["amt"]] for r in rows]
         k = len(cols) - 1
-        return _table(f"Sales by {head.lower()}", cols, data, {k},
-                      ["Total"] + ([""] if by == "item" else []) + [f"{sum(r['qty'] for r in rows):g}", "", "", sum(r["amt"] for r in rows)], flt,
-                      "Amounts are before sales tax." + (" Filtered by item / group." if iw else ""))
+        note = ""
+        if it_:
+            n_stub = q(f"""SELECT COUNT(DISTINCT i.id) AS n FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id
+                           WHERE i.void = 0 AND l.description LIKE 'HBL summary %' AND i.date BETWEEN :a AND :b {where}""", args, one=True)["n"]
+            if n_stub:
+                note = f" {n_stub} old one-line HBL summaries (no items inside) are not listed here."
+        return _table(f"Sales by {head.lower()}", cols, data, {k} | ({k - 1} if it_ else set()),
+                      ["Total"] + (["", ""] if it_ else []) + [f"{sum(r['qty'] for r in rows):g}", "", ""] + ([""] if it_ else []) + [sum(r["amt"] for r in rows)], flt,
+                      "Amounts are before sales tax. Rate = amount / qty." + (" Filtered by item / group." if iw else "") + note)
     key = {"rep": "COALESCE(r.code || ' · ' || r.name, '(no rep)')", "customer": "c.name"}.get(by, "c.name")
     rows = q(f"""SELECT {key} AS name, COUNT(*) AS n, SUM(i.subtotal - i.discount) AS net, SUM(i.tax) AS tax, SUM(i.total) AS total
                  FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN reps r ON r.id = i.rep_id

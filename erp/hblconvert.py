@@ -47,6 +47,18 @@ def _total(lines):
     return rnd(ex * 100), rnd((ex + gst) * 100)
 
 
+def erp_item(cust, cost_code):
+    """The item in the item list for an HBL cost code (the SE code): this customer's own price row first, then the item's cost code,
+    then (older loads) an item whose code is the SE code itself. None when it is not in the list."""
+    cc = str(cost_code or "").strip()
+    if not cc:
+        return None
+    return (q("""SELECT it.id, it.code, it.name FROM customer_prices cp JOIN items it ON it.id = cp.item_id
+                 WHERE cp.customer_id = ? AND UPPER(TRIM(cp.cost_code)) = UPPER(?) ORDER BY it.id LIMIT 1""", (cust, cc), one=True)
+            or q("SELECT id, code, name FROM items WHERE UPPER(TRIM(hbl_code)) = UPPER(?) ORDER BY id LIMIT 1", (cc,), one=True)
+            or q("SELECT id, code, name FROM items WHERE code = ? ORDER BY id LIMIT 1", (cc,), one=True))
+
+
 def open_summary_invoices(cid):
     """{summary no: invoice row} for the imported summary-level invoices that can still be converted."""
     out = {}
@@ -135,12 +147,14 @@ def _create_dc(cid, cust, rep, sid, billings, sno, b, lines, total, sdate, user,
             if bl is not None:
                 x("INSERT INTO hbl_billing_lines (billing_id, invoice_id, code, name, unit, qty, price, tax) VALUES (?,?,?,?,?,?,?,?)",
                   (bl, iid, l["code"], l["name"], l["unit"], l["qty"], l["price"], l["tax"]))
-            item = q("SELECT id FROM items WHERE code = ?", (l["code"],), one=True)
+            item = erp_item(cust, l["code"])
             item_id = item["id"] if item else x("INSERT INTO items (code, name, description, unit, price, kind, grp, hbl_code) VALUES (?,?,?,?,?,'item','HBL',?)",
                                                 (l["code"], l["name"], l["name"], l["unit"], rnd(_dec(l["price"]) * 100), l["code"]))
+            # the line carries YOUR item code and name; HBL's SE code stays in the cost code (and on the HBL record lines above)
             x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent, amount, kind, sort)
                  VALUES (?,?,?,?,?,'',?,?,NULL,?,'item',?)""",
-              (iid, item_id, l["code"], l["name"], l["unit"], l["qty"], rnd(_dec(l["price"]) * 100), rnd(_dec(l["qty"]) * _dec(l["price"]) * 100), n))
+              (iid, item_id, item["code"] if item else l["code"], (item["name"] if item else l["name"]) or l["name"], l["unit"], l["qty"],
+               rnd(_dec(l["price"]) * 100), rnd(_dec(l["qty"]) * _dec(l["price"]) * 100), n))
         if adj:
             x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', ?, NULL, ?, ?, 'item', ?)",
               (iid, "Adjustment as per the old HBL record", adj, adj, len(lines) + 1))

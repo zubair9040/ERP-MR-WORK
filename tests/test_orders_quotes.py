@@ -3014,3 +3014,37 @@ def test_statements_and_unpaid_reports_show_po_and_req_with_multiple_for_mixed_s
             x(f"DELETE FROM invoices WHERE id IN ({','.join(map(str, iids))})")
             x("DELETE FROM customers WHERE id = ?", (cid,))
             commit()
+
+
+def test_sales_by_item_shows_item_code_cost_code_and_rate_and_leaves_out_one_line_summaries(app):
+    """The item list shows YOUR item code with HBL's SE code in its own Cost code column, a rate column, and no 'HBL summary N' rows."""
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        cid = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('ITEMRPT Bank', 'ITRP1', ?, 30, '')", (co,))
+        it = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('ZZ PEN BLACK', 'ZZ PEN BLACK', 'ZZ PEN BLACK', 'PCS', 650, 'item')")
+        x("INSERT INTO customer_prices (customer_id, item_id, price, cost_code) VALUES (?, ?, 650, 'SE00000583')", (cid, it))
+        inv = x("INSERT INTO invoices (number, date, due_date, customer_id, total, company_id, created_at) VALUES (990001, '2026-06-05', '2026-06-05', ?, 650000, ?, '')", (cid, co))
+        x("INSERT INTO invoice_lines (invoice_id, item_id, code, description, qty, rate, amount, kind, sort) VALUES (?, ?, 'SE00000583', 'ZZ PEN BLACK', 1000, 650, 650000, 'item', 1)", (inv, it))
+        stub = x("INSERT INTO invoices (number, date, due_date, customer_id, total, company_id, created_at) VALUES (990002, '2026-06-06', '2026-06-06', ?, 999000, ?, '')", (cid, co))
+        x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', 'HBL summary 99999, PO 1-2, 3 bills', NULL, 999000, 999000, 'item', 1)", (stub,))
+        commit()
+    try:
+        from erp.hblconvert import erp_item
+        with app.app_context():
+            got = erp_item(cid, "se00000583")
+            assert got and got["code"] == "ZZ PEN BLACK"
+        page = admin.get("/reports/sales?by=item&from=2026-06-01&to=2026-06-30&cust=ITRP1").text
+        assert "ZZ PEN BLACK" in page and "SE00000583" in page and "Rate (before tax)" in page and "Cost code" in page
+        assert "HBL summary 99999" not in page and "1 old one-line HBL summaries" in page
+        assert admin.get("/reports/sales?by=item&from=2026-06-01&to=2026-06-30&cust=ITRP1&export=xlsx").status_code == 200
+        assert admin.get("/reports/sales?by=item&from=2026-06-01&to=2026-06-30&cust=ITRP1&export=pdf").status_code == 200
+    finally:
+        with app.app_context():
+            x("DELETE FROM invoice_lines WHERE invoice_id IN (?, ?)", (inv, stub))
+            x("DELETE FROM invoices WHERE id IN (?, ?)", (inv, stub))
+            x("DELETE FROM customer_prices WHERE customer_id = ?", (cid,))
+            x("DELETE FROM items WHERE id = ?", (it,))
+            x("DELETE FROM customers WHERE id = ?", (cid,))
+            commit()
