@@ -14,7 +14,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape
 
-from .db import fmt, nice_date, settings
+from .db import fmt, nice_date, q, settings
 
 MONEY_FMT = '#,##0.00;[Red]-#,##0.00'
 HEAD_FILL = PatternFill("solid", fgColor="1F4E79")
@@ -36,6 +36,14 @@ def _xl_value(v, is_money):
     return v
 
 
+def _xl_company(cid=None):
+    """The company name for the top of an Excel sheet: the given company, else the one picked in the company bar, else the group name from Settings."""
+    from .auth import current_company
+    cid = cid or current_company()
+    co = q("SELECT name FROM companies WHERE id = ?", (cid,), one=True) if cid else None
+    return co["name"] if co else settings().get("company_name", "")
+
+
 def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=(), head_rows=(), no_head=False):
     """head_rows: rows that repeat the column headings (e.g. under each customer); no_head: no heading row at the top."""
     wb = Workbook()
@@ -43,7 +51,7 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
     ws.title = re.sub(r"[\\/*?:\[\]]", "", title)[:31] or "Sheet1"
     from . import cocheck
     cocheck.stamp(wb)
-    ws.append([settings().get("company_name", "")])
+    ws.append([_xl_company()])
     ws["A1"].font = Font(bold=True, size=13)
     ws.append([title])
     ws["A2"].font = Font(bold=True, size=12)
@@ -249,7 +257,7 @@ def statement_xlsx(customer, st, aging=None, details=None):
     ws = wb.active
     ws.title = "Statement"
     bold = Font(bold=True)
-    ws.append([s.get("company_name", "")])
+    ws.append([_xl_company(customer["company_id"] if "company_id" in customer.keys() else None)])
     ws["A1"].font = Font(bold=True, size=13)
     ws.append(["STATEMENT", "", "", f"Date: {nice_date(st['end'])}"])
     ws["A2"].font = Font(bold=True, size=12)

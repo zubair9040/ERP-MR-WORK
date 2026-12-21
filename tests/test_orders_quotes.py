@@ -3180,3 +3180,17 @@ def test_sales_by_item_description_is_what_the_bank_was_billed_not_another_banks
         with app.app_context():
             x("DELETE FROM invoice_lines WHERE invoice_id = ?", (i,)); x("DELETE FROM invoices WHERE id = ?", (i,))
             x("DELETE FROM items WHERE id = ?", (it,)); x("DELETE FROM customers WHERE id = ?", (c,)); commit()
+
+
+def test_excel_export_has_the_selected_companys_name_on_top(app):
+    import io
+    import openpyxl
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cos = q("SELECT id, name FROM companies ORDER BY id")
+    assert len(cos) >= 2
+    for co in cos[:2]:
+        admin.get(f"/company/{co['id']}")
+        ws = openpyxl.load_workbook(io.BytesIO(admin.get("/reports/sales?by=item&from=2020-01-01&to=2030-12-31&export=xlsx").data)).active
+        assert ws["A1"].value == co["name"]
+    admin.get("/company/0")
