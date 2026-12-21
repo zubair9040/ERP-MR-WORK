@@ -1,6 +1,7 @@
 """Reports, month-end statements and the WhatsApp message log."""
 import csv
 import io
+import re
 from datetime import date, timedelta
 
 from flask import Blueprint, Response, flash, redirect, render_template, request, url_for
@@ -112,6 +113,48 @@ def index():
     return render_template("reports.html")
 
 
+_COST = re.compile(r"\b((?:SE|SS)\d{6,})\b", re.I)
+
+
+def _item_rows(where, args, iw):
+    """Sales by item, one row per item of YOUR item list. HBL bills loaded earlier carry HBL's cost code (SE... / SS...) as the line code, or only inside the
+    description; each line is matched to the item list by that cost code (this customer's own row first), so the item shows your item code, the full
+    name and, in its own column, the cost code. One-line 'HBL summary N' imports have no item inside and are left out."""
+    lines = q(f"""SELECT i.id AS iid, i.customer_id AS cust, l.code AS lcode, l.description AS ldesc, l.qty, l.amount, l.kind, it.code AS icode, it.name AS iname
+                  FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id LEFT JOIN items it ON it.id = l.item_id
+                  WHERE i.void = 0 AND l.kind != 'subtotal' AND i.date BETWEEN :a AND :b {where} {iw} AND l.description NOT LIKE 'HBL summary %'""", args)
+    by_cust, by_cost = {}, {}
+    for r in q("""SELECT cp.customer_id AS cust, UPPER(TRIM(cp.cost_code)) AS cc, it.code, it.name FROM customer_prices cp JOIN items it ON it.id = cp.item_id
+                  WHERE TRIM(COALESCE(cp.cost_code, '')) != '' ORDER BY it.id DESC"""):
+        by_cust[(r["cust"], r["cc"])] = (r["code"], r["name"])
+        by_cost[r["cc"]] = (r["code"], r["name"])
+    for r in q("SELECT UPPER(TRIM(hbl_code)) AS cc, code, name FROM items WHERE TRIM(COALESCE(hbl_code, '')) != '' ORDER BY id DESC"):
+        by_cost.setdefault(r["cc"], (r["code"], r["name"]))
+    agg = {}
+    for l in lines:
+        code, desc = (l["lcode"] or "").strip(), (l["ldesc"] or "").strip()
+        m = _COST.fullmatch(code) or _COST.search(code) or _COST.search(desc)
+        cc = m.group(1).upper() if m else ""
+        hit = (by_cust.get((l["cust"], cc)) or by_cost.get(cc)) if cc else None
+        if hit:
+            key, name = hit
+        elif l["icode"] and not _COST.fullmatch(l["icode"].strip()):
+            key, name = l["icode"], l["iname"] or desc
+        else:
+            key = _COST.sub("", desc).strip() or code or "(no code)"      # not in the item list: the name without the cost code
+            name = key
+        a = agg.setdefault(key, {"name": key, "descr": name, "qty": 0.0, "amt": 0, "inv": set(), "cust": set(), "cost": set()})
+        a["qty"] += (l["qty"] or 0) if l["kind"] == "item" else 0
+        a["amt"] += l["amount"] or 0
+        a["inv"].add(l["iid"])
+        a["cust"].add(l["cust"])
+        if cc:
+            a["cost"].add(cc)
+    out = [{"name": a["name"], "descr": a["descr"], "qty": a["qty"], "amt": a["amt"], "n": len(a["inv"]), "nc": len(a["cust"]), "cost": ", ".join(sorted(a["cost"]))}
+           for a in agg.values()]
+    return sorted(out, key=lambda r: -r["amt"])
+
+
 @bp.route("/sales")
 def sales():
     start, end = _period()
@@ -125,20 +168,19 @@ def sales():
         # from the invoice lines, so item / group filters work for every grouping
         key = {"item": "COALESCE(NULLIF(it.code, ''), NULLIF(l.code, ''), it.name, l.description)", "group": "COALESCE(NULLIF(it.grp, ''), '(no group)')",
                "rep": "COALESCE(r.code || ' · ' || r.name, '(no rep)')", "customer": "c.name"}.get(by, "c.name")
-        # an old one-line import of a whole HBL summary has no item inside it, so it is kept out of the item lists
-        stub = " AND l.description NOT LIKE 'HBL summary %'" if by == "item" else ""
-        rows = q(f"""SELECT {key} AS name, MAX(COALESCE(it.name, l.description)) AS descr, SUM(CASE WHEN l.kind = 'item' THEN COALESCE(l.qty, 0) ELSE 0 END) AS qty,
-                            SUM(l.amount) AS amt, COUNT(DISTINCT i.id) AS n, COUNT(DISTINCT i.customer_id) AS nc,
-                            GROUP_CONCAT(DISTINCT NULLIF(TRIM(COALESCE(cp.cost_code, '')), '')) AS cost
-                     FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id
-                     LEFT JOIN items it ON it.id = l.item_id LEFT JOIN reps r ON r.id = i.rep_id
-                     LEFT JOIN customer_prices cp ON cp.item_id = l.item_id AND cp.customer_id = i.customer_id
-                     WHERE i.void = 0 AND l.kind != 'subtotal' AND i.date BETWEEN :a AND :b {where} {iw}{stub}
-                     GROUP BY {key} ORDER BY amt DESC""", args)
+        if by == "item":
+            rows = _item_rows(where, args, iw)
+        else:
+            rows = q(f"""SELECT {key} AS name, MAX(COALESCE(it.name, l.description)) AS descr, SUM(CASE WHEN l.kind = 'item' THEN COALESCE(l.qty, 0) ELSE 0 END) AS qty,
+                                SUM(l.amount) AS amt, COUNT(DISTINCT i.id) AS n, COUNT(DISTINCT i.customer_id) AS nc, '' AS cost
+                         FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id
+                         LEFT JOIN items it ON it.id = l.item_id LEFT JOIN reps r ON r.id = i.rep_id
+                         WHERE i.void = 0 AND l.kind != 'subtotal' AND i.date BETWEEN :a AND :b {where} {iw}
+                         GROUP BY {key} ORDER BY amt DESC""", args)
         head = {"item": "Item", "group": "Item group", "rep": "Rep", "customer": "Customer"}.get(by, "Customer")
         it_ = by == "item"
         cols = [head] + (["Description", "Cost code"] if it_ else []) + ["Qty", "Invoices", "Customers"] + (["Rate (before tax)"] if it_ else []) + ["Amount (before tax)"]
-        data = [[r["name"]] + ([r["descr"] if r["descr"] != r["name"] else "", (r["cost"] or "").replace(",", ", ")] if it_ else []) +
+        data = [[r["name"]] + ([r["descr"] if r["descr"] != r["name"] else "", r["cost"] or ""] if it_ else []) +
                 [f"{r['qty']:g}", r["n"], r["nc"]] + ([int(round(r["amt"] / r["qty"])) if r["qty"] else None] if it_ else []) + [r["amt"]] for r in rows]
         k = len(cols) - 1
         note = ""

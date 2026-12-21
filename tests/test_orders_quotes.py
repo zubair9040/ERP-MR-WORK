@@ -3048,3 +3048,33 @@ def test_sales_by_item_shows_item_code_cost_code_and_rate_and_leaves_out_one_lin
             x("DELETE FROM items WHERE id = ?", (it,))
             x("DELETE FROM customers WHERE id = ?", (cid,))
             commit()
+
+
+def test_sales_by_item_fixes_older_hbl_lines_that_carry_the_cost_code_as_the_item(app):
+    """Lines loaded earlier with the SE / SS cost code as their code (or only inside the description) show your item code, the name and the cost code."""
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        cid = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('OLDHBL Bank', 'OLDH1', ?, 30, '')", (co,))
+        good = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('ZZ STAPLE PIN', 'ZZ STAPLE PIN 24/6', '', 'PCS', 100, 'item')")
+        x("INSERT INTO customer_prices (customer_id, item_id, price, cost_code) VALUES (?, ?, 100, 'SE00000404')", (cid, good))
+        nb = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('ZZ NB 30MM', 'ZZ NOTES BINDING ROLL 30MM', '', 'PCS', 100, 'item')")
+        x("INSERT INTO customer_prices (customer_id, item_id, price, cost_code) VALUES (?, ?, 100, 'SS00001079')", (cid, nb))
+        junk = x("INSERT INTO items (code, name, description, unit, price, kind, hbl_code) VALUES ('SE00000404', 'STAPLE PIN 24/6', '', 'PCS', 100, 'item', 'SE00000404')")
+        inv = x("INSERT INTO invoices (number, date, due_date, customer_id, total, company_id, created_at) VALUES (990011, '2026-06-05', '2026-06-05', ?, 30000, ?, '')", (cid, co))
+        x("INSERT INTO invoice_lines (invoice_id, item_id, code, description, qty, rate, amount, kind, sort) VALUES (?, ?, 'SE00000404', 'STAPLE PIN 24/6', 100, 100, 10000, 'item', 1)", (inv, junk))
+        x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', 'ZZ NOTES BINDING ROLL 30MM SS00001079', 200, 100, 20000, 'item', 2)", (inv,))
+        commit()
+    try:
+        page = admin.get("/reports/sales?by=item&from=2026-06-01&to=2026-06-30&cust=OLDH1").text
+        assert "ZZ STAPLE PIN" in page and "ZZ NB 30MM" in page and "SE00000404" in page and "SS00001079" in page
+        assert "ZZ NOTES BINDING ROLL 30MM SS00001079" not in page and ">SE00000404<" not in page.split("SE00000404", 1)[0][-20:] + "<"
+    finally:
+        with app.app_context():
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (inv,))
+            x("DELETE FROM invoices WHERE id = ?", (inv,))
+            x("DELETE FROM customer_prices WHERE customer_id = ?", (cid,))
+            x("DELETE FROM items WHERE id IN (?, ?, ?)", (good, nb, junk))
+            x("DELETE FROM customers WHERE id = ?", (cid,))
+            commit()
