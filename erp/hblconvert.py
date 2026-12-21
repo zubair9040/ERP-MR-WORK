@@ -434,3 +434,106 @@ def apply_open(cid, cust, plan, items, fallback=None):
             dc_max, inv_max = max(dc_max, b["dc"]), max(inv_max, b["binv"] or 0)
     commit()
     return made, fixed, notes, dc_max, inv_max
+
+
+# ---- the checked 2025-2026 workbook: summaries, bills and items, with who paid and when -----------------------------
+def read_year(file_obj):
+    """The HBL 2025-2026 workbook (tabs BRANCH SUMMARY and DATA, as in the HBL record, plus SUBMITTED ON / PAID ON / WILL BE per bill).
+    Returns (sums, items, meta): sums and items as read_record gives them; meta {summary no: {submitted, paid_on, paid}}."""
+    import openpyxl
+    sums, items = read_record(file_obj)
+    wb = openpyxl.load_workbook(file_obj, data_only=True, read_only=True)
+    ws = next((w for w in wb.worksheets if w.title.strip().upper() == "BRANCH SUMMARY"), None)
+    it = ws.iter_rows(values_only=True)
+    ix = {str(h or "").strip().upper(): i for i, h in enumerate(next(it))}
+    for need in ("SUBMITTED ON", "PAID ON", "WILL BE"):
+        if need not in ix:
+            raise ValueError(f"This is not the checked HBL 2025-2026 file (the BRANCH SUMMARY tab has no {need} column).")
+
+    def day(v):
+        return v.date().isoformat() if hasattr(v, "date") else (str(v)[:10] if v else "")
+    meta, left = {}, []
+    for r in it:
+        try:
+            sno = int(float(r[ix["SUMMARY NO"]]))
+        except (TypeError, ValueError):
+            if r[ix["SUMMARY NO"]] not in (None, ""):     # e.g. a lettered summary '23345A': the ERP's summary numbers are plain numbers, so it is listed, not loaded
+                left.append(f"Summary {r[ix['SUMMARY NO']]} (DC {r[ix['DC NO.']]}, invoice {r[ix['INVOICE NO.']]}, PO {r[ix['P.O NO.']]}) has a letter in its number and is not loaded")
+            continue
+        m = meta.setdefault(sno, {"submitted": day(r[ix["SUBMITTED ON"]]), "paid_on": day(r[ix["PAID ON"]]),
+                                  "paid": str(r[ix["WILL BE"]] or "").strip().lower() == "paid"})
+    meta["_left"] = left
+    return sums, items, meta
+
+
+def plan_year(cid, sums, items, meta):
+    """What loading the workbook would do, summary by summary (nothing is written).
+    status: new / stub (replaces the one-line import) / exists (summary already made in the ERP: its missing bills are only listed) / problem."""
+    stubs = open_summary_invoices(cid)
+    rows = []
+    for sno in sorted(sums):
+        info = meta.get(sno) or {}
+        have_sum = q("SELECT id FROM bill_summaries WHERE company_id = ? AND number = ?", (cid, sno), one=True)
+        bills, skipped = [], 0
+        for b in sums[sno]["bills"]:
+            if (q("SELECT 1 FROM hbl_dcs d JOIN po_batches p ON p.id = d.batch_id WHERE p.company_id = ? AND d.dc_no = ?", (cid, b["dc"]), one=True)
+                    or (b["binv"] and q("SELECT 1 FROM invoices WHERE company_id = ? AND number = ? AND void = 0 AND notes LIKE 'HBL PO%'", (cid, b["binv"]), one=True))):
+                skipped += 1
+            else:
+                bills.append(b)
+        net = sum(rnd(_dec(b["net"]) * 100) for b in bills)
+        row = {"sno": sno, "date": sums[sno]["date"], "pos": sorted({b["po"] for b in sums[sno]["bills"]}), "dcs": len(bills), "skipped": skipped,
+               "with_items": sum(1 for b in bills if items.get(b["dc"])), "net": net, "bills": bills, "stub": stubs.get(sno),
+               "submitted": info.get("submitted") or "", "paid_on": info.get("paid_on") or "", "paid": bool(info.get("paid")), "problem": "", "status": "new"}
+        if have_sum:
+            row["status"] = "exists"
+            row["problem"] = "" if not bills else f"already in the ERP: {len(bills)} of its bills are not there; left alone"
+            row["bills"], row["dcs"], row["net"], row["with_items"] = [], 0, 0, 0
+            row["missing"] = len(bills)
+        elif row["stub"]:
+            row["status"] = "stub"
+            if q("SELECT 1 FROM payment_allocations WHERE invoice_id = ? LIMIT 1", (row["stub"]["id"],), one=True):
+                row["problem"] = f"its one-line invoice {row['stub']['number']} already has a payment on it; left alone"
+        if not row["bills"] and row["status"] != "exists":
+            row["status"] = "skip"
+        rows.append(row)
+    return rows
+
+
+def apply_year(cid, cust, rows, items):
+    """Loads the planned rows: every new bill with its items under its summary, marked delivered / billed / submitted (on the real date); a paid summary
+    gets one bank payment on the day HBL paid. A one-line import of the same summary is removed first. Returns (summaries, invoices, notes, highest dc, highest invoice no)."""
+    user = g.user["id"]
+    rep = q("SELECT rep_id FROM customers WHERE id = ?", (cust,), one=True)["rep_id"]
+    ns, made, notes, dc_max, inv_max = 0, 0, [], 0, 0
+    for row in rows:
+        if row["status"] not in ("new", "stub") or row["problem"] or not row["bills"]:
+            continue
+        if row["stub"]:
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (row["stub"]["id"],))
+            x("DELETE FROM invoices WHERE id = ?", (row["stub"]["id"],))
+        sid = x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (cid, row["sno"], row["date"], user, now()))
+        billings, new_ids = {}, []
+        for b in row["bills"]:
+            lines = items.get(b["dc"])
+            tot = rnd(_dec(b["net"]) * 100)
+            who = (lines[0]["person"], lines[0]["phone"]) if lines else ("", "")
+            iid, total = _create_dc(cid, cust, rep, sid, billings, row["sno"], b,
+                                    [{k: v for k, v in l.items() if k not in ("person", "phone")} for l in lines] if lines else None,
+                                    tot, row["date"], user, notes, marks=("delivered", "billed", "submitted"), contact=who)
+            if row["submitted"]:
+                x("UPDATE invoices SET submitted_on = ? WHERE id = ?", (row["submitted"], iid))
+            new_ids.append((iid, total))
+            made += 1
+            dc_max, inv_max = max(dc_max, b["dc"]), max(inv_max, b["binv"] or 0)
+        if row["paid"] and new_ids:
+            amt = sum(t for _, t in new_ids)
+            pid = x("""INSERT INTO payments (number, date, customer_id, amount, method, reference, notes, apply_mode, created_by, created_at, company_id)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    (next_number("payments", "next_payment_number"), row["paid_on"] or row["date"], cust, amt, "Bank", f"HBL summary {row['sno']}",
+                     "Paid by HBL (from the 2025-2026 HBL file)", "manual", user, now(), cid))
+            for iid, total in new_ids:
+                x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?,?,?)", (pid, iid, total))
+        ns += 1
+    commit()
+    return ns, made, notes, dc_max, inv_max

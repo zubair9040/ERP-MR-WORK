@@ -694,3 +694,99 @@ def test_upload_po_reads_hbl_and_makes_dcs(app):
         assert q("SELECT qty FROM hbl_lines l JOIN hbl_dcs d ON d.invoice_id = l.invoice_id WHERE d.po_no = '48466-999' AND d.req = '446872' AND l.code = 'SE00000081'", one=True)["qty"] == 40
     r = admin.post("/po-read/", data={"customer_id": cid, "_csrf": tok, "files": (io.BytesIO(data), "po.pdf")}, content_type="multipart/form-data")
     assert "DUPLICATE PO" in r.text
+
+
+def _year_xlsx(with_stub_summary=False):
+    import datetime
+    import io
+    import openpyxl
+    wb = openpyxl.Workbook()
+    d = wb.active
+    d.title = "DATA"
+    d.append(["DATE", "PO NO", "DC NO", "INVOICE NO", "REQ NO", "BRANCH CODE", "BRANCH NAME", "CONTACT PERSON", "PHONE", "SE CODE", "ITEM", "UNIT", "PO QTY", "QTY", "PRICE", "AMOUNT EXCL TAX", "TAX %"])
+    d.append([None, "48466-7001", 9801, 1901, "Q1", "102", "BAHAWALPUR", "Ali", "0300", "SE00000081", "BALL PEN BLUE", "PCS", 100, 100, 10, 1000, 0.18])
+    d.append([None, "48466-7001", 9801, 1901, "Q1", "102", "BAHAWALPUR", "Ali", "0300", "SE00000081", "BALL PEN BLUE", "PCS", 50, 50, 10, 500, 0.18])
+    d.append([None, "48466-7002", 9802, 1902, "Q2", "102", "BAHAWALPUR", "Sara", "0311", "SE00000081", "BALL PEN BLUE", "PCS", 10, 10, 20, 200, 0.18])
+    b = wb.create_sheet("BRANCH SUMMARY")
+    b.append(["SUMMARY NO", "DATE", "BR. / COST CODE", "DC NO.", "INVOICE NO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED AMOUNT", "AMOUNT WITHOUT GST", "GST AMOUNT",
+              "NET AMOUNT", "SALES TAX INV", "STATUS", "CONTACT PERSON", "PHONE", "ITEMS", "ITEMS CHECK", "SUBMITTED ON", "PAID ON", "WILL BE"])
+    b.append([7101, datetime.datetime(2026, 3, 2), "102", 9801, 1901, "Q1", "48466-7001", "BAHAWALPUR", 0, 1500, 270, 1770, None, "BILLED", "Ali", "0300", 2, "OK",
+              datetime.datetime(2026, 3, 9), datetime.datetime(2026, 3, 20), "Paid"])
+    b.append([7102, datetime.datetime(2026, 9, 2), "102", 9802, 1902, "Q2", "48466-7002", "BAHAWALPUR", 0, 200, 36, 236, None, "BILLED", "Sara", "0311", 1, "OK",
+              datetime.datetime(2026, 9, 9), None, "Unpaid"])
+    if with_stub_summary:
+        d.append([None, "48466-7003", 9803, 1903, "Q3", "102", "BAHAWALPUR", "Ali", "0300", "SE00000081", "BALL PEN BLUE", "PCS", 10, 10, 30, 300, 0.18])
+        b.append([7103, datetime.datetime(2026, 4, 2), "102", 9803, 1903, "Q3", "48466-7003", "BAHAWALPUR", 0, 300, 54, 354, None, "BILLED", "Ali", "0300", 1, "OK",
+                  datetime.datetime(2026, 4, 9), datetime.datetime(2026, 4, 25), "Paid"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def _wipe_year(c):
+    """Removes everything the year-file tests make (the test app is shared, so leave nothing behind)."""
+    ids = [r["id"] for r in q("SELECT id FROM invoices WHERE company_id = ? AND number IN (1901, 1902, 1903, 5903)", (c,))]
+    for i in ids:
+        for t in ("payment_allocations", "hbl_billing_lines", "hbl_lines", "hbl_dcs", "bill_summary_invoices", "invoice_lines"):
+            x(f"DELETE FROM {t} WHERE invoice_id = ?", (i,))
+        x("DELETE FROM invoices WHERE id = ?", (i,))
+    x("DELETE FROM payments WHERE company_id = ? AND reference IN ('HBL summary 7101', 'HBL summary 7102', 'HBL summary 7103')", (c,))
+    x("DELETE FROM hbl_billings WHERE sumno IN ('7101', '7102', '7103')")
+    x("DELETE FROM bill_summaries WHERE number IN (7101, 7102, 7103) AND company_id = ?", (c,))
+    commit()
+
+
+def test_hbl_2025_2026_file_loads_summaries_bills_items_and_payments_and_leaves_what_is_there(app):
+    import re
+    cust = _setup(app)
+    admin = _client(app)
+    t = _csrf(admin)
+    with app.app_context():
+        c = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
+        _wipe_year(c)
+    r = admin.post("/hbl/year", data={"_csrf": t, "step": "preview", "file": (_year_xlsx(), "y.xlsx")}, content_type="multipart/form-data")
+    assert "What will happen" in r.text and "7101" in r.text and "7102" in r.text
+    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    with app.app_context():
+        assert not q("SELECT 1 FROM invoices WHERE number = 1901 AND company_id = ?", (c,), one=True)        # the preview writes nothing
+    r = admin.post("/hbl/year", data={"_csrf": t, "step": "apply", "token": token}, follow_redirects=True)
+    assert "Loaded 2 summaries" in r.text
+    with app.app_context():
+        a = q("SELECT * FROM invoices WHERE number = 1901 AND company_id = ?", (c,), one=True)
+        b = q("SELECT * FROM invoices WHERE number = 1902 AND company_id = ?", (c,), one=True)
+        assert a["total"] == 177000 and a["submitted_on"] == "2026-03-09" and a["billed_on"] and a["contact_person"] == "Ali"
+        assert q("SELECT COUNT(*) AS n FROM invoice_lines WHERE invoice_id = ?", (a["id"],), one=True)["n"] == 2
+        assert b["total"] == 23600 and b["submitted_on"] == "2026-09-09"
+        pay = q("SELECT p.* FROM payments p JOIN payment_allocations pa ON pa.payment_id = p.id WHERE pa.invoice_id = ?", (a["id"],), one=True)
+        assert pay and pay["amount"] == 177000 and pay["date"] == "2026-03-20" and pay["method"] == "Bank"
+        assert not q("SELECT 1 FROM payment_allocations WHERE invoice_id = ?", (b["id"],), one=True)          # the unpaid summary stays unpaid
+        assert q("SELECT COUNT(*) AS n FROM bill_summary_invoices bsi JOIN bill_summaries s ON s.id = bsi.summary_id WHERE s.number = 7101 AND s.company_id = ?", (c,), one=True)["n"] == 1
+    again = admin.post("/hbl/year", data={"_csrf": t, "step": "preview", "file": (_year_xlsx(), "y.xlsx")}, content_type="multipart/form-data")
+    assert "Already in the ERP" in again.text and "Load them now" not in again.text          # nothing is loaded twice
+    with app.app_context():
+        _wipe_year(c)
+
+
+def test_hbl_2025_2026_file_replaces_a_one_line_summary_but_not_one_with_a_payment(app):
+    import re
+    cust = _setup(app)
+    admin = _client(app)
+    t = _csrf(admin)
+    with app.app_context():
+        c = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
+        _wipe_year(c)
+        sid = x("""INSERT INTO invoices (number, date, due_date, customer_id, total, notes, company_id, created_at)
+                   VALUES (5903, '2026-04-02', '2026-04-02', ?, 35400, 'Imported (balance brought forward)', ?, '')""", (cust, c))
+        x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', 'HBL summary 7103, PO 48466-7003, 1 bills', NULL, 35400, 35400, 'item', 1)", (sid,))
+        commit()
+    r = admin.post("/hbl/year", data={"_csrf": t, "step": "preview", "file": (_year_xlsx(True), "y.xlsx")}, content_type="multipart/form-data")
+    assert "Replaces the one-line import 5903" in r.text
+    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    admin.post("/hbl/year", data={"_csrf": t, "step": "apply", "token": token}, follow_redirects=True)
+    with app.app_context():
+        assert not q("SELECT 1 FROM invoices WHERE number = 5903 AND company_id = ?", (c,), one=True)          # the one-line invoice is gone
+        assert q("SELECT total FROM invoices WHERE number = 1903 AND company_id = ?", (c,), one=True)["total"] == 35400
+        assert q("SELECT COUNT(*) AS n FROM invoices WHERE number IN (1901, 1902, 1903) AND company_id = ?", (c,), one=True)["n"] == 3
+    with app.app_context():
+        _wipe_year(c)

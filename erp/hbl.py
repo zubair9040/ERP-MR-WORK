@@ -572,6 +572,66 @@ def newsums():
     return render_template("hbl/newsums.html", plan=pl, token=token, older=older)
 
 
+@bp.route("/year", methods=["GET", "POST"])
+def year():
+    """Admin only: load the checked HBL 2025-2026 workbook (summaries, bills, items, who paid and when). Preview first, then confirm."""
+    import os
+    import secrets
+    from flask import current_app
+    from . import hblconvert
+    company = co() or abort(404)
+    cust = customer() or None
+    if not cust:
+        flash("Choose the HBL head-office customer first (HBL setup).", "err")
+        return redirect(url_for("hbl.index"))
+    folder = os.path.join(current_app.config["DATA_DIR"], "imports")
+    os.makedirs(folder, exist_ok=True)
+    pl, token, tot, left = None, "", {}, []
+    if request.method == "POST":
+        if request.form.get("step") == "apply":
+            token = "".join(ch for ch in request.form.get("token", "") if ch.isalnum())
+            path = os.path.join(folder, f"year_{token}.xlsx")
+            if not os.path.exists(path):
+                flash("That upload has expired. Please upload the file again.", "err")
+                return redirect(url_for("hbl.year"))
+            from .backup import make_backup
+            make_backup(current_app.config["DATABASE"], os.path.join(current_app.config["DATA_DIR"], "backups"))     # a failed backup stops the load
+            try:
+                sums, items, meta = hblconvert.read_year(path)
+                rows = hblconvert.plan_year(company["id"], sums, items, meta)
+                ns, made, notes, dc_max, inv_max = hblconvert.apply_year(company["id"], cust["id"], rows, items)
+            finally:
+                os.remove(path)
+            if dc_max and dc_max + 1 > int(settings().get(_key("hbl_next_dc")) or 0):
+                set_setting(_key("hbl_next_dc"), str(dc_max + 1))
+            if inv_max:
+                cur = q("SELECT next_invoice_number AS n FROM companies WHERE id = ?", (company["id"],), one=True)["n"] or 1
+                x("UPDATE companies SET next_invoice_number = ? WHERE id = ?", (max(cur, inv_max + 1), company["id"]))
+            commit()
+            flash(f"Loaded {ns} summaries ({made:,} bills with their items)." + (" " + " ".join(notes[:4]) if notes else ""), "ok")
+            return redirect(url_for("hbl.year"))
+        f = request.files.get("file")
+        if not f or not f.filename.lower().endswith((".xlsx", ".xlsm")):
+            flash("Choose the HBL 2025-2026 .xlsx file.", "err")
+            return redirect(url_for("hbl.year"))
+        token = secrets.token_hex(8)
+        path = os.path.join(folder, f"year_{token}.xlsx")
+        f.save(path)
+        try:
+            sums, items, meta = hblconvert.read_year(path)
+            pl = hblconvert.plan_year(company["id"], sums, items, meta)
+            left = meta.get("_left", [])
+        except (ValueError, KeyError) as e:
+            os.remove(path)
+            flash(str(e) if isinstance(e, ValueError) else "This is not the checked HBL 2025-2026 file.", "err")
+            return redirect(url_for("hbl.year"))
+        for key in ("new", "stub", "exists", "skip"):
+            part = [r for r in pl if r["status"] == key]
+            tot[key] = {"n": len(part), "bills": sum(r["dcs"] for r in part), "skipped": sum(r["skipped"] for r in part), "net": sum(r["net"] for r in part),
+                        "paid": sum(r["net"] for r in part if r["paid"] and not r["problem"]), "problems": sum(1 for r in part if r["problem"])}
+    return render_template("hbl/year.html", plan=pl, token=token, tot=tot, left=left)
+
+
 @bp.route("/openbills", methods=["GET", "POST"])
 def openbills():
     """Admin only: DCs of the HBL record that are delivered but NOT billed yet (status NOT YET BILLED) become open DC invoices with their items, with no summary."""
