@@ -152,8 +152,14 @@ def _item_rows(where, args, iw):
         m = _COST.fullmatch(code) or _COST.search(code) or _COST.search(desc)
         cc = m.group(1).upper() if m else ""
         clean = _COST.sub("", desc).strip()
-        hit = (by_cust.get((l["cust"], cc)) or by_cost.get(cc)) if cc else None
+        # this customer's own cost-code row first; then the item the line is really linked to / its own name; another customer's
+        # cost code is only the last guess (two banks can use the same SE code for different things, e.g. HBL and Bank Islami)
+        hit = by_cust.get((l["cust"], cc)) if cc else None
+        if not hit and l["icode"] and not costlike(l["icode"]):
+            hit = (l["icode"], l["iname"] or l["icode"])
         hit = hit or by_name.get(norm(clean)) or by_name.get(norm(l["iname"]))
+        if not hit and cc:
+            hit = by_cost.get(cc)
         if hit:
             icode, name = hit
         elif l["icode"] and not costlike(l["icode"]):

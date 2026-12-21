@@ -3128,3 +3128,35 @@ def test_sales_by_item_download_is_a_slim_portrait_pdf_without_the_item_column(a
     head = [c.value for r in ws.iter_rows() for c in r if c.value in ("Item", "Description")]
     assert "Description" in head and "Item" not in head
     assert "Item" in admin.get(url).text                                  # on screen the Item column stays
+
+
+def test_sales_by_item_does_not_borrow_another_banks_item_for_the_same_cost_code(app):
+    """HBL and Bank Islami can use the same code for different things: a line linked to its own item keeps that item."""
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        a = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('XB Bank A', 'XBA1', ?, 30, '')", (co,))
+        b = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('XB Bank B', 'XBB1', ?, 30, '')", (co,))
+        ia = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('XB PEN RED', 'XB PEN RED', '', 'EACH', 10, 'item')")
+        ib = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('XB FILE BLUE', 'XB FILE BLUE', '', 'EACH', 10, 'item')")
+        x("INSERT INTO customer_prices (customer_id, item_id, price, cost_code) VALUES (?, ?, 10, 'SE09900001')", (a, ia))
+        invs = []
+        for n, cust, item, nm in ((990031, b, ib, "XB FILE BLUE"),):
+            i = x("INSERT INTO invoices (number, date, due_date, customer_id, total, company_id, created_at) VALUES (?, '2026-06-05', '2026-06-05', ?, 1000, ?, '')", (n, cust, co))
+            x("INSERT INTO invoice_lines (invoice_id, item_id, code, description, qty, rate, amount, kind, sort) VALUES (?, ?, 'SE09900001', ?, 10, 100, 1000, 'item', 1)", (i, item, nm))
+            invs.append(i)
+        commit()
+    try:
+        page = admin.get("/reports/sales?by=item&from=2026-06-01&to=2026-06-30&cust=XBB1").text
+        rows = [r for r in page.split("<tr") if "<td" in r and "SE09900001" in r]
+        assert len(rows) == 1 and "XB FILE BLUE" in rows[0] and "XB PEN RED" not in rows[0]
+    finally:
+        with app.app_context():
+            for i in invs:
+                x("DELETE FROM invoice_lines WHERE invoice_id = ?", (i,))
+                x("DELETE FROM invoices WHERE id = ?", (i,))
+            x("DELETE FROM customer_prices WHERE customer_id IN (?, ?)", (a, b))
+            x("DELETE FROM items WHERE id IN (?, ?)", (ia, ib))
+            x("DELETE FROM customers WHERE id IN (?, ?)", (a, b))
+            commit()
