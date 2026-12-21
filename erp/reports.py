@@ -23,9 +23,17 @@ def _period():
     return start, end
 
 
-def _table(title, headers, rows, money_cols, totals=None, filters=None, note=""):
-    """Renders a report table, or a CSV download with ?csv=1."""
+def _table(title, headers, rows, money_cols, totals=None, filters=None, note="", export=None):
+    """Renders a report table, or a CSV download with ?csv=1.
+    export: {"headers", "rows", "money_cols", "totals", "widths_pct"} - a slimmer layout for the PDF / Excel download (portrait PDF)."""
     if request.args.get("export") in ("xlsx", "pdf"):
+        if export:
+            sub = ""
+            if "dates" in (filters or []):
+                s_, e_ = _period()
+                sub = f"{nice_date(s_)} to {nice_date(e_)}"
+            return table_response(request.args["export"], title, export["headers"], export["rows"], export["money_cols"], export["totals"], sub,
+                                  widths_pct=export.get("widths_pct"), portrait=True)
         sub = ""
         if "dates" in (filters or []):
             s_, e_ = _period()
@@ -196,9 +204,14 @@ def sales():
                            WHERE i.void = 0 AND l.description LIKE 'HBL summary %' AND i.date BETWEEN :a AND :b {where}""", args, one=True)["n"]
             if n_stub:
                 note = f" {n_stub} old one-line HBL summaries (no items inside) are not listed here."
+        slim = None
+        if it_:       # the download: no Item column (the description says it), one line per item, portrait
+            slim = {"headers": cols[1:], "rows": [[d[1] or d[0]] + d[2:] for d in data], "money_cols": {k - 1, k - 2},
+                    "totals": ["Total", ""] + [f"{sum(r['qty'] for r in rows):g}", "", "", "", sum(r["amt"] for r in rows)],
+                    "widths_pct": [29, 14, 8, 9, 12, 12, 16]}
         return _table(f"Sales by {head.lower()}", cols, data, {k} | ({k - 1} if it_ else set()),
                       ["Total"] + (["", ""] if it_ else []) + [f"{sum(r['qty'] for r in rows):g}", "", ""] + ([""] if it_ else []) + [sum(r["amt"] for r in rows)], flt,
-                      "Amounts are before sales tax. Rate = amount / qty." + (" Filtered by item / group." if iw else "") + note)
+                      "Amounts are before sales tax. Rate = amount / qty." + (" Filtered by item / group." if iw else "") + note, export=slim)
     key = {"rep": "COALESCE(r.code || ' · ' || r.name, '(no rep)')", "customer": "c.name"}.get(by, "c.name")
     rows = q(f"""SELECT {key} AS name, COUNT(*) AS n, SUM(i.subtotal - i.discount) AS net, SUM(i.tax) AS tax, SUM(i.total) AS total
                  FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN reps r ON r.id = i.rep_id

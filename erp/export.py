@@ -232,9 +232,9 @@ def _mix_white(c, k):
     return colors.Color(c.red + (1 - c.red) * k, c.green + (1 - c.green) * k, c.blue + (1 - c.blue) * k)
 
 
-def table_response(fmt_, title, headers, rows, money_cols=(), totals=None, subtitle=""):
+def table_response(fmt_, title, headers, rows, money_cols=(), totals=None, subtitle="", widths_pct=None, portrait=False):
     if fmt_ == "pdf":
-        return _send(table_pdf(title, headers, rows, money_cols, totals, subtitle), "application/pdf", _filename(title, "pdf"))
+        return _send(table_pdf(title, headers, rows, money_cols, totals, subtitle, widths_pct=widths_pct, portrait=portrait), "application/pdf", _filename(title, "pdf"))
     return _send(table_xlsx(title, headers, rows, money_cols, totals, subtitle),
                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", _filename(title, "xlsx"))
 

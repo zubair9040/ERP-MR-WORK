@@ -3112,3 +3112,19 @@ def test_sales_by_item_prefers_your_item_over_a_junk_item_whose_code_is_the_cost
             x("DELETE FROM items WHERE id IN (?, ?, ?)", (mine, junk, nopr))
             x("DELETE FROM customers WHERE id = ?", (cid,))
             commit()
+
+
+def test_sales_by_item_download_is_a_slim_portrait_pdf_without_the_item_column(app):
+    import io
+    import openpyxl
+    import pymupdf
+    admin = _client(app, "admin", "admin12345")
+    url = "/reports/sales?by=item&from=2020-01-01&to=2030-12-31"
+    pdf = pymupdf.open(stream=admin.get(url + "&export=pdf").data, filetype="pdf")
+    assert pdf[0].rect.width < pdf[0].rect.height                       # portrait
+    text = " ".join(pdf[0].get_text().split())
+    assert "Description" in text and "Cost code" in text and "Rate" in text and " Item " not in text
+    ws = openpyxl.load_workbook(io.BytesIO(admin.get(url + "&export=xlsx").data)).active
+    head = [c.value for r in ws.iter_rows() for c in r if c.value in ("Item", "Description")]
+    assert "Description" in head and "Item" not in head
+    assert "Item" in admin.get(url).text                                  # on screen the Item column stays
