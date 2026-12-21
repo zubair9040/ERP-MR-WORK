@@ -166,12 +166,14 @@ def _item_rows(where, args, iw):
             icode, name = l["icode"], l["iname"] or clean
         else:
             icode = name = clean or code or "(no code)"            # not in the item list: the name without the cost code
-        a = agg.setdefault((icode, cc), {"name": icode, "descr": name, "qty": 0.0, "amt": 0, "inv": set(), "cust": set(), "cost": cc})
+        a = agg.setdefault((icode, cc), {"name": icode, "descr": name, "qty": 0.0, "amt": 0, "inv": set(), "cust": set(), "cost": cc, "words": {}})
+        if clean and not costlike(clean):
+            a["words"][clean] = a["words"].get(clean, 0) + 1
         a["qty"] += (l["qty"] or 0) if l["kind"] == "item" else 0
         a["amt"] += l["amount"] or 0
         a["inv"].add(l["iid"])
         a["cust"].add(l["cust"])
-    out = [{"name": a["name"], "descr": a["descr"], "qty": a["qty"], "amt": a["amt"], "n": len(a["inv"]), "nc": len(a["cust"]), "cost": a["cost"]}
+    out = [{"name": a["name"], "descr": max(a["words"], key=a["words"].get) if a["words"] else a["descr"], "qty": a["qty"], "amt": a["amt"], "n": len(a["inv"]), "nc": len(a["cust"]), "cost": a["cost"]}
            for a in agg.values()]
     return sorted(out, key=lambda r: -r["amt"])
 

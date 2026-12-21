@@ -3160,3 +3160,23 @@ def test_sales_by_item_does_not_borrow_another_banks_item_for_the_same_cost_code
             x("DELETE FROM items WHERE id IN (?, ?)", (ia, ib))
             x("DELETE FROM customers WHERE id IN (?, ?)", (a, b))
             commit()
+
+
+def test_sales_by_item_description_is_what_the_bank_was_billed_not_another_banks_wording(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        c = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('XD Bank', 'XDB1', ?, 30, '')", (co,))
+        it = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('XD PEN BLUE', 'Long HBL wording Pack of 10 BLUE', '', 'EACH', 10, 'item')")
+        i = x("INSERT INTO invoices (number, date, due_date, customer_id, total, company_id, created_at) VALUES (990041, '2026-06-05', '2026-06-05', ?, 100, ?, '')", (c, co))
+        x("INSERT INTO invoice_lines (invoice_id, item_id, code, description, qty, rate, amount, kind, sort) VALUES (?, ?, 'XD PEN BLUE', 'XD PEN BLUE', 10, 10, 100, 'item', 1)", (i, it))
+        commit()
+    try:
+        page = admin.get("/reports/sales?by=item&from=2026-06-01&to=2026-06-30&cust=XDB1").text
+        row = [r for r in page.split("<tr") if "<td" in r and "XD PEN BLUE" in r][0]
+        assert "Long HBL wording" not in row
+    finally:
+        with app.app_context():
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (i,)); x("DELETE FROM invoices WHERE id = ?", (i,))
+            x("DELETE FROM items WHERE id = ?", (it,)); x("DELETE FROM customers WHERE id = ?", (c,)); commit()
