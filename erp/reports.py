@@ -117,40 +117,47 @@ _COST = re.compile(r"\b((?:SE|SS)\d{6,})\b", re.I)
 
 
 def _item_rows(where, args, iw):
-    """Sales by item, one row per item of YOUR item list. HBL bills loaded earlier carry HBL's cost code (SE... / SS...) as the line code, or only inside the
-    description; each line is matched to the item list by that cost code (this customer's own row first), so the item shows your item code, the full
-    name and, in its own column, the cost code. One-line 'HBL summary N' imports have no item inside and are left out."""
+    """Sales by item, one row per item of YOUR item list and cost code. HBL bills loaded earlier carry HBL's cost code (SE... / SS...) as the line code, or only
+    inside the description, and the loads also left items whose code IS the cost code. Each line is matched to your item list: by its cost code (this
+    customer's own row first), else by its name; items whose code is just a cost code never win. One-line 'HBL summary N' imports have no item inside and are left out."""
     lines = q(f"""SELECT i.id AS iid, i.customer_id AS cust, l.code AS lcode, l.description AS ldesc, l.qty, l.amount, l.kind, it.code AS icode, it.name AS iname
                   FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id LEFT JOIN items it ON it.id = l.item_id
                   WHERE i.void = 0 AND l.kind != 'subtotal' AND i.date BETWEEN :a AND :b {where} {iw} AND l.description NOT LIKE 'HBL summary %'""", args)
-    by_cust, by_cost = {}, {}
+    costlike = lambda v: bool(_COST.fullmatch((v or "").strip()))
+    norm = lambda v: " ".join(str(v or "").upper().split())
+    by_cust, by_cost, by_name = {}, {}, {}
     for r in q("""SELECT cp.customer_id AS cust, UPPER(TRIM(cp.cost_code)) AS cc, it.code, it.name FROM customer_prices cp JOIN items it ON it.id = cp.item_id
                   WHERE TRIM(COALESCE(cp.cost_code, '')) != '' ORDER BY it.id DESC"""):
-        by_cust[(r["cust"], r["cc"])] = (r["code"], r["name"])
-        by_cost[r["cc"]] = (r["code"], r["name"])
+        if not costlike(r["code"]):
+            by_cust[(r["cust"], r["cc"])] = (r["code"], r["name"] or r["code"])
+            by_cost[r["cc"]] = (r["code"], r["name"] or r["code"])
     for r in q("SELECT UPPER(TRIM(hbl_code)) AS cc, code, name FROM items WHERE TRIM(COALESCE(hbl_code, '')) != '' ORDER BY id DESC"):
-        by_cost.setdefault(r["cc"], (r["code"], r["name"]))
+        if not costlike(r["code"]):
+            by_cost.setdefault(r["cc"], (r["code"], r["name"] or r["code"]))
+    for r in q("SELECT code, name FROM items WHERE kind = 'item' ORDER BY id DESC"):
+        if r["code"] and not costlike(r["code"]):
+            by_name[norm(r["name"] or r["code"])] = (r["code"], r["name"] or r["code"])
+            by_name[norm(r["code"])] = (r["code"], r["name"] or r["code"])
     agg = {}
     for l in lines:
         code, desc = (l["lcode"] or "").strip(), (l["ldesc"] or "").strip()
         m = _COST.fullmatch(code) or _COST.search(code) or _COST.search(desc)
         cc = m.group(1).upper() if m else ""
+        clean = _COST.sub("", desc).strip()
         hit = (by_cust.get((l["cust"], cc)) or by_cost.get(cc)) if cc else None
+        hit = hit or by_name.get(norm(clean)) or by_name.get(norm(l["iname"]))
         if hit:
-            key, name = hit
-        elif l["icode"] and not _COST.fullmatch(l["icode"].strip()):
-            key, name = l["icode"], l["iname"] or desc
+            icode, name = hit
+        elif l["icode"] and not costlike(l["icode"]):
+            icode, name = l["icode"], l["iname"] or clean
         else:
-            key = _COST.sub("", desc).strip() or code or "(no code)"      # not in the item list: the name without the cost code
-            name = key
-        a = agg.setdefault(key, {"name": key, "descr": name, "qty": 0.0, "amt": 0, "inv": set(), "cust": set(), "cost": set()})
+            icode = name = clean or code or "(no code)"            # not in the item list: the name without the cost code
+        a = agg.setdefault((icode, cc), {"name": icode, "descr": name, "qty": 0.0, "amt": 0, "inv": set(), "cust": set(), "cost": cc})
         a["qty"] += (l["qty"] or 0) if l["kind"] == "item" else 0
         a["amt"] += l["amount"] or 0
         a["inv"].add(l["iid"])
         a["cust"].add(l["cust"])
-        if cc:
-            a["cost"].add(cc)
-    out = [{"name": a["name"], "descr": a["descr"], "qty": a["qty"], "amt": a["amt"], "n": len(a["inv"]), "nc": len(a["cust"]), "cost": ", ".join(sorted(a["cost"]))}
+    out = [{"name": a["name"], "descr": a["descr"], "qty": a["qty"], "amt": a["amt"], "n": len(a["inv"]), "nc": len(a["cust"]), "cost": a["cost"]}
            for a in agg.values()]
     return sorted(out, key=lambda r: -r["amt"])
 
@@ -180,7 +187,7 @@ def sales():
         head = {"item": "Item", "group": "Item group", "rep": "Rep", "customer": "Customer"}.get(by, "Customer")
         it_ = by == "item"
         cols = [head] + (["Description", "Cost code"] if it_ else []) + ["Qty", "Invoices", "Customers"] + (["Rate (before tax)"] if it_ else []) + ["Amount (before tax)"]
-        data = [[r["name"]] + ([r["descr"] if r["descr"] != r["name"] else "", r["cost"] or ""] if it_ else []) +
+        data = [[r["name"]] + ([r["descr"] or "", r["cost"] or ""] if it_ else []) +
                 [f"{r['qty']:g}", r["n"], r["nc"]] + ([int(round(r["amt"] / r["qty"])) if r["qty"] else None] if it_ else []) + [r["amt"]] for r in rows]
         k = len(cols) - 1
         note = ""

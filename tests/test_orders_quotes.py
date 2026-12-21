@@ -3078,3 +3078,37 @@ def test_sales_by_item_fixes_older_hbl_lines_that_carry_the_cost_code_as_the_ite
             x("DELETE FROM items WHERE id IN (?, ?, ?)", (good, nb, junk))
             x("DELETE FROM customers WHERE id = ?", (cid,))
             commit()
+
+
+def test_sales_by_item_prefers_your_item_over_a_junk_item_whose_code_is_the_cost_code(app):
+    """An item whose code is just HBL's cost code never wins; a cost code with no price row is matched by the item's name; the description is always shown."""
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        cid = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('JUNK Bank', 'JUNK1', ?, 30, '')", (co,))
+        mine = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('ZZ ROLL 30MM', 'ZZ ROLL 30MM', '', 'EACH', 100, 'item')")
+        junk = x("INSERT INTO items (code, name, description, unit, price, kind, hbl_code) VALUES ('SS09900079', 'ZZ ROLL 30MM', '', 'EACH', 100, 'item', 'SS09900079')")
+        x("INSERT INTO customer_prices (customer_id, item_id, price, cost_code) VALUES (?, ?, 100, 'SS09900079')", (cid, junk))
+        x("INSERT INTO customer_prices (customer_id, item_id, price, cost_code) VALUES (?, ?, 100, 'SS09900079')", (cid, mine))
+        nopr = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('ZZ ROLL 40MM', 'ZZ ROLL 40MM', '', 'EACH', 100, 'item')")
+        inv = x("INSERT INTO invoices (number, date, due_date, customer_id, total, company_id, created_at) VALUES (990021, '2026-06-05', '2026-06-05', ?, 30000, ?, '')", (cid, co))
+        x("INSERT INTO invoice_lines (invoice_id, item_id, code, description, qty, rate, amount, kind, sort) VALUES (?, ?, 'SS09900079', 'ZZ ROLL 30MM', 100, 100, 10000, 'item', 1)", (inv, junk))
+        x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', 'ZZ ROLL 40MM      SS09900080', 200, 100, 20000, 'item', 2)", (inv,))
+        commit()
+    try:
+        page = admin.get("/reports/sales?by=item&from=2026-06-01&to=2026-06-30&cust=JUNK1").text
+        rows = [r for r in page.split("<tr") if "ZZ ROLL" in r and "<td" in r]
+        assert len(rows) == 2
+        r30 = [r for r in rows if "SS09900079" in r][0]
+        r40 = [r for r in rows if "SS09900080" in r][0]
+        assert r30.count("ZZ ROLL 30MM") >= 2 and r40.count("ZZ ROLL 40MM") >= 2            # item code AND description both filled
+        assert ">SS09900079<" not in r30.split("ZZ ROLL 30MM", 1)[0] and ">SS09900080<" not in r40.split("ZZ ROLL 40MM", 1)[0]    # the cost code is not the item
+    finally:
+        with app.app_context():
+            x("DELETE FROM invoice_lines WHERE invoice_id = ?", (inv,))
+            x("DELETE FROM invoices WHERE id = ?", (inv,))
+            x("DELETE FROM customer_prices WHERE customer_id = ?", (cid,))
+            x("DELETE FROM items WHERE id IN (?, ?, ?)", (mine, junk, nopr))
+            x("DELETE FROM customers WHERE id = ?", (cid,))
+            commit()
