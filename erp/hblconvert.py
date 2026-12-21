@@ -15,6 +15,20 @@ def _dec(v):
     return Decimal(repr(float(v or 0)))
 
 
+_COST_IN_NAME = re.compile(r"\s*\b((?:SE|SS)\d{6,})\b\s*$", re.I)
+
+
+def split_cost(code, name):
+    """HBL sheets sometimes have no code column value and the cost code glued to the end of the item name
+    ('NOTES BINDING ROLL 30MM   SS00001079'): returns (cost code, clean name)."""
+    code, name = str(code or "").strip(), " ".join(str(name or "").split())
+    if not code:
+        m = _COST_IN_NAME.search(name)
+        if m:
+            return m.group(1).upper(), name[:m.start()].strip()
+    return code, name
+
+
 def read_items(file_obj):
     """HBL_DC_ITEMS.xlsx -> {dc_no: [line, ...]}"""
     import openpyxl
@@ -36,7 +50,8 @@ def read_items(file_obj):
         if qty <= 0:
             continue
         tax = r[ix["TAX"]] if "TAX" in ix and r[ix["TAX"]] not in (None, "") else 0.18
-        out.setdefault(dc, []).append({"code": str(r[ix["SE CODE"]] or "").strip(), "name": str(r[ix["ITEM"]] or "").strip() if "ITEM" in ix else "",
+        code_, name_ = split_cost(r[ix["SE CODE"]], r[ix["ITEM"]] if "ITEM" in ix else "")
+        out.setdefault(dc, []).append({"code": code_, "name": name_,
                                        "unit": str(r[ix["UNIT"]] or "PCS") if "UNIT" in ix else "PCS", "qty": qty, "price": price, "tax": float(tax)})
     return out
 
@@ -228,7 +243,8 @@ def read_record(file_obj):
         dc, qty, price = num(r[ix["DC NO"]]), num(r[ix["QTY"]]), num(r[ix["PRICE"]])
         if dc is None or not qty or qty <= 0 or price is None:
             continue
-        items.setdefault(int(dc), []).append({"code": str(r[ix["SE CODE"]] or "").strip(), "name": str(r[ix["ITEM"]] or "").strip(), "unit": str(r[ix["UNIT"]] or "PCS"),
+        code_, name_ = split_cost(r[ix["SE CODE"]], r[ix["ITEM"]])
+        items.setdefault(int(dc), []).append({"code": code_, "name": name_, "unit": str(r[ix["UNIT"]] or "PCS"),
                                               "qty": qty, "price": price, "tax": num(r[ix["TAX %"]]) if num(r[ix["TAX %"]]) is not None else 0.18,
                                               "person": str(r[ix["CONTACT PERSON"]] or "").strip() if "CONTACT PERSON" in ix else "",
                                               "phone": str(r[ix["PHONE"]] or "").strip() if "PHONE" in ix else ""})

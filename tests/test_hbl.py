@@ -810,3 +810,11 @@ def test_hbl_2025_2026_file_replaces_a_one_line_summary_but_not_one_with_a_payme
         assert q("SELECT COUNT(*) AS n FROM invoices WHERE number IN (1901, 1902, 1903) AND company_id = ?", (c,), one=True)["n"] == 3
     with app.app_context():
         _wipe_year(c)
+
+
+def test_item_lines_with_the_cost_code_glued_to_the_name_are_split():
+    from erp.hblconvert import split_cost
+    assert split_cost(None, "NOTES BINDING ROLL 30MM                      SS00001079") == ("SS00001079", "NOTES BINDING ROLL 30MM")
+    assert split_cost("", "BALL PEN BLUE se00000081") == ("SE00000081", "BALL PEN BLUE")
+    assert split_cost("SE00000081", "BALL PEN BLUE") == ("SE00000081", "BALL PEN BLUE")          # a real code is never touched
+    assert split_cost(None, "CLOTH BINDING TAPE 3") == ("", "CLOTH BINDING TAPE 3")
