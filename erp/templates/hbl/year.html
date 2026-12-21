@@ -4,14 +4,27 @@
 <div class="card" style="max-width:820px">
   <h3>Load the HBL 2025-2026 file</h3>
   <p class="muted">The checked Excel file with every summary, its bills and their items. A bill already in the ERP (same DC or invoice number) is <b>left exactly as it is</b>. A summary already made in the ERP is not touched. A one-line "HBL summary N" import is replaced by its real bills. Bills come in marked delivered, billed and <b>submitted</b> (on the real date); a summary HBL has paid gets <b>one bank payment</b> on the day HBL paid. A backup is taken before loading.</p>
-  {% if plan is none %}
+  {% if st and st.state == 'running' %}
+  <div class="card" style="background:#eff6ff;border-color:#bfdbfe"><b id="jstep">{{ st.step }}</b>
+    <p class="muted" style="margin:6px 0 0">This runs in the background. You can leave this page open; it refreshes when it is ready. A big file takes a few minutes.</p></div>
+  <script>(function(){const u={{ url_for('hbl.year_status', job=job)|tojson }};let n=0;const t=setInterval(()=>{fetch(u,{credentials:'same-origin'}).then(r=>r.json()).then(j=>{
+    if(j.step)document.getElementById('jstep').textContent=j.step;
+    if(j.state&&j.state!=='running'){clearInterval(t);location.reload()}}).catch(()=>{if(++n>30){clearInterval(t)}})},2500)})();</script>
+  {% elif st and st.state == 'error' %}
+  <div class="card" style="background:#fef2f2;border-color:#fecaca"><b>It stopped:</b> {{ st.message }}<p class="muted">Summaries already loaded stay loaded (each one is saved on its own). Check the file and try again, or send me this message.</p></div>
+  <p><a class="btn light" href="{{ url_for('hbl.year') }}">Back</a></p>
+  {% elif st and st.state == 'done' and st.message %}
+  <div class="card" style="background:#ecfdf5;border-color:#a7f3d0"><b>{{ st.message }}</b></div>
+  <p><a class="btn light" href="{{ url_for('hbl.year') }}">Back</a></p>
+  {% elif st and st.state == 'gone' %}<p class="muted">This check has expired.</p>
+  {% elif plan is none %}
   <form method="post" enctype="multipart/form-data">{{ csrf_field() }}<input type="hidden" name="step" value="preview">
     <label>HBL_2025_2026_summaries_bills_items.xlsx<input type="file" name="file" accept=".xlsx,.xlsm" required></label>
-    <button class="btn" onclick="this.textContent='Checking, please wait...'">Check first (nothing is changed yet)</button>
+    <button class="btn" onclick="this.textContent='Uploading...'">Check first (nothing is changed yet)</button>
   </form>
   {% endif %}
 </div>
-{% if plan is not none %}
+{% if plan is not none and st and st.state == 'done' and not st.message %}
 <form method="post">{{ csrf_field() }}<input type="hidden" name="step" value="apply"><input type="hidden" name="token" value="{{ token }}">
 <div class="card" style="margin-top:14px">
   <h3>What will happen</h3>

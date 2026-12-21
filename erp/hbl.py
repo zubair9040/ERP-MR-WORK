@@ -572,64 +572,120 @@ def newsums():
     return render_template("hbl/newsums.html", plan=pl, token=token, older=older)
 
 
+def _job_file(token, ext="json"):
+    import os
+    from flask import current_app
+    folder = os.path.join(current_app.config["DATA_DIR"], "imports")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, f"yearjob_{token}.{ext}" if ext == "json" else f"year_{token}.{ext}")
+
+
+def _job_set(path, **kw):
+    import json
+    import os
+    cur = {}
+    if os.path.exists(path):
+        try:
+            cur = json.load(open(path))
+        except ValueError:
+            cur = {}
+    cur.update(kw)
+    tmp = path + ".tmp"
+    json.dump(cur, open(tmp, "w"))
+    os.replace(tmp, path)
+
+
+def _year_worker(app, kind, job, token, company_id, cust_id, user_id):
+    """Runs the check or the load in the background, so the browser (and the NAS web server in front of it) is never kept waiting."""
+    import os
+    from . import hblconvert
+    with app.app_context():
+        jpath, xpath = _job_file(job), _job_file(token, "xlsx")
+        try:
+            sums, items, meta = hblconvert.read_year(xpath)
+            _job_set(jpath, step="Checking against the ERP...")
+            rows = hblconvert.plan_year(company_id, sums, items, meta)
+            if kind == "preview":
+                show = [{k: r[k] for k in ("sno", "date", "pos", "dcs", "skipped", "with_items", "net", "submitted", "paid_on", "paid", "problem", "status")} |
+                        {"stub": ({"number": r["stub"]["number"], "total": r["stub"]["total"]} if r["stub"] else None)} for r in rows]
+                tot = {}
+                for key in ("new", "stub", "exists", "skip"):
+                    part = [r for r in show if r["status"] == key]
+                    tot[key] = {"n": len(part), "bills": sum(r["dcs"] for r in part), "skipped": sum(r["skipped"] for r in part), "net": sum(r["net"] for r in part),
+                                "paid": sum(r["net"] for r in part if r["paid"] and not r["problem"]), "problems": sum(1 for r in part if r["problem"])}
+                _job_set(jpath, state="done", plan=show, tot=tot, left=meta.get("_left", []))
+                return
+            from .backup import make_backup
+            make_backup(app.config["DATABASE"], os.path.join(app.config["DATA_DIR"], "backups"))      # a failed backup stops the load
+            ns, made, notes, dc_max, inv_max = hblconvert.apply_year(
+                company_id, cust_id, rows, items, user=user_id,
+                progress=lambda n, t: _job_set(jpath, step=f"Loading... {n} of {t} summaries done", done=n, total=t))
+            key = _key("hbl_next_dc", {"id": company_id})
+            if dc_max and dc_max + 1 > int(settings().get(key) or 0):
+                set_setting(key, str(dc_max + 1))
+            if inv_max:
+                cur = q("SELECT next_invoice_number AS n FROM companies WHERE id = ?", (company_id,), one=True)["n"] or 1
+                x("UPDATE companies SET next_invoice_number = ? WHERE id = ?", (max(cur, inv_max + 1), company_id))
+            commit()
+            if os.path.exists(xpath):
+                os.remove(xpath)
+            _job_set(jpath, state="done", message=f"Loaded {ns} summaries ({made:,} bills with their items)." + (" " + " ".join(notes[:4]) if notes else ""))
+        except Exception as e:            # shown on the page; nothing half-done is hidden: a load commits summary by summary
+            _job_set(jpath, state="error", message=f"{type(e).__name__}: {e}")
+
+
 @bp.route("/year", methods=["GET", "POST"])
 def year():
-    """Admin only: load the checked HBL 2025-2026 workbook (summaries, bills, items, who paid and when). Preview first, then confirm."""
+    """Admin only: load the checked HBL 2025-2026 workbook (summaries, bills, items, who paid and when). Check first, then load; both run in the background."""
+    import json
     import os
     import secrets
+    import threading
     from flask import current_app
-    from . import hblconvert
     company = co() or abort(404)
     cust = customer() or None
     if not cust:
         flash("Choose the HBL head-office customer first (HBL setup).", "err")
         return redirect(url_for("hbl.index"))
-    folder = os.path.join(current_app.config["DATA_DIR"], "imports")
-    os.makedirs(folder, exist_ok=True)
-    pl, token, tot, left = None, "", {}, []
+    app = current_app._get_current_object()
+
+    def start(kind, token):
+        job = secrets.token_hex(8)
+        _job_set(_job_file(job), state="running", kind=kind, token=token, step="Reading the file...", started=now())
+        threading.Thread(target=_year_worker, args=(app, kind, job, token, company["id"], cust["id"], g.user["id"]), daemon=True).start()
+        return redirect(url_for("hbl.year", job=job))
     if request.method == "POST":
         if request.form.get("step") == "apply":
             token = "".join(ch for ch in request.form.get("token", "") if ch.isalnum())
-            path = os.path.join(folder, f"year_{token}.xlsx")
-            if not os.path.exists(path):
+            if not os.path.exists(_job_file(token, "xlsx")):
                 flash("That upload has expired. Please upload the file again.", "err")
                 return redirect(url_for("hbl.year"))
-            from .backup import make_backup
-            make_backup(current_app.config["DATABASE"], os.path.join(current_app.config["DATA_DIR"], "backups"))     # a failed backup stops the load
-            try:
-                sums, items, meta = hblconvert.read_year(path)
-                rows = hblconvert.plan_year(company["id"], sums, items, meta)
-                ns, made, notes, dc_max, inv_max = hblconvert.apply_year(company["id"], cust["id"], rows, items)
-            finally:
-                os.remove(path)
-            if dc_max and dc_max + 1 > int(settings().get(_key("hbl_next_dc")) or 0):
-                set_setting(_key("hbl_next_dc"), str(dc_max + 1))
-            if inv_max:
-                cur = q("SELECT next_invoice_number AS n FROM companies WHERE id = ?", (company["id"],), one=True)["n"] or 1
-                x("UPDATE companies SET next_invoice_number = ? WHERE id = ?", (max(cur, inv_max + 1), company["id"]))
-            commit()
-            flash(f"Loaded {ns} summaries ({made:,} bills with their items)." + (" " + " ".join(notes[:4]) if notes else ""), "ok")
-            return redirect(url_for("hbl.year"))
+            return start("apply", token)
         f = request.files.get("file")
         if not f or not f.filename.lower().endswith((".xlsx", ".xlsm")):
             flash("Choose the HBL 2025-2026 .xlsx file.", "err")
             return redirect(url_for("hbl.year"))
         token = secrets.token_hex(8)
-        path = os.path.join(folder, f"year_{token}.xlsx")
-        f.save(path)
-        try:
-            sums, items, meta = hblconvert.read_year(path)
-            pl = hblconvert.plan_year(company["id"], sums, items, meta)
-            left = meta.get("_left", [])
-        except (ValueError, KeyError) as e:
-            os.remove(path)
-            flash(str(e) if isinstance(e, ValueError) else "This is not the checked HBL 2025-2026 file.", "err")
-            return redirect(url_for("hbl.year"))
-        for key in ("new", "stub", "exists", "skip"):
-            part = [r for r in pl if r["status"] == key]
-            tot[key] = {"n": len(part), "bills": sum(r["dcs"] for r in part), "skipped": sum(r["skipped"] for r in part), "net": sum(r["net"] for r in part),
-                        "paid": sum(r["net"] for r in part if r["paid"] and not r["problem"]), "problems": sum(1 for r in part if r["problem"])}
-    return render_template("hbl/year.html", plan=pl, token=token, tot=tot, left=left)
+        f.save(_job_file(token, "xlsx"))
+        return start("preview", token)
+    job = "".join(ch for ch in request.args.get("job", "") if ch.isalnum())
+    st = None
+    if job and os.path.exists(_job_file(job)):
+        st = json.load(open(_job_file(job)))
+    return render_template("hbl/year.html", job=job, st=st, plan=(st or {}).get("plan"), token=(st or {}).get("token", ""), tot=(st or {}).get("tot", {}),
+                           left=(st or {}).get("left", []))
+
+
+@bp.route("/year/status/<job>")
+def year_status(job):
+    import json
+    import os
+    job = "".join(ch for ch in job if ch.isalnum())
+    path = _job_file(job)
+    if not os.path.exists(path):
+        return {"state": "gone"}
+    st = json.load(open(path))
+    return {k: st.get(k) for k in ("state", "step", "message", "done", "total")}
 
 
 @bp.route("/openbills", methods=["GET", "POST"])

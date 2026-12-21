@@ -500,15 +500,14 @@ def plan_year(cid, sums, items, meta):
     return rows
 
 
-def apply_year(cid, cust, rows, items):
+def apply_year(cid, cust, rows, items, user=None, progress=None):
     """Loads the planned rows: every new bill with its items under its summary, marked delivered / billed / submitted (on the real date); a paid summary
     gets one bank payment on the day HBL paid. A one-line import of the same summary is removed first. Returns (summaries, invoices, notes, highest dc, highest invoice no)."""
-    user = g.user["id"]
+    user = user or g.user["id"]
     rep = q("SELECT rep_id FROM customers WHERE id = ?", (cust,), one=True)["rep_id"]
     ns, made, notes, dc_max, inv_max = 0, 0, [], 0, 0
-    for row in rows:
-        if row["status"] not in ("new", "stub") or row["problem"] or not row["bills"]:
-            continue
+    todo = [r for r in rows if r["status"] in ("new", "stub") and not r["problem"] and r["bills"]]
+    for row in todo:
         if row["stub"]:
             x("DELETE FROM invoice_lines WHERE invoice_id = ?", (row["stub"]["id"],))
             x("DELETE FROM invoices WHERE id = ?", (row["stub"]["id"],))
@@ -535,5 +534,8 @@ def apply_year(cid, cust, rows, items):
             for iid, total in new_ids:
                 x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?,?,?)", (pid, iid, total))
         ns += 1
+        commit()                          # one summary at a time: the others keep working and a stop half way loses nothing already loaded
+        if progress:
+            progress(ns, len(todo))
     commit()
     return ns, made, notes, dc_max, inv_max

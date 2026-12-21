@@ -724,6 +724,27 @@ def _year_xlsx(with_stub_summary=False):
     return buf
 
 
+def _year_post(admin, t, step, file=None, token=""):
+    """Starts the background check / load and waits for it; returns the finished page."""
+    import re
+    import time
+    data = {"_csrf": t, "step": step}
+    if file is not None:
+        data["file"] = (file, "y.xlsx")
+    if token:
+        data["token"] = token
+    r = admin.post("/hbl/year", data=data, content_type="multipart/form-data")
+    assert r.status_code == 302
+    job = re.search(r"job=(\w+)", r.headers["Location"]).group(1)
+    for _ in range(200):
+        st = admin.get(f"/hbl/year/status/{job}").get_json()
+        if st["state"] != "running":
+            break
+        time.sleep(0.1)
+    assert st["state"] == "done", st
+    return admin.get(f"/hbl/year?job={job}").text
+
+
 def _wipe_year(c):
     """Removes everything the year-file tests make (the test app is shared, so leave nothing behind)."""
     ids = [r["id"] for r in q("SELECT id FROM invoices WHERE company_id = ? AND number IN (1901, 1902, 1903, 5903)", (c,))]
@@ -745,13 +766,12 @@ def test_hbl_2025_2026_file_loads_summaries_bills_items_and_payments_and_leaves_
     with app.app_context():
         c = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
         _wipe_year(c)
-    r = admin.post("/hbl/year", data={"_csrf": t, "step": "preview", "file": (_year_xlsx(), "y.xlsx")}, content_type="multipart/form-data")
-    assert "What will happen" in r.text and "7101" in r.text and "7102" in r.text
-    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
+    page = _year_post(admin, t, "preview", _year_xlsx())
+    assert "What will happen" in page and "7101" in page and "7102" in page
+    token = re.search(r'name="token" value="([^"]+)"', page).group(1)
     with app.app_context():
         assert not q("SELECT 1 FROM invoices WHERE number = 1901 AND company_id = ?", (c,), one=True)        # the preview writes nothing
-    r = admin.post("/hbl/year", data={"_csrf": t, "step": "apply", "token": token}, follow_redirects=True)
-    assert "Loaded 2 summaries" in r.text
+    assert "Loaded 2 summaries" in _year_post(admin, t, "apply", token=token)
     with app.app_context():
         a = q("SELECT * FROM invoices WHERE number = 1901 AND company_id = ?", (c,), one=True)
         b = q("SELECT * FROM invoices WHERE number = 1902 AND company_id = ?", (c,), one=True)
@@ -762,8 +782,8 @@ def test_hbl_2025_2026_file_loads_summaries_bills_items_and_payments_and_leaves_
         assert pay and pay["amount"] == 177000 and pay["date"] == "2026-03-20" and pay["method"] == "Bank"
         assert not q("SELECT 1 FROM payment_allocations WHERE invoice_id = ?", (b["id"],), one=True)          # the unpaid summary stays unpaid
         assert q("SELECT COUNT(*) AS n FROM bill_summary_invoices bsi JOIN bill_summaries s ON s.id = bsi.summary_id WHERE s.number = 7101 AND s.company_id = ?", (c,), one=True)["n"] == 1
-    again = admin.post("/hbl/year", data={"_csrf": t, "step": "preview", "file": (_year_xlsx(), "y.xlsx")}, content_type="multipart/form-data")
-    assert "Already in the ERP" in again.text and "Load them now" not in again.text          # nothing is loaded twice
+    again = _year_post(admin, t, "preview", _year_xlsx())
+    assert "Already in the ERP" in again and "Load them now" not in again          # nothing is loaded twice
     with app.app_context():
         _wipe_year(c)
 
@@ -780,10 +800,10 @@ def test_hbl_2025_2026_file_replaces_a_one_line_summary_but_not_one_with_a_payme
                    VALUES (5903, '2026-04-02', '2026-04-02', ?, 35400, 'Imported (balance brought forward)', ?, '')""", (cust, c))
         x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', 'HBL summary 7103, PO 48466-7003, 1 bills', NULL, 35400, 35400, 'item', 1)", (sid,))
         commit()
-    r = admin.post("/hbl/year", data={"_csrf": t, "step": "preview", "file": (_year_xlsx(True), "y.xlsx")}, content_type="multipart/form-data")
-    assert "Replaces the one-line import 5903" in r.text
-    token = re.search(r'name="token" value="([^"]+)"', r.text).group(1)
-    admin.post("/hbl/year", data={"_csrf": t, "step": "apply", "token": token}, follow_redirects=True)
+    page = _year_post(admin, t, "preview", _year_xlsx(True))
+    assert "Replaces the one-line import 5903" in page
+    token = re.search(r'name="token" value="([^"]+)"', page).group(1)
+    _year_post(admin, t, "apply", token=token)
     with app.app_context():
         assert not q("SELECT 1 FROM invoices WHERE number = 5903 AND company_id = ?", (c,), one=True)          # the one-line invoice is gone
         assert q("SELECT total FROM invoices WHERE number = 1903 AND company_id = ?", (c,), one=True)["total"] == 35400
