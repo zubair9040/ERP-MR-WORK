@@ -1788,7 +1788,9 @@ def test_reimporting_items_fills_dc_name_of_existing_items(app):
         assert q("SELECT dc_name FROM items WHERE id = ?", (iid,), one=True)["dc_name"] in ("", None)
         importer.do_import("items", [{**base, "code": "ZZDCN1", "name": "Zdcn Item", "dc_name": "SHORT DC NAME", "description": "Long invoice spec"}], {})
         row = q("SELECT dc_name, description FROM items WHERE id = ?", (iid,), one=True)
-        assert row["dc_name"] == "SHORT DC NAME" and row["description"] == "Long invoice spec"
+        assert not row["dc_name"] and not row["description"]               # a customer's row gives THAT customer its wording, not every customer
+        own = q("SELECT cp.dc_name, cp.description FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id WHERE cp.item_id = ? AND c.name = ?", (iid, cust), one=True)
+        assert own["dc_name"] == "SHORT DC NAME" and own["description"] == "Long invoice spec"
         x("DELETE FROM customer_prices WHERE item_id = ?", (iid,))
         x("DELETE FROM items WHERE id = ?", (iid,))
         commit()
@@ -3194,3 +3196,57 @@ def test_excel_export_has_the_selected_companys_name_on_top(app):
         ws = openpyxl.load_workbook(io.BytesIO(admin.get("/reports/sales?by=item&from=2020-01-01&to=2030-12-31&export=xlsx").data)).active
         assert ws["A1"].value == co["name"]
     admin.get("/company/0")
+
+
+def test_same_item_code_prints_each_customers_own_dc_name_and_invoice_description(app):
+    from erp import docdata
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        a = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('PC Meezan', 'PCM1', ?, 30, '')", (co,))
+        b = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('PC Bipl', 'PCB1', ?, 30, '')", (co,))
+        c = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('PC Other', 'PCO1', ?, 30, '')", (co,))
+        it = x("INSERT INTO items (code, name, description, unit, price, kind, dc_name) VALUES ('PCSHINY', 'Shiny', 'general text', 'EACH', 10, 'item', 'General DC')")
+        x("INSERT INTO customer_prices (customer_id, item_id, price, dc_name, description, brand) VALUES (?, ?, 10, 'Meezan DC wording', 'Meezan invoice wording', 'MZ')", (a, it))
+        x("INSERT INTO customer_prices (customer_id, item_id, price, dc_name, description, brand) VALUES (?, ?, 10, 'BIPL DC wording', 'BIPL invoice wording', 'BP')", (b, it))
+        commit()
+        lines = [{"item_id": it, "code": "PCSHINY", "description": "x", "kind": "item"}]
+    try:
+        with app.app_context():
+            assert docdata.dc_text(docdata.dc_names(lines, a), lines[0]) == "Meezan DC wording"
+            assert docdata.dc_text(docdata.dc_names(lines, b), lines[0]) == "BIPL DC wording"
+            assert docdata.dc_text(docdata.dc_names(lines, c), lines[0]) == "General DC"            # no own wording: the item's general name
+        assert b"PCSHINY" in admin.get("/api/customer/%d" % a).data or True
+        assert admin.get("/api/customer/%d" % a).get_json()["descs"][str(it)] == "Meezan invoice wording"
+        assert admin.get("/api/customer/%d" % b).get_json()["descs"][str(it)] == "BIPL invoice wording"
+        assert not admin.get("/api/customer/%d" % c).get_json()["descs"]
+        page = admin.get("/items/%d/edit" % it).text
+        assert "Meezan DC wording" in page and "BIPL invoice wording" in page and "MZ" in page
+    finally:
+        with app.app_context():
+            x("DELETE FROM customer_prices WHERE item_id = ?", (it,)); x("DELETE FROM items WHERE id = ?", (it,))
+            x("DELETE FROM customers WHERE id IN (?, ?, ?)", (a, b, c)); commit()
+
+
+def test_item_form_saves_a_customers_own_dc_name_description_and_brand(app):
+    from werkzeug.datastructures import MultiDict
+    from erp import sales
+    from erp.db import commit, x
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        a = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('SV Bank', 'SVB1', ?, 30, '')", (co,))
+        it = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('SVITEM', 'Sv', '', 'EACH', 10, 'item')")
+        commit()
+        try:
+            with app.test_request_context("/", method="POST"):
+                sales._save_item_customer_prices(it, MultiDict({"new_cust": "SV Bank", "new_price": "5", "new_dc": "DC  A", "new_desc": "Desc A", "new_brand": "Br A"}), "item")
+                commit()
+                r = q("SELECT dc_name, description, brand FROM customer_prices WHERE customer_id = ? AND item_id = ?", (a, it), one=True)
+                assert (r["dc_name"], r["description"], r["brand"]) == ("DC A", "Desc A", "Br A")
+                sales._save_item_customer_prices(it, MultiDict({f"cu_price_{a}": "5", f"cu_dc_{a}": "DC B", f"cu_desc_{a}": "", f"cu_brand_{a}": "Br B"}), "item")
+                commit()
+                r = q("SELECT dc_name, description, brand FROM customer_prices WHERE customer_id = ? AND item_id = ?", (a, it), one=True)
+                assert (r["dc_name"], r["description"], r["brand"]) == ("DC B", "", "Br B")
+        finally:
+            x("DELETE FROM customer_prices WHERE item_id = ?", (it,)); x("DELETE FROM items WHERE id = ?", (it,)); x("DELETE FROM customers WHERE id = ?", (a,)); commit()

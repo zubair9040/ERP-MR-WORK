@@ -41,12 +41,16 @@
     </div>
   </div>
   {% if it %}<div class="step for-item"><h4>Customers' own prices <span class="muted" style="font-weight:400">(a customer's price is used on that customer's invoices only)</span></h4>
-      <table style="margin-top:6px"><tr><th>Customer</th><th>Cost code</th><th class="n">Price</th><th>Remove</th></tr>
+      <table style="margin-top:6px"><tr><th>Customer</th><th>Cost code</th><th>Name on this customer's DC</th><th>Description on this customer's invoice</th><th>Brand (record only)</th><th class="n">Price</th><th>Remove</th></tr>
       {% for r in cust_prices %}<tr><td>{{ r.name }}</td><td><input name="cu_cost_{{ r.customer_id }}" value="{{ r.cost_code }}" style="text-transform:uppercase;width:150px"></td>
+        <td><input name="cu_dc_{{ r.customer_id }}" value="{{ r.dc_name }}" placeholder="same as the item" style="min-width:170px"></td>
+        <td><input name="cu_desc_{{ r.customer_id }}" value="{{ r.description }}" placeholder="same as the item" style="min-width:170px"></td>
+        <td><input name="cu_brand_{{ r.customer_id }}" value="{{ r.brand }}" placeholder="same as the item" style="min-width:130px"></td>
         <td><input name="cu_price_{{ r.customer_id }}" value="{{ r.price|rate_plain }}" inputmode="decimal" style="width:120px;text-align:right"></td>
         <td><input type="checkbox" name="cu_del_{{ r.customer_id }}" style="width:auto"></td></tr>
-      {% else %}<tr><td colspan="4" class="muted">No customer has an own price for this item yet.</td></tr>{% endfor %}
+      {% else %}<tr><td colspan="7" class="muted">No customer has an own price for this item yet.</td></tr>{% endfor %}
       <tr><td><input name="new_cust" list="custlist" placeholder="Add a customer: type its name" style="min-width:220px"></td><td><input name="new_cost" placeholder="Cost code" style="text-transform:uppercase;width:150px"></td>
+        <td><input name="new_dc" placeholder="Name on DC" style="min-width:170px"></td><td><input name="new_desc" placeholder="Description" style="min-width:170px"></td><td><input name="new_brand" placeholder="Brand" style="min-width:130px"></td>
         <td><input name="new_price" inputmode="decimal" placeholder="Price" style="width:120px;text-align:right"></td><td></td></tr></table>
       <datalist id="custlist">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist></div>{% endif %}
   <div class="step"><details {{ 'open' if it }}><summary>More options (optional): price per company, warehouse</summary>

@@ -417,7 +417,7 @@ def delivery_challan(path, s, inv, lines, customer, images=None):
     rows = [["#", "Description", "Qty", "U/M", "CTN qty"]]
     total_qty, n = 0.0, 0
     from .docdata import dc_names, dc_text
-    dcn = dc_names(lines)
+    dcn = dc_names(lines, customer["id"] if "id" in customer.keys() else None)
     for l in lines:
         if l["kind"] not in ("item", None) or not (l["code"] or l["description"]):
             continue

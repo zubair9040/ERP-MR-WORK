@@ -415,7 +415,8 @@ def customer_api(cid):
     if last:
         pcts = [r["percent"] for r in q("SELECT percent FROM invoice_lines WHERE invoice_id = ? AND percent IS NOT NULL ORDER BY sort", (last["id"],))]
         last_discount = {"number": last["number"], "date": nice_date(last["date"]), "percents": pcts}
-    return jsonify(own_items=[r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ?", (cid,))], prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
+    descs = {str(r["item_id"]): r["description"] for r in q("SELECT item_id, description FROM customer_prices WHERE customer_id = ? AND TRIM(COALESCE(description, '')) != ''", (cid,))}
+    return jsonify(own_items=[r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ?", (cid,))], descs=descs, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
                              "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"]), "hide": hidden_fields(co)} if co else None),
                    id=c["id"], name=c["name"], payment_mode=c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
@@ -688,9 +689,11 @@ def item_form(item_id=None):
             dup_co = q("SELECT company_id FROM items WHERE id = ?", (dup["id"],), one=True)["company_id"]
             if dup_co is not None and dup_co != _item_company(f):
                 x("UPDATE items SET company_id = NULL WHERE id = ?", (dup["id"],))
-            x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code) VALUES (?,?,?,?,?)
-                 ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, cost_code = excluded.cost_code, updated_at = excluded.updated_at""",
-              (cust["id"], dup["id"], vals[4], now(), (f.get("hbl_code") or "").strip().upper()))
+            x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand) VALUES (?,?,?,?,?,?,?,?)
+                 ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, cost_code = excluded.cost_code, dc_name = excluded.dc_name,
+                   description = excluded.description, brand = excluded.brand, updated_at = excluded.updated_at""",
+              (cust["id"], dup["id"], vals[4], now(), (f.get("hbl_code") or "").strip().upper(), " ".join((f.get("dc_name") or "").split()),
+               (f.get("description") or "").strip(), (f.get("brand") or "").strip()))
             commit()
             flash(f"Item code {vals[0]} already existed, so it was kept and {cust['name']} now has its own price for it. Other customers are not changed.", "ok")
             return redirect(url_for("sales.items"))
@@ -710,8 +713,9 @@ def item_form(item_id=None):
             new_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, active, reorder_level,
                  opening_cost, barcode, location, pcs_per_ctn, grp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals[:4] + (0 if cust_only else vals[4],) + vals[5:])
             if cust_only:                                  # the typed price + cost code belong to this customer only
-                x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code) VALUES (?,?,?,?,?)""",
-                  (cust["id"], new_id, vals[4], now(), (f.get("hbl_code") or "").strip().upper()))
+                x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand) VALUES (?,?,?,?,?,?,?,?)""",
+                  (cust["id"], new_id, vals[4], now(), (f.get("hbl_code") or "").strip().upper(), " ".join((f.get("dc_name") or "").split()),
+                   (f.get("description") or "").strip(), (f.get("brand") or "").strip()))
             x("UPDATE items SET hbl_code = ?, category = ?, brand = ? WHERE id = ?", ("" if cust_only else f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "",
                                                                                    f.get("brand", "").strip(), new_id))
             x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (_item_company(f), f.get("dc_name", "").strip(), new_id))
@@ -752,8 +756,9 @@ def _save_item_customer_prices(item_id, f, kind):
             rate = to_rate(raw) if raw else 0
         except ValueError:
             continue
-        x("UPDATE customer_prices SET price = ?, cost_code = ?, updated_at = ? WHERE customer_id = ? AND item_id = ?",
-          (rate, (f.get(f"cu_cost_{cid}") or "").strip().upper(), now(), cid, item_id))
+        x("UPDATE customer_prices SET price = ?, cost_code = ?, dc_name = ?, description = ?, brand = ?, updated_at = ? WHERE customer_id = ? AND item_id = ?",
+          (rate, (f.get(f"cu_cost_{cid}") or "").strip().upper(), " ".join((f.get(f"cu_dc_{cid}") or "").split()), (f.get(f"cu_desc_{cid}") or "").strip(),
+           (f.get(f"cu_brand_{cid}") or "").strip(), now(), cid, item_id))
     name = " ".join((f.get("new_cust") or "").split())
     if name:
         cu = q("SELECT id FROM customers WHERE LOWER(TRIM(name)) = LOWER(?) ORDER BY active DESC LIMIT 1", (name,), one=True)
@@ -764,13 +769,16 @@ def _save_item_customer_prices(item_id, f, kind):
             rate = to_rate(f.get("new_price")) if (f.get("new_price") or "").strip() else 0
         except ValueError:
             rate = 0
-        x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code) VALUES (?,?,?,?,?)
-             ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, cost_code = excluded.cost_code, updated_at = excluded.updated_at""",
-          (cu["id"], item_id, rate, now(), (f.get("new_cost") or "").strip().upper()))
+        x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand) VALUES (?,?,?,?,?,?,?,?)
+             ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, cost_code = excluded.cost_code, dc_name = excluded.dc_name,
+               description = excluded.description, brand = excluded.brand, updated_at = excluded.updated_at""",
+          (cu["id"], item_id, rate, now(), (f.get("new_cost") or "").strip().upper(), " ".join((f.get("new_dc") or "").split()), (f.get("new_desc") or "").strip(),
+           (f.get("new_brand") or "").strip()))
 
 
 def _item_form_extra(item_id):
-    rows = q("""SELECT cp.customer_id, cp.price, COALESCE(cp.cost_code, '') AS cost_code, c.name FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
+    rows = q("""SELECT cp.customer_id, cp.price, COALESCE(cp.cost_code, '') AS cost_code, COALESCE(cp.dc_name, '') AS dc_name,
+                COALESCE(cp.description, '') AS description, COALESCE(cp.brand, '') AS brand, c.name FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
                 WHERE cp.item_id = ? ORDER BY c.name COLLATE NOCASE""", (item_id,)) if item_id else []
     return {"cust_prices": rows, "cust_names": [r["name"] for r in q("SELECT name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE LIMIT 2000")]}
 

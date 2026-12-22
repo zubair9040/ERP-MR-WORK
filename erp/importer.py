@@ -679,12 +679,17 @@ def do_import(kind, rows, opts):
                     if r.get("dc_name"):
                         x("UPDATE items SET dc_name = ? WHERE id = ?", (r["dc_name"], item_id))
                 else:
-                    _fill_item(item_id, r, bool(opts.get("update")), shared=False)
-                if r["price"] or r.get("cost_code"):
-                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code) VALUES (?,?,?,?,?)
+                    # the DC name / description / brand of a customer's row belong to THAT customer (another bank can have other wording for the same code)
+                    _fill_item(item_id, {k: v for k, v in r.items() if k not in ("dc_name", "description", "brand")}, bool(opts.get("update")), shared=False)
+                own = (" ".join((r.get("dc_name") or "").split()), (r.get("description") or "").strip(), (r.get("brand") or "").strip())
+                if r["price"] or r.get("cost_code") or any(own):
+                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand) VALUES (?,?,?,?,?,?,?,?)
                          ON CONFLICT(customer_id, item_id) DO UPDATE SET price = CASE WHEN excluded.price != 0 THEN excluded.price ELSE customer_prices.price END,
-                           updated_at = excluded.updated_at, cost_code = CASE WHEN excluded.cost_code != '' THEN excluded.cost_code ELSE customer_prices.cost_code END""",
-                      (cu["id"], item_id, r["price"] or 0, now(), r.get("cost_code") or ""))
+                           updated_at = excluded.updated_at, cost_code = CASE WHEN excluded.cost_code != '' THEN excluded.cost_code ELSE customer_prices.cost_code END,
+                           dc_name = CASE WHEN excluded.dc_name != '' THEN excluded.dc_name ELSE customer_prices.dc_name END,
+                           description = CASE WHEN excluded.description != '' THEN excluded.description ELSE customer_prices.description END,
+                           brand = CASE WHEN excluded.brand != '' THEN excluded.brand ELSE customer_prices.brand END""",
+                      (cu["id"], item_id, r["price"] or 0, now(), r.get("cost_code") or "", *own))
                     stats["updated"] += 1 if existing else 0
                 continue
             if r["kind"] == "subtotal" and q("SELECT 1 FROM items WHERE kind = 'subtotal'"):

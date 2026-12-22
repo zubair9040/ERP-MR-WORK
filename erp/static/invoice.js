@@ -3,7 +3,7 @@
   const grid = JSON.parse(document.getElementById('griddata').textContent);
   const inv = JSON.parse(document.getElementById('invdata').textContent);
   const byCode = {};
-  let ownItems = null, custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
+  let ownItems = null, custDescs = {}, custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
   const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();      // stray double / trailing spaces in an item code never stop it matching
   items.forEach(i => { byCode[norm(i.code)] = i; });
   const body = document.querySelector('#grid tbody');
@@ -69,7 +69,7 @@
     code.classList.toggle('bad', !it && !!code.value);
     code.title = (!it && code.value) ? 'No item with this code: the line keeps the text you typed' : '';
     if (it) {
-      tr.querySelector('[name=description]').value = it.desc;
+      tr.querySelector('[name=description]').value = custDescs[it.id] || it.desc;       // this customer's own wording first
       const p = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price;
       tr.querySelector('[name=price]').value = p;
       if (it.unit && !tr.querySelector('[name=unit]').value) tr.querySelector('[name=unit]').value = it.unit;
@@ -249,7 +249,7 @@
   function loadCustomer() {
     if (!cust.value) return;
     fetch('/api/customer/' + cust.value + (inv.id ? '?exclude_invoice=' + inv.id : '')).then(r => r.json()).then(c => {
-      ownItems = (c.price_mode === 'customer' && c.own_items && c.own_items.length) ? new Set(c.own_items) : null; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
+      ownItems = (c.price_mode === 'customer' && c.own_items && c.own_items.length) ? new Set(c.own_items) : null; custDescs = c.descs || {}; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
       setText('s_name', c.name);
       showLastDiscount(c.last_discount);
       setText('s_bal', fmt(num(c.balance)));

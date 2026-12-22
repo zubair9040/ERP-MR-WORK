@@ -79,10 +79,13 @@ def _code(l):
         return ""
 
 
-def dc_names(lines):
-    """{item id: the name to print on the delivery challan} for the items that have one (blank = the invoice description is printed)."""
+def dc_names(lines, customer_id=None):
+    """{item id: the name to print on the delivery challan} for the items that have one (blank = the invoice description is printed).
+    The customer's own name for the item (Items > Customers' own prices) comes first, under the key "CP:<item id>"."""
     out = {}
     ids = sorted({l["item_id"] for l in lines if _iid(l)})
+    if ids and customer_id:
+        out.update({"CP:%s" % r["item_id"]: r["dc_name"] for r in q(f"SELECT item_id, dc_name FROM customer_prices WHERE customer_id = ? AND TRIM(COALESCE(dc_name, '')) != '' AND item_id IN ({','.join('?' * len(ids))})", [customer_id] + ids)})
     if ids:
         out.update({r["id"]: r["dc_name"] for r in q(f"SELECT id, dc_name FROM items WHERE id IN ({','.join('?' * len(ids))}) AND dc_name != ''", ids)})
     codes = sorted({" ".join((_code(l)).upper().split()) for l in lines if _code(l).strip()})      # items deleted and imported again get new ids: the code still finds them
@@ -96,7 +99,7 @@ def dc_names(lines):
 
 def dc_text(dcn, l):
     """The name printed on the delivery challan for one invoice line: the item's DC name (by item, else by item code), else the invoice text."""
-    return dcn.get(_iid(l)) or dcn.get("C:" + " ".join(_code(l).upper().split())) or (l["description"] if "description" in (l.keys() if hasattr(l, "keys") else l) else "") or ""
+    return dcn.get("CP:%s" % _iid(l)) or dcn.get(_iid(l)) or dcn.get("C:" + " ".join(_code(l).upper().split())) or (l["description"] if "description" in (l.keys() if hasattr(l, "keys") else l) else "") or ""
 
 
 def _get(row, key):
@@ -194,7 +197,7 @@ def invoice_data(s, inv, lines, customer, rep, open_amt, images, doc="invoice"):
         if not f.get("branch_code") and b and b["code"] and (doc == "dc" or s.get("company_gst") == "1"):
             f["branch_code"] = b["code"]
     items, n, qty_total = [], 0, 0.0
-    dcn = dc_names(lines) if doc == "dc" else {}
+    dcn = dc_names(lines, customer["id"] if customer is not None and "id" in customer.keys() else None) if doc == "dc" else {}
     for l in lines:
         if doc == "dc" and (l["kind"] not in ("item", None) or not (l["code"] or l["description"])):
             continue
