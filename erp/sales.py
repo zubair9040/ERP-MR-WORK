@@ -1621,7 +1621,7 @@ def invoice_import_lines():
     return jsonify(rows=out, unknown=unknown[:20])
 
 
-ITEM_SHEET_HEAD = ["Item code", "Item", "DC name (printed on the DC)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive"]
+ITEM_SHEET_HEAD = ["Item code", "Item", "DC name (printed on the DC)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive", "Description (printed on invoices)"]
 
 
 def _items_workbook(rows, cust_rows):
@@ -1641,17 +1641,19 @@ def _items_workbook(rows, cust_rows):
     for c in ws[2]:
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
 
-    def line(it, cust, price, cost=None):
-        return [it["code"], it["name"], (it["dc_name"] if "dc_name" in it.keys() else "") or "", it["brand"] or "", (it["hbl_code"] if cost is None else cost) or "", it["category"] or "", it["grp"] or "", it["unit"] or "", cust,
-                round((price or 0) / 100, 4)]
+    def line(it, cust, price, cost=None, own=None):
+        """own = the customer's own (DC name, description, brand): a customer's row carries ONLY its own wording (blank = it uses the item's), so loading it again never copies the item's wording onto the customer."""
+        dc, desc, brand = own if own is not None else ((it["dc_name"] if "dc_name" in it.keys() else "") or "", it["description"] or "", it["brand"] or "")
+        return [it["code"], it["name"], dc, brand, (it["hbl_code"] if cost is None else cost) or "", it["category"] or "", it["grp"] or "", it["unit"] or "", cust,
+                round((price or 0) / 100, 4), desc]
     for it in rows:
         ws.append(line(it, "", it["price"]))
-    for it, cust, price, *cost in cust_rows:                 # a customer's own row carries THAT customer's cost code
-        ws.append(line(it, cust, price, cost[0] if cost else None))
-    for col, w in zip("ABCDEFGHIJ", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20)):
+    for it, cust, price, *more in cust_rows:                 # a customer's own row carries THAT customer's cost code and wording
+        ws.append(line(it, cust, price, more[0] if more else None, more[1] if len(more) > 1 else ("", "", "")))
+    for col, w in zip("ABCDEFGHIJK", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20, 40)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A3"
-    ws.auto_filter.ref = f"A2:J{ws.max_row}"
+    ws.auto_filter.ref = f"A2:K{ws.max_row}"
     note = wb.create_sheet("How to use")
     for t in ("One row per item and price. A row with the Customer cell EMPTY is the item's normal price. A row with a customer name is THAT customer's own price for the item.",
               "The same item can appear many times, once for every customer who has a different price. When you choose a customer on an invoice only that customer's price is used.",
@@ -1696,7 +1698,7 @@ def items_export():
     want = ticked_items | {i_ for _, i_ in ticked_cp}
     rows = [r for r in q("SELECT * FROM items WHERE kind IN ('item', 'service') AND active = 1 ORDER BY code") if request.method == "GET" or r["id"] in want]
     by_id = {r["id"]: r for r in rows}
-    cust = [(by_id[r["item_id"]], r["cname"], r["price"], r["cost"] or "") for r in q(f"""SELECT cp.item_id, cp.customer_id, cp.price, cp.cost_code AS cost, c.name AS cname FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
+    cust = [(by_id[r["item_id"]], r["cname"], r["price"], r["cost"] or "", (r["dcn"] or "", r["descr"] or "", r["brand"] or "")) for r in q(f"""SELECT cp.item_id, cp.customer_id, cp.price, cp.cost_code AS cost, cp.dc_name AS dcn, cp.description AS descr, cp.brand AS brand, c.name AS cname FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
                                                                           WHERE 1 = 1 {cw} ORDER BY c.name COLLATE NOCASE""", ca)
             if r["item_id"] in by_id and (request.method == "GET" or r["item_id"] in ticked_items or (r["customer_id"], r["item_id"]) in ticked_cp)]
     if request.method == "POST":
