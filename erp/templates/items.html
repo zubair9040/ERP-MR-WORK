@@ -9,18 +9,25 @@
   <a class="btn light" href="{{ url_for('sales.items_export') }}" title="All items in one Excel sheet: change prices, names, categories in bulk, then load it back with Import and tick Update">{{ icon('excel', 16) }} Export all items to edit in Excel</a>
   <span class="muted" style="font-size:12.5px">To change many items: export, edit in Excel, then Import again and tick <b>Update records that already exist</b>. Price column: <b>Rates GST exclusive</b> (the 18% GST is added on the bill).</span></div>{% endif %}
 <div class="card">
-<form class="filters"><label class="grow-s">Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Code, name, description, brand or cost code"></label>
-  <label>Customer<input name="customer" value="{{ cust_txt }}" list="custnames" placeholder="Type a customer name" style="width:210px"></label>
-  <datalist id="custnames">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist>
+<style>
+  .bank-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+  .bank-tabs a{padding:9px 14px;border:1px solid var(--line,#cbd5e1);border-radius:9px;font-weight:650;font-size:14px;text-decoration:none;color:inherit;white-space:nowrap}
+  .bank-tabs a span{opacity:.7;font-weight:500}.bank-tabs a.on{background:#2563eb;border-color:#2563eb;color:#fff}
+  .cat-pill{white-space:nowrap}
+</style>
+<div class="bank-tabs">
+  <a href="{{ url_for('sales.items', view='own', **keep) }}" class="{{ 'on' if not general and not cust_id and not cust_txt }}">All banks <span>{{ n_all }}</span></a>
+  {% for c_ in tabs %}<a href="{{ url_for('sales.items', cust=c_.id, **keep) }}" class="{{ 'on' if cust_id == c_.id }}">{{ c_.name }} <span>{{ c_.n }}</span></a>{% endfor %}
+  {% if n_general or general %}<a href="{{ url_for('sales.items', view='general', **keep) }}" class="{{ 'on' if general }}" title="{{ 'The price list of ' ~ fixed|map(attribute='name')|join(', ') ~ ', and items that no customer has' if fixed else 'Items that no customer has' }}">{{ 'Normal price list' if fixed else 'Items without a customer' }} <span>{{ n_general }}</span></a>{% endif %}</div>
+<form class="filters" id="itemfilter">{% if general %}<input type="hidden" name="view" value="general">{% endif %}<label class="grow-s">Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Code, name, description, brand or cost code"></label>
+  {% if not general %}<label>Customer<select name="cust" id="custsel" style="min-width:230px"><option value="">All customers</option>{% for c_ in with_items %}<option value="{{ c_.id }}" {{ 'selected' if cust_id == c_.id }}>{{ c_.name }} ({{ c_.n }})</option>{% endfor %}</select></label>{% endif %}
   <label>Customer's company<select name="company"><option value="">All companies</option>{% for c_ in comps %}<option value="{{ c_.id }}" {{ 'selected' if co_f == c_.id }}>{{ c_.name }}</option>{% endfor %}</select></label>
   <details class="msel"><summary>Category{% if cats_sel %} <b>({{ cats_sel|length }})</b>{% endif %}</summary><div class="msel-box">
     {% for c_ in cats %}<label class="check"><input type="checkbox" name="category" value="{{ c_ }}" {{ 'checked' if c_ in cats_sel }}> {{ c_ }}</label>{% endfor %}
     <label class="check"><input type="checkbox" name="category" value="(none)" {{ 'checked' if '(none)' in cats_sel }}> <i>No category yet</i></label></div></details>
   <label>Sort<select name="sort"><option value="">Item code</option><option value="category" {{ 'selected' if request.args.sort == 'category' }}>Category</option></select></label>
-  <label class="check" title="Normal prices are always listed. Tick this to show only the customers' own prices."><input type="checkbox" name="only_own" value="1" {{ 'checked' if request.args.only_own }}> Only customers' own prices</label>
-  <label class="check" title="Hide the normal-price rows whose price is 0 (the customers' own prices stay)"><input type="checkbox" name="hide0" value="1" {{ 'checked' if request.args.hide0 }}> Hide 0-price normal rows</label>
   <label class="check"><input type="checkbox" name="inactive" value="1" {{ 'checked' if request.args.inactive }}> Include inactive</label>
-  <label class="check" title="The empty wording boxes were filled for you. Rows marked 'Please check' may still hold another customer's wording."><input type="checkbox" name="todo" value="1" {{ 'checked' if request.args.todo }}> <b>Only rows still to check ({{ n_todo }})</b></label>
+  {% if not general %}<label class="check" title="The empty wording boxes were filled for you. Rows marked 'Please check' may still hold another customer's wording."><input type="checkbox" name="todo" value="1" {{ 'checked' if request.args.todo }}> <b>Only rows still to check ({{ n_todo }})</b></label>{% endif %}
   <button class="btn grey">Filter</button>
   {% if filtered %}<a class="btn light clearf" href="{{ url_for('sales.items') }}">✕ Clear filter</a>{% endif %}</form>
 <form method="post" action="{{ url_for('sales.items_set_category') }}" id="grpform">{{ csrf_field() }}<input type="hidden" name="back" value="{{ request.full_path }}">
@@ -43,21 +50,22 @@
 {% for it in rows %}<tr{% if not loop.first and rows[loop.index0 - 1].id != it.id %} style="border-top:2px solid var(--line,#cbd5e1)"{% endif %}>{% if can('items.edit') %}<td><input type="checkbox" name="{{ 'cp' if it.cust_id else 'iid' }}" value="{{ (it.cust_id ~ '-' ~ it.id) if it.cust_id else it.id }}" class="tick" title="{{ 'Only ' ~ it.cust_name ~ '\'s row' if it.cust_id else 'The item itself' }}"></td>{% endif %}
   <td><b>{{ it.code or it.name }}</b>{% if not it.active %} <span class="tag">inactive</span>{% endif %}{% if it.kind != 'item' %} <span class="muted">{{ kinds.get(it.kind, it.kind) }}</span>{% endif %}
     <div style="font-size:12px">{% if it.company_id %}{{ co_tag(it.company_id) }} {% endif %}{% if it.category %}<a class="cat-pill" href="?category={{ it.category|urlencode }}">{{ it.category }}</a>{% endif %}</div></td>
-  <td>{% if it.cust_id %}<b>{{ it.cust_name }}</b>{% else %}<span class="muted">All customers (normal price)</span>{% endif %}</td>
+  <td>{% if it.cust_id %}<b>{{ it.cust_name }}</b>{% else %}<span class="muted">—</span>{% endif %}</td>
   <td>{{ it.p_dc }}</td><td>{{ it.p_inv }}</td><td class="muted">{{ it.shown_cost or '—' }}</td><td>{{ it.p_unit }}</td>
   <td class="n">{% if it.kind == 'discount' %}{{ '%g'|format(it.percent) }}%{% elif it.kind == 'subtotal' %}{% else %}<b>{{ it.shown_price|rate }}</b>{% endif %}</td>
   <td>{% if it.cust_id %}{% if it.checked %}<span class="tag paid">OK</span>{% else %}<span class="tag open" style="white-space:nowrap">Please check</span>{% endif %}{% endif %}</td>
   <td class="n">{% if can('items.edit') %}<a href="{{ url_for('sales.item_customer', item_id=it.id, cid=it.cust_id) if it.cust_id else url_for('sales.item_form', item_id=it.id) }}">Edit</a>{% endif %}</td></tr>
-{% else %}<tr><td colspan="12" class="muted">No items found.</td></tr>{% endfor %}</table></div></form>
+{% else %}<tr><td colspan="12" class="muted">{% if general %}No items found.{% else %}No customer has an item like this.{% if n_general %} <a href="{{ url_for('sales.items', view='general', **keep) }}">Look in {{ 'the normal price list' if fixed else 'the items without a customer' }}</a>.{% endif %}{% endif %}</td></tr>{% endfor %}</table></div></form>
 {% if can('items.edit') %}<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Delete a whole list of items</summary>
   <form method="post" action="{{ url_for('sales.items_delete') }}" class="rowform" style="margin-top:8px" onsubmit="return confirm('Delete this whole list of items? This cannot be undone.')">{{ csrf_field() }}
     <select name="scope" style="width:240px"><option value="all">ALL items (every company)</option><option value="shared">Only shared items (All companies)</option>{% for c_ in comps %}<option value="{{ c_.id }}">Only items of {{ c_.name }}</option>{% endfor %}</select>
     <input name="confirm" placeholder="type DELETE" style="width:130px"><button class="btn small" style="background:#c0392b;color:#fff">Delete them</button>
     <span class="muted" style="font-size:12.5px">Items already used on a bill are not removed (they are made inactive, so old bills stay correct).</span></form></details>{% endif %}
 {% if truncated %}<p class="muted">Only the first 3,000 rows are shown. Choose a customer or category to narrow the list.</p>{% endif %}
-<p class="muted">Every customer has its own row, even when the item code is the same: its own DC text, invoice text, cost code, unit and price. Editing a row changes only that customer. "All customers" rows are used only for customers who have no row of their own for the item. Stock is counted once per item code.</p></div>
+<p class="muted">{% if general %}{% if fixed %}The price list of {{ fixed|map(attribute='name')|join(', ') }} (one price for all their customers), and items that no customer has yet.{% else %}Items that no customer has yet. Open one and use "+ Add another customer" to give it to a customer.{% endif %}{% else %}Every customer has its own row, even when the item code is the same: its own DC text, invoice text, cost code, unit and price. Editing a row changes only that customer. A price of 0.00 means no price is set yet: nothing is taken from another list. Stock is counted once per item code.{% endif %}</p></div>
 <script>
 (function () {
+  const cs = document.getElementById('custsel'); if (cs) cs.addEventListener('change', () => document.getElementById('itemfilter').submit());
   const bar = document.getElementById('grpbar'); if (!bar) return;
   const ticks = [...document.querySelectorAll('.tick')], n = document.getElementById('grpn');
   const upd = () => { const c = ticks.filter(t => t.checked).length; n.textContent = c; bar.classList.toggle('on', c > 0); };

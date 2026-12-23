@@ -121,7 +121,11 @@
   const ADDR = {{ customers|map(attribute='address')|list|tojson }};
   cn.addEventListener('input', () => { const k = CUST.indexOf(cn.value); ci.value = k >= 0 ? IDS[k] : '';
     if (k >= 0) { const a = document.querySelector('[name=customer_address]'); if (!a.value) a.value = ADDR[k] || ''; } wording(); });
-  function wording() { own = {}; if (ci.value) fetch('/api/wording/' + ci.value).then(r => r.ok ? r.json() : {}).then(w => { own = w; }).catch(() => {}); }
+  function offer(only) {            // only the chosen customer's items are offered (everything for a name that is not a customer yet)
+    const keep = only ? new Set(only) : null, dl = document.getElementById('codelist'); dl.innerHTML = '';
+    ITEMS.forEach((c, k) => { if (!c || (keep && !keep.has(c.toUpperCase()))) return; const o = document.createElement('option'); o.value = c; o.textContent = (own[c.toUpperCase()] || {}).desc || DATA[k] || NAMES[k]; dl.appendChild(o); });
+  }
+  function wording() { own = {}; if (!ci.value) return offer(null); fetch('/api/wording/' + ci.value).then(r => r.ok ? r.json() : {}).then(w => { own = w.items || {}; offer(w.only); }).catch(() => {}); }
   wording();
 })();
 </script>

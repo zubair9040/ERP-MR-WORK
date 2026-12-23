@@ -231,9 +231,12 @@ def parse_items_excl(rows):
         code = " ".join(code.split())
         cust = str(cell(row, c_cust) or "").strip() if c_cust is not None else ""
         v = cell(row, c_price)
+        cc = str(cell(row, c_cost) or "").strip().upper() if c_cost is not None else ""
         first = seen.get((code, cust.upper()))
-        if first:                                     # the same code again for the same customer: one row per item and customer can be kept, so the others are reported, not lost silently
-            cc = str(cell(row, c_cost) or "").strip().upper() if c_cost is not None else ""
+        if first and cust and cc and cc != (first["cost_code"] or ""):       # the same code twice for one customer with another cost code is another article (HBL: BALL PEN RED at 3 rates): it gets its own item code
+            code = f"{code} / {cc}"
+            first = seen.get((code, cust.upper()))
+        if first:                                     # still the same: one row per item and customer can be kept, so the others are reported, not lost silently
             if cc != (first["cost_code"] or "") or (isinstance(v, (int, float)) and to_rate(f"{float(v):.4f}") != first["price"]):
                 first.setdefault("twice", []).append(f"{cc or 'no cost code'} at {v}")
             continue
@@ -253,6 +256,7 @@ def parse_items_excl(rows):
             item["dc_name"] = " ".join(str(cell(row, c_dc) or "").split())
         if c_unit is not None:
             item["unit"] = str(cell(row, c_unit) or "").strip()
+        item["price_set"] = isinstance(v, (int, float))          # a typed 0 means "no price"; an empty cell leaves the saved price as it is
         for cid_, k in comp_cols.items():
             pv = cell(row, k)
             if isinstance(pv, (int, float)) and pv:
@@ -692,14 +696,14 @@ def do_import(kind, rows, opts):
                 desc = (r.get("description") or "").strip() or r["name"]          # an empty Description cell = the Item text of this row, never the text of another customer
                 dc = " ".join((r.get("dc_name") or "").split()) or (desc if r.get("dc_name") is not None else "")
                 x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand, unit, checked) VALUES (?,?,?,?,?,?,?,?,?,1)
-                     ON CONFLICT(customer_id, item_id) DO UPDATE SET price = CASE WHEN excluded.price != 0 THEN excluded.price ELSE customer_prices.price END,
+                     ON CONFLICT(customer_id, item_id) DO UPDATE SET price = CASE WHEN excluded.price != 0 OR ? THEN excluded.price ELSE customer_prices.price END,
                        updated_at = excluded.updated_at, cost_code = CASE WHEN excluded.cost_code != '' THEN excluded.cost_code ELSE customer_prices.cost_code END,
                        dc_name = CASE WHEN excluded.dc_name != '' THEN excluded.dc_name ELSE customer_prices.dc_name END,
                        description = CASE WHEN excluded.description != '' THEN excluded.description ELSE customer_prices.description END,
                        brand = CASE WHEN excluded.brand != '' THEN excluded.brand ELSE customer_prices.brand END,
                        unit = CASE WHEN excluded.unit != '' THEN excluded.unit ELSE customer_prices.unit END,
                        checked = CASE WHEN excluded.dc_name != '' AND excluded.description != '' THEN 1 ELSE customer_prices.checked END""",
-                  (cu["id"], item_id, r["price"] or 0, now(), r.get("cost_code") or "", dc, desc, (r.get("brand") or "").strip(), r["unit"] or ""))
+                  (cu["id"], item_id, r["price"] or 0, now(), r.get("cost_code") or "", dc, desc, (r.get("brand") or "").strip(), r["unit"] or "", 1 if r.get("price_set") else 0))
                 stats["updated"] += 1 if existing else 0
                 continue
             if r["kind"] == "subtotal" and q("SELECT 1 FROM items WHERE kind = 'subtotal'"):

@@ -233,7 +233,7 @@ def customer_prices(cid):
                 if rate:
                     x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
                          ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cid, iid_, rate, now()))
-                else:                              # price cleared: the catalogue price is used again; the customer's own wording stays
+                else:                              # price cleared: it is 0 until a new one is set; the customer's own wording stays
                     x("UPDATE customer_prices SET price = 0, updated_at = ? WHERE customer_id = ? AND item_id = ? AND price != 0", (now(), cid, iid_))
         code = request.form.get("new_code", "").strip().upper()
         if code:
@@ -258,7 +258,8 @@ def customer_prices(cid):
     else:
         rows = q("""SELECT i.id, i.code, COALESCE(NULLIF(p.description, ''), i.name) AS name, i.price AS catalogue, p.price, p.updated_at FROM customer_prices p JOIN items i ON i.id = p.item_id
                     WHERE p.customer_id = ? ORDER BY i.code, i.name""", (cid,))
-    return render_template("customer_prices.html", c=c, rows=rows, show=show)
+    from .companies import customer_company, price_mode
+    return render_template("customer_prices.html", c=c, rows=rows, show=show, own=price_mode(get_company(customer_company(cid))) == "customer")
 
 
 @bp.route("/customers/<int:cid>")
@@ -407,7 +408,7 @@ def customer_api(cid):
     co = get_company(c["company_id"])
     from .companies import price_mode
     mode = price_mode(co)
-    prices = {str(r["item_id"]): rate_str(r["price"]) for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ? AND price > 0", (cid,))} if mode == "customer" else {}      # a row without a price only holds the wording
+    prices = {str(k): rate_str(v) for k, v in wording.own_prices(cid).items()}      # 0 = no price set, or another customer's item: nothing is borrowed
     comp_prices = {str(r["item_id"]): rate_str(r["price"]) for r in q("SELECT item_id, price FROM item_company_prices WHERE company_id = ?", (co["id"],))} if co else {}
     last = q("SELECT id, number, date FROM invoices WHERE customer_id = ? AND void = 0 AND id != ? AND EXISTS "
              "(SELECT 1 FROM invoice_lines l WHERE l.invoice_id = invoices.id AND l.percent IS NOT NULL) ORDER BY date DESC, number DESC LIMIT 1",
@@ -416,9 +417,9 @@ def customer_api(cid):
     if last:
         pcts = [r["percent"] for r in q("SELECT percent FROM invoice_lines WHERE invoice_id = ? AND percent IS NOT NULL ORDER BY sort", (last["id"],))]
         last_discount = {"number": last["number"], "date": nice_date(last["date"]), "percents": pcts}
-    mine = wording.own(cid)
+    mine, show = wording.own(cid), wording.offered(cid)
     descs, units = ({str(k): r[col] for k, r in mine.items() if (r[col] or "").strip()} for col in ("description", "unit"))
-    return jsonify(own_items=list(mine), descs=descs, units=units, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
+    return jsonify(own_items=sorted(mine if show is None else show), descs=descs, units=units, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
                              "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"]), "hide": hidden_fields(co)} if co else None),
                    id=c["id"], name=c["name"], payment_mode=c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
@@ -435,22 +436,36 @@ def customer_api(cid):
 
 @bp.route("/api/wording/<int:cid>")
 def wording_api(cid):
-    """{ITEM CODE: how this customer calls it, and its own price (null = the normal price)} for the order and quotation screens."""
+    """For the order and quotation screens: items = {ITEM CODE: how this customer calls it and its own price}, only = the codes to offer (null = all)."""
     get_customer(cid)
-    prices = wording.own_prices(cid)
-    return jsonify({(r["code"] or "").upper(): {"desc": r["description"], "unit": r["unit"] or "", "price": prices[r["id"]] / 100 if r["id"] in prices else None} for r in
-                    q("""SELECT i.id, i.code, cp.description, cp.unit FROM customer_prices cp JOIN items i ON i.id = cp.item_id
-                         WHERE cp.customer_id = ? AND TRIM(COALESCE(cp.description, '')) != ''""", (cid,))})
+    prices, show, mine = wording.own_prices(cid), wording.offered(cid), wording.own(cid)
+    out, only = {}, []
+    for it in q("SELECT id, code FROM items WHERE code != ''"):
+        d, k = {}, it["code"].upper()
+        if it["id"] in mine:
+            d = {"desc": mine[it["id"]]["description"] or "", "unit": mine[it["id"]]["unit"] or ""}
+        if it["id"] in prices:
+            d["price"] = prices[it["id"]] / 100
+        if d:
+            out[k] = d
+        if show is not None and it["id"] in show:
+            only.append(k)
+    return jsonify(items=out, only=None if show is None else only)
 
 
 # ---- items -------------------------------------------------------------------------------
 @bp.route("/items")
 def items():
-    """The price list: one row per item at its normal price, plus one row for every customer who has their OWN price for it (customer name shown)."""
+    """Every customer's own items: one row per customer and item. Items that no customer has, and the price list of a firm with one price for everybody, are a separate view."""
+    from .auth import current_companies
+    from .companies import price_mode
     a = request.args
     s = a.get("q", "").strip()
-    cust_txt = a.get("customer", "").strip()
-    co_f = a.get("company", type=int)
+    cust_txt, cust_id, co_f = a.get("customer", "").strip(), a.get("cust", type=int), a.get("company", type=int)
+    here = current_companies()
+    firms = [c_ for c_ in companies() if (not here or c_["id"] in here) and (not co_f or c_["id"] == co_f)]
+    fixed = [c_ for c_ in firms if price_mode(c_) != "customer"]                  # firms with one price list for all their customers
+    general = a.get("view") == "general" or (a.get("view") != "own" and bool(firms) and len(fixed) == len(firms) and not (cust_id or cust_txt or a.get("todo")))
     where, args = [], {}
     if s:
         args["s"] = f"%{s}%"
@@ -467,36 +482,40 @@ def items():
     args.update(oa)
     sw = " AND (i.name LIKE :s OR i.code LIKE :s OR i.description LIKE :s OR i.dc_name LIKE :s OR i.brand LIKE :s OR i.hbl_code LIKE :s)" if s else ""
     csw = " AND (i.code LIKE :s OR cp.description LIKE :s OR cp.dc_name LIKE :s OR cp.brand LIKE :s OR cp.cost_code LIKE :s)" if s else ""      # a customer's row is found by ITS wording
-    todo = a.get("todo") == "1"                          # only the rows whose wording a person still has to look at
-    show_cat = a.get("only_own") != "1" and not todo            # normal prices are always listed (so the 0-price ones are easy to find and delete); tick "Only customers' own prices" to hide them
-    rows = []
-    if show_cat:
-        # an item that only exists for a customer's own price (normal price 0, someone has a price for it) is not listed as a "normal price for all customers"
-        zero = " AND NOT (i.kind = 'item' AND i.price = 0 AND EXISTS (SELECT 1 FROM customer_prices z WHERE z.item_id = i.id))"
-        if a.get("hide0") == "1":
-            zero += " AND (i.price > 0 OR i.kind != 'item')"
-        for r in q(f"""SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price, i.hbl_code AS shown_cost, 1 AS checked,
-                       COALESCE(NULLIF(i.description, ''), i.name) AS p_inv, COALESCE(NULLIF(i.dc_name, ''), NULLIF(i.description, ''), i.name) AS p_dc, i.unit AS p_unit FROM items i WHERE 1 = 1 {iw}{sw}{zero} ORDER BY i.code LIMIT 3000""", args):
-            rows.append(dict(r))
+    # the separate view: items no customer has, and (only when a firm has one price for everybody) the items with a normal price
+    gw = " AND (i.kind != 'item' OR NOT EXISTS (SELECT 1 FROM customer_prices z WHERE z.item_id = i.id)" + (" OR i.price > 0" if fixed else "") + ")"
     cw, ca = rep_filter()
-    cond, cargs = "", {**args, **ca}
-    if cust_txt:
-        cond += " AND c.name LIKE :ct"
-        cargs["ct"] = f"%{cust_txt}%"
-    if co_f:
-        cond += " AND c.company_id = :cof"
-        cargs["cof"] = co_f
-    for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, cp.price AS shown_price, COALESCE(cp.cost_code, '') AS shown_cost, cp.checked,
+    todo = a.get("todo") == "1" and not general          # only the rows whose wording a person still has to look at
+    if general:
+        rows = [dict(r) for r in q(f"""SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price, i.hbl_code AS shown_cost, 1 AS checked,
+                       COALESCE(NULLIF(i.description, ''), i.name) AS p_inv, COALESCE(NULLIF(i.dc_name, ''), NULLIF(i.description, ''), i.name) AS p_dc, i.unit AS p_unit
+                       FROM items i WHERE 1 = 1 {iw}{sw}{gw} ORDER BY i.code LIMIT 3001""", args)]
+    else:
+        cond, cargs = "", {**args, **ca}
+        if cust_id:
+            cond += " AND c.id = :cid"
+            cargs["cid"] = cust_id
+        elif cust_txt:
+            cond += " AND c.name LIKE :ct"
+            cargs["ct"] = f"%{cust_txt}%"
+        if co_f:
+            cond += " AND c.company_id = :cof"
+            cargs["cof"] = co_f
+        rows = [dict(r) for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, cp.price AS shown_price, COALESCE(cp.cost_code, '') AS shown_cost, cp.checked,
                           cp.description AS p_inv, cp.dc_name AS p_dc, cp.unit AS p_unit FROM customer_prices cp JOIN items i ON i.id = cp.item_id
-                   JOIN customers c ON c.id = cp.customer_id WHERE 1 = 1 {iw}{csw} {"AND cp.checked = 0" if todo else ""} {cw} {cond} ORDER BY i.code, c.name COLLATE NOCASE LIMIT 3000""", cargs):
-        rows.append(dict(r))
+                   JOIN customers c ON c.id = cp.customer_id WHERE 1 = 1 {iw}{csw} {"AND cp.checked = 0" if todo else ""} {cw} {cond} ORDER BY i.code, c.name COLLATE NOCASE LIMIT 3001""", cargs)]
     rows.sort(key=lambda r: (r["kind"] != "item", (r["code"] or "").upper(), (r["cust_name"] or "").upper()))
     if a.get("sort") == "category":
         rows.sort(key=lambda r: ((r["category"] or "zzz").upper(), (r["code"] or "").upper(), (r["cust_name"] or "").upper()))
-    names = [r["name"] for r in q(f"SELECT DISTINCT c.name FROM customers c WHERE c.active = 1 {cw.replace(' c.', ' c.')} ORDER BY c.name COLLATE NOCASE LIMIT 1500", ca)]
-    return render_template("items.html", rows=rows[:3000], kinds=ITEM_KINDS, co_f=co_f, comps=companies(), cust_txt=cust_txt, cust_names=names, show_cat=show_cat,
+    act = "" if a.get("inactive") else " AND i.active = 1"
+    with_items = q(f"""SELECT c.id, c.name, COUNT(*) AS n FROM customer_prices cp JOIN items i ON i.id = cp.item_id JOIN customers c ON c.id = cp.customer_id
+                       WHERE 1 = 1 {act}{ow} {cw} {"AND c.company_id = :cof" if co_f else ""} GROUP BY c.id ORDER BY c.name COLLATE NOCASE""", {**ca, **oa, **({"cof": co_f} if co_f else {})})
+    n_general = q(f"SELECT COUNT(*) AS n FROM items i WHERE i.kind = 'item' {act}{ow}{gw}", oa, one=True)["n"]
+    keep = {k: a.getlist(k) for k in ("q", "category", "company", "sort", "inactive") if a.get(k)}        # choosing another customer keeps the search
+    return render_template("items.html", rows=rows[:3000], kinds=ITEM_KINDS, co_f=co_f, comps=companies(), cust_id=cust_id, cust_txt=cust_txt, with_items=with_items, general=general,
+                           tabs=sorted(with_items, key=lambda r: -r["n"])[:8], n_all=sum(r["n"] for r in with_items), n_general=n_general, fixed=fixed, keep=keep,
                            cats=ITEM_CATEGORIES, cats_sel=cats_sel, truncated=len(rows) > 3000,
-                           filtered=bool(s or cats_sel or cust_txt or a.get("inactive") or a.get("sort") or co_f or a.get("only_own") or a.get("hide0") or todo), n_todo=_n_todo(),
+                           filtered=bool(s or cats_sel or cust_id or cust_txt or a.get("inactive") or a.get("sort") or co_f or todo), n_todo=_n_todo(),
                            n_inactive=q("SELECT COUNT(*) AS n FROM items WHERE active = 0", one=True)["n"])
 
 

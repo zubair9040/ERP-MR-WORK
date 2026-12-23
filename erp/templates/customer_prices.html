@@ -4,15 +4,15 @@
 {% block content %}
 <div class="card" style="max-width:760px">
   <h3>{{ c.name }}: own prices</h3>
-  <p class="muted">When you pick an item on this customer's invoice (GST firms), this price is filled in instead of the catalogue price. Each saved invoice updates it to the price you used. Change a price here, or clear it to go back to the catalogue price. Non-GST firm invoices always use the catalogue price and the customer's discount.</p>
+  <p class="muted">{% if own %}These are this customer's own items. When you pick one on its invoice, this price is filled in. Each saved invoice updates it to the price you used. A cleared price stays 0 until you set a new one; no other price is used.{% else %}This firm uses one price list for all its customers, so its invoices use the catalogue price and the customer's discount.{% endif %}</p>
   <p style="margin:0 0 8px"><a class="btn light small" href="{{ url_for('sales.customer_prices', cid=c.id) }}" {% if not show %}style="font-weight:700"{% endif %}>This customer's prices</a>
-    <a class="btn light small" href="{{ url_for('sales.customer_prices', cid=c.id, show='all') }}" {% if show %}style="font-weight:700"{% endif %}>All items (incl. 0 / no price)</a></p>
+    {% if not own %}<a class="btn light small" href="{{ url_for('sales.customer_prices', cid=c.id, show='all') }}" {% if show %}style="font-weight:700"{% endif %}>All items (incl. 0 / no price)</a>{% endif %}</p>
   <form method="post">{{ csrf_field() }}<input type="hidden" name="show" value="{{ show }}">
-    <table><tr><th><input type="checkbox" id="selall" title="Tick all"></th><th>Code</th><th>Item</th><th class="n">Catalogue price</th><th class="n">This customer's price</th></tr>
-    {% for r in rows %}<tr><td><input type="checkbox" class="selck" name="iid" value="{{ r.id }}"></td><td>{{ r.code }}</td><td>{{ r.name }}</td><td class="n">{{ r.catalogue|rate }}</td>
+    <table><tr><th><input type="checkbox" id="selall" title="Tick all"></th><th>Code</th><th>Item</th>{% if not own %}<th class="n">Catalogue price</th>{% endif %}<th class="n">This customer's price</th></tr>
+    {% for r in rows %}<tr><td><input type="checkbox" class="selck" name="iid" value="{{ r.id }}"></td><td>{{ r.code }}</td><td>{{ r.name }}</td>{% if not own %}<td class="n">{{ r.catalogue|rate }}</td>{% endif %}
       <td class="n"><input name="p_{{ r.id }}" value="{{ r.price|rate_plain }}" inputmode="decimal" style="width:110px;text-align:right"></td></tr>
     {% else %}<tr><td colspan="5" class="muted">No special prices yet. They appear here after you save invoices for this customer.</td></tr>{% endfor %}
-    <tr><td></td><td><input name="new_code" placeholder="Add: item code" style="width:120px;text-transform:uppercase"></td><td></td><td></td>
+    <tr><td></td><td><input name="new_code" placeholder="Add: item code" style="width:120px;text-transform:uppercase"></td><td></td>{% if not own %}<td></td>{% endif %}
       <td class="n"><input name="new_price" placeholder="price" inputmode="decimal" style="width:110px;text-align:right"></td></tr></table>
     <p style="margin-top:12px"><button class="btn" name="do" value="save">Save prices</button>
       <button class="btn light" name="do" value="remove" onclick="return confirm('Remove the ticked prices from this customer? The items stay in the item list.')">Remove ticked prices</button>

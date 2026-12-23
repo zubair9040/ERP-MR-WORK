@@ -79,7 +79,9 @@
   const cust = document.getElementById('customer'); if (!cust.value) cust.focus();
   function wording(changed) {
     if (!cust.value) return;
-    fetch('/api/wording/' + cust.value).then(r => r.ok ? r.json() : {}).then(w => { own = w;
+    fetch('/api/wording/' + cust.value).then(r => r.ok ? r.json() : {}).then(w => { own = w.items || {};
+      const only = w.only ? new Set(w.only) : null;        // only this customer's items are offered
+      document.getElementById('itemcodes').innerHTML = ITEMS.filter(i => !only || only.has(i.code.toUpperCase())).map(i => `<option value="${esc(i.code)}">${esc((own[i.code.toUpperCase()] || {}).desc || i.desc)}</option>`).join('');
       body.querySelectorAll('tr').forEach(tr => { const c = tr.querySelector('[name=code]').value.trim().toUpperCase(), it = byCode[c]; if (!it) return;
         tr.querySelector('[name=description]').value = (own[c] || {}).desc || it.desc; tr.querySelector('[name=unit]').value = (own[c] || {}).unit || it.unit;
         if (changed) tr.querySelector('[name=price]').value = ((own[c] || {}).price ?? it.price).toFixed(4).replace(/0{1,2}$/, ''); }); recalc(); }).catch(() => {});

@@ -51,12 +51,16 @@
   }
 
   // the item typed in a line's code box: its name, price and unit are put into the line (also when an item is REPLACED), then the totals are worked out again
+  // this customer's own price (0 = none set, or the item belongs to other customers); the normal price only for an item no customer has
+  const priceOf = it => it.kind !== 'item' ? it.price : (it.id in custPrices ? custPrices[it.id] : (compPrices[it.id] || it.price));
   function findItem(v) {
     let it = byCode[v];
     if (it || !v) return it;
-    const hits = items.filter(x => norm(x.name) === v || norm(x.desc) === v || norm(custDescs[x.id] || '') === v);                                   // the name was typed instead of the code
+    const mine = x => !ownItems || x.kind !== 'item' || ownItems.has(x.id);
+    let hits = items.filter(x => norm(x.name) === v || norm(x.desc) === v || norm(custDescs[x.id] || '') === v);                                   // the name was typed instead of the code
+    if (hits.some(mine)) hits = hits.filter(mine);
     if (hits.length === 1) return hits[0];
-    const pre = items.filter(x => norm(x.code).startsWith(v) && (!ownItems || x.kind !== 'item' || ownItems.has(x.id)));      // a code that is only the start of one item
+    const pre = items.filter(x => norm(x.code).startsWith(v) && mine(x));      // a code that is only the start of one item
     return pre.length === 1 ? pre[0] : undefined;
   }
   function applyCode(tr) {
@@ -70,7 +74,7 @@
     code.title = (!it && code.value) ? 'No item with this code: the line keeps the text you typed' : '';
     if (it) {
       tr.querySelector('[name=description]').value = custDescs[it.id] || it.desc;       // this customer's own wording first
-      const p = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price;
+      const p = priceOf(it);
       tr.querySelector('[name=price]').value = p;
       const um = custUnits[it.id] || it.unit;
       if (um && !tr.querySelector('[name=unit]').value) tr.querySelector('[name=unit]').value = um;
@@ -156,7 +160,7 @@
       tr.classList.remove('pdiff');
       if (!id || kind !== 'item' || !p || p.endsWith('%')) return;
       const want = custPrices[id], name = tr.querySelector('[name=code]').value;
-      if (want == null) { bad.push(name + ': no price set for this customer'); tr.classList.add('pdiff'); }
+      if (want == null || !num(want)) { bad.push(name + ': no price set for this customer'); tr.classList.add('pdiff'); }
       else if (Math.abs(num(want) - num(p)) > 0.00005) { bad.push(name + ': list price ' + want + ', you typed ' + p); tr.classList.add('pdiff'); }
     });
     box.style.display = bad.length ? '' : 'none';
@@ -241,7 +245,7 @@
     dl.innerHTML = '';
     items.forEach(it => {
       if (ownItems && it.kind === 'item' && !ownItems.has(it.id)) return;      // a customer with its own item list (Bank Islami ...) sees only its own items
-      const p = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price, o = document.createElement('option');
+      const p = priceOf(it), o = document.createElement('option');
       o.value = norm(it.code);
       o.textContent = (custDescs[it.id] || it.name) + (p && !/^0*\.?0*$/.test(String(p)) ? ' · price ' + p : '');
       dl.appendChild(o);
@@ -250,7 +254,7 @@
   function loadCustomer() {
     if (!cust.value) return;
     fetch('/api/customer/' + cust.value + (inv.id ? '?exclude_invoice=' + inv.id : '')).then(r => r.json()).then(c => {
-      ownItems = (c.price_mode === 'customer' && c.own_items && c.own_items.length) ? new Set(c.own_items) : null; custDescs = c.descs || {}; custUnits = c.units || {}; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
+      ownItems = (c.price_mode === 'customer' && c.own_items) ? new Set(c.own_items) : null; custDescs = c.descs || {}; custUnits = c.units || {}; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
       setText('s_name', c.name);
       showLastDiscount(c.last_discount);
       setText('s_bal', fmt(num(c.balance)));

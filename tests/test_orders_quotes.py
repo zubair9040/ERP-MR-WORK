@@ -880,7 +880,7 @@ def test_company_prices_customer_price_lock_warning_and_two_tab_invoice_excel(ap
         it = q("SELECT id, price FROM items WHERE code = 'PL1'", one=True)
         assert q("SELECT price FROM item_company_prices WHERE item_id = ? AND company_id = ?", (it["id"], gst["company_id"]), one=True)["price"] == 11440.68
         assert not q("SELECT 1 FROM item_company_prices WHERE item_id = ? AND company_id = ?", (it["id"], other))
-    assert "PL1" in admin.get("/items").text and "<th>Customer</th>" in admin.get("/items").text
+    assert "PL1" in admin.get("/items?view=general").text and "<th>Customer</th>" in admin.get("/items?view=general").text
     api = admin.get(f"/api/customer/{gst['id']}").get_json()
     assert api["company_prices"][str(it["id"])] == "114.4068" and api["price_mode"] == "customer"
     # the lock: a different price saves, but warns, and the saved customer price is not overwritten
@@ -928,9 +928,9 @@ def test_item_category_set_filter_and_import(app):
     admin.post("/items/set-category", data={"_csrf": t, "iid": [str(it["id"])], "category": "Hygiene product", "back": "/items"})
     with app.app_context():
         assert q("SELECT category FROM items WHERE id = ?", (it["id"],), one=True)["category"] == "Hygiene product"
-    page = admin.get("/items?category=Hygiene+product").text
+    page = admin.get("/items?view=general&category=Hygiene+product").text
     assert it["code"] in page and "category=Hygiene%20product" in page and "<th>Cost code</th>" in page
-    assert it["code"] not in admin.get("/items?category=Paper").text
+    assert it["code"] not in admin.get("/items?view=general&category=Paper").text
     from erp.db import commit, x
     with app.app_context():
         x("UPDATE items SET category = '' WHERE id = ?", (it["id"],))
@@ -985,10 +985,10 @@ def test_items_list_shows_each_customers_own_price_with_their_name(app):
         x("INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?, 'x')", (cs[1]["id"], iid, 12000))
         commit()
     page = admin.get("/items?q=CP1").text
-    assert page.count("CP1") >= 3 and cs[0]["name"] in page and cs[1]["name"] in page and "All customers (normal price)" in page
-    mine = admin.get(f"/items?q=CP1&customer={cs[0]['name'].replace(' ', '+')}&only_own=1").text
-    assert cs[0]["name"] in mine and "90.00" in mine and "120.00" not in mine and "100.00" not in mine
-    assert "100.00" in admin.get(f"/items?q=CP1&customer={cs[0]['name'].replace(' ', '+')}").text      # normal prices always listed
+    assert page.count("CP1") >= 3 and cs[0]["name"] in page and cs[1]["name"] in page and "100.00" not in page           # the normal price is not mixed into the customers' items
+    mine = admin.get(f"/items?q=CP1&cust={cs[0]['id']}").text
+    assert f'<option value="{cs[0]["id"]}" selected>' in mine and "90.00" in mine and "120.00" not in mine and "100.00" not in mine
+    assert ("100.00" in admin.get("/items?q=CP1&view=general").text) == ("Normal price list" in page)      # shown only when a firm has one price for everybody
     # on an invoice, a customer gets only their own price
     api = admin.get(f"/api/customer/{cs[1]['id']}").get_json()
     if api["price_mode"] == "customer":
@@ -1355,7 +1355,7 @@ def test_items_page_normal_prices_always_and_customer_row_delete(app):
         x("INSERT INTO customer_prices (customer_id, item_id, price) VALUES (?,?,700)", (cid["id"], iid))
         commit()
     page = admin.get("/items", query_string={"customer": cid["name"][:6]}).text
-    assert "ZZ-N1" in page and "All customers (normal price)" not in page.split("ZZ-N1")[1].split("</tr>")[0]      # a customer-only item has no "normal price" row
+    assert "ZZ-N1" in page and cid["name"] in page.split("ZZ-N1")[1].split("</tr>")[0]      # a customer-only item has no "normal price" row
     admin.post("/items/delete", data={"cp": f"{cid['id']}-{iid}", "_csrf": _tok(admin, "/items")})
     with app.app_context():
         assert not q("SELECT 1 FROM customer_prices WHERE customer_id=? AND item_id=?", (cid["id"], iid))
@@ -3258,7 +3258,7 @@ class _Own:
                 x(f"DELETE FROM {src} WHERE customer_id IN ({m})")
             x(f"DELETE FROM po_aliases WHERE customer_id IN ({m})")
             x(f"DELETE FROM customer_prices WHERE customer_id IN ({m})")
-            x("DELETE FROM items WHERE id = ?", (self.it,))
+            x("DELETE FROM items WHERE id = ? OR code LIKE ?", (self.it, f"{self.code} / %"))
             x(f"DELETE FROM customers WHERE id IN ({m})")
             commit()
 
@@ -3285,7 +3285,9 @@ def test_import_gives_every_bank_exactly_the_wording_of_its_own_row_in_the_file(
         assert (a["description"], a["dc_name"], a["unit"], a["checked"]) == ("Casio 12 Digit, JS20", "CALCULATOR 12 Digit", "Pcs", 1) and abs(a["price"] - 64406.78) < .01
         assert (b["description"], b["dc_name"], b["unit"]) == ("Calculator desk type", "CALCULATOR LARGE", "Each")
         assert (c["description"], c["dc_name"], c["cost_code"]) == ("Calculator big", "Calculator big", "SE09911111")      # empty DC name = the Item name
-        assert any("SE09922222" in n for n in st["notes"])                                     # the second row of the same code and customer is reported, not lost silently
+        with app.app_context():                                                                # the same code again with another cost code is kept under its own item code
+            two = q("SELECT cp.*, i.code, i.price AS normal FROM customer_prices cp JOIN items i ON i.id = cp.item_id WHERE cp.customer_id = ? AND i.code != ?", (o.c[2], o.code))
+        assert [(r["code"], r["description"], r["price"], r["cost_code"], r["normal"]) for r in two] == [(f"{o.code} / SE09922222", "Calculator big", 90000, "SE09922222", 0)] and not st["notes"]
         ws = openpyxl.load_workbook(io.BytesIO(admin.get("/items/export").data)).worksheets[0]
         out = {r[8]: r for r in ws.iter_rows(min_row=3, values_only=True) if r[0] == o.code and r[8]}
         assert out[f"{o.code} Bank A"][1:3] == ("Casio 12 Digit, JS20", "CALCULATOR 12 Digit") and out[f"{o.code} Bank B"][1:3] == ("Calculator desk type", "CALCULATOR LARGE")
@@ -3341,7 +3343,7 @@ def test_editing_one_customers_row_changes_only_that_customer_and_both_boxes_are
         admin.post(f"/customers/{o.c[1]}/prices", data={"_csrf": t, f"p_{o.it}": ""})
         assert o.row("B")["price"] == 0 and o.row("B")["dc_name"] == "Shared DC"
         api = admin.get(f"/api/customer/{o.c[1]}").get_json()
-        assert str(o.it) not in api["prices"] and o.it in api["own_items"]
+        assert api["prices"][str(o.it)] == "0.00" and o.it in api["own_items"]
         page = admin.get("/items?q=A+only+bill").text
         assert "A only DC" in page and "C bill" not in page                                                  # a row is found by its own wording
         admin.post(url, data={"_csrf": t, "do": "remove"})
@@ -3360,7 +3362,7 @@ def test_po_orders_quotes_and_hbl_use_the_customers_own_wording(app):
             assert hblconvert.erp_item(o.c[0], "SE09933333")["name"] == "Alpha calculator bill"
             assert poread.match_items({"Beta calculator bill"}, o.co, o.c[1])["Beta calculator bill"][0]["id"] == o.it       # a PO line in the bank's own words is recognised
         t = _tok(admin, "/items")
-        assert admin.get(f"/api/wording/{o.c[0]}").get_json()[o.code] == {"desc": "Alpha calculator bill", "unit": "Box", "price": 5.0}
+        assert admin.get(f"/api/wording/{o.c[0]}").get_json()["items"][o.code] == {"desc": "Alpha calculator bill", "unit": "Box", "price": 5.0}
         for c in o.c[:2]:
             admin.post("/orders/new", data={"_csrf": t, "customer_id": c, "code": o.code, "qty": "2", "price": "", "ctn_qty": ""})
             admin.post("/quotations/new", data={"_csrf": t, "customer_id": c, "customer_name": "x", "code": o.code, "description": "", "unit": "", "qty": "1", "price": ""})
@@ -3371,6 +3373,38 @@ def test_po_orders_quotes_and_hbl_use_the_customers_own_wording(app):
                 assert [(r["description"], r["rate"]) for r in q("SELECT l.description, l.rate FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.customer_id = ?", (c,))] == [(want, rate)]
                 assert [(r["description"], r["rate"]) for r in q("SELECT l.description, l.rate FROM quote_lines l JOIN quotes o ON o.id = l.quote_id WHERE o.customer_id = ?", (c,))] == [(want, rate)]
                 assert [(r["description"], r["dc_name"]) for r in q("SELECT l.description, l.dc_name FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE i.customer_id = ?", (c,))] == [(want, dc)]
+
+
+def test_a_customers_items_and_prices_never_reach_another_customer(app):
+    from erp import importer, poread
+    from erp.companies import get_company
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with _Own(app, "OWSEP") as o:
+        head = ["Item code", "Item", "DC name", "Unit", "Customer", "Rates GST exclusive"]
+        with app.app_context():
+            free = x("INSERT INTO items (code, name, unit, price, kind) VALUES ('OWSEP / FREE', 'Nobodys item', 'Pcs', 700, 'item')")
+            x("INSERT INTO item_company_prices (item_id, company_id, price) VALUES (?, ?, 4444)", (o.it, o.co))
+            importer.do_import("items", importer.parse_items([head, [o.code, "A text", "A DC", "Pcs", f"{o.code} Bank A", 55], [o.code, "B text", "B DC", "Pcs", f"{o.code} Bank B", 0]]), {})
+            commit()
+            assert o.row("B")["price"] == 0 and q("SELECT price FROM items WHERE id = ?", (o.it,), one=True)["price"] == 1000
+            assert poread.erp_price(o.c[1], get_company(o.co), q("SELECT * FROM items WHERE id = ?", (o.it,), one=True)) == 0       # not A's 55, not the normal 10, not the company's 44.44
+        a, b, c = (admin.get(f"/api/customer/{k}").get_json() for k in o.c)
+        assert a["prices"][str(o.it)] == "55.00" and b["prices"][str(o.it)] == "0.00" and c["prices"][str(o.it)] == "0.00"
+        assert a["own_items"] == [o.it] and o.it not in c["own_items"] and free in c["own_items"]      # a customer with no items yet is offered only what no customer has
+        w = admin.get(f"/api/wording/{o.c[1]}").get_json()
+        assert w["only"] == [o.code] and w["items"][o.code] == {"desc": "B text", "unit": "Pcs", "price": 0}
+        page = admin.get(f"/items?cust={o.c[1]}").text
+        rows = page.split("<table>")[1]
+        assert "B text" in rows and "0.00" in rows and "A text" not in rows and f'<option value="{o.c[0]}"' in page
+        assert "Nobodys item" not in admin.get("/items").text and "Nobodys item" in admin.get("/items?view=general&q=OWSEP").text
+        with app.app_context():                  # an empty price cell leaves the saved price; a typed 0 clears it
+            importer.do_import("items", importer.parse_items([head, [o.code, "A text", "A DC", "Pcs", f"{o.code} Bank A", None]]), {})
+            assert o.row("A")["price"] == 5500
+            importer.do_import("items", importer.parse_items([head, [o.code, "A text", "A DC", "Pcs", f"{o.code} Bank A", 0]]), {})
+            x("DELETE FROM item_company_prices WHERE item_id = ?", (o.it,))
+            commit()
+        assert o.row("A")["price"] == 0
 
 
 def _po_make(app):

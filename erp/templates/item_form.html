@@ -15,7 +15,7 @@
   <div class="step go">
     <h4>1. Who is this item for?</h4>
     <div class="form2">
-      <label>Customer<input name="for_cust" id="for_cust" list="custlist0" value="{{ request.form.for_cust if request.form else '' }}" placeholder="Type a customer name, or leave empty for everyone" autocomplete="off"></label>
+      <label>Customer<input name="for_cust" id="for_cust" list="custlist0" value="{{ request.form.for_cust if request.form else '' }}" placeholder="Type a customer name, or leave empty if it is not for one customer" autocomplete="off"></label>
       <label>Company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (cur_co or '')) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>
     </div>
     <datalist id="custlist0">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist>
@@ -46,7 +46,7 @@
       <b style="font-size:15px">{{ r.name }}</b>{% if not r.checked %} <span class="tag open">Please check</span>{% endif %}
       <div class="muted" style="font-size:12px;margin-top:8px">DC</div><div>{{ r.dc_name }}</div>
       <div class="muted" style="font-size:12px;margin-top:6px">Invoice</div><div>{{ r.description }}</div>
-      <div style="margin-top:8px"><b>{{ r.price|rate if r.price else 'no own price' }}</b> <span style="float:right;color:var(--accent,#4f46e5);font-weight:600">Edit</span></div></a>
+      <div style="margin-top:8px"><b>{{ r.price|rate }}</b> <span style="float:right;color:var(--accent,#4f46e5);font-weight:600">Edit</span></div></a>
     {% endfor %}
     <a href="{{ url_for('sales.item_customer', item_id=it.id) }}" style="display:flex;align-items:center;justify-content:center;min-height:90px;border:1px dashed var(--line,#94a3b8);border-radius:10px;font-weight:600;text-decoration:none">+ Add another customer</a></div></div>{% endif %}
   <div class="step"><details {{ 'open' if it }}><summary>More options (optional): price per company, warehouse</summary>

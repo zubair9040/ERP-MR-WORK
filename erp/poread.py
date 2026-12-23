@@ -11,7 +11,7 @@ from flask import Blueprint, flash, g, redirect, render_template, request, url_f
 from .auth import rep_filter
 from .companies import customer_company, get_company
 from .db import commit, q, settings, to_rate, x
-from .wording import overlay, text as own_text
+from .wording import offered, overlay, own_prices, text as own_text
 
 bp = Blueprint("poread", __name__, url_prefix="/po-read")
 
@@ -531,6 +531,8 @@ def erp_price(customer_id, co, item):
         r = q("SELECT price FROM customer_prices WHERE customer_id = ? AND item_id = ?", (customer_id, item["id"]), one=True)
         if r and r["price"]:
             return r["price"] / 100
+        if q("SELECT 1 FROM customer_prices WHERE item_id = ? LIMIT 1", (item["id"],)):      # the customer's price is not set, or the item is another customer's: no price is borrowed
+            return 0
     if co:
         r = q("SELECT price FROM item_company_prices WHERE company_id = ? AND item_id = ?", (co["id"], item["id"]), one=True)
         if r and r["price"]:
@@ -631,13 +633,14 @@ def build(parsed, customer_id, incl_tax):
 
 # ---- routes -----------------------------------------------------------------------------------------------------
 def _item_pick(cid, co):
-    """Every active item with your ERP price for this customer (before tax), for typing a code or a name on the PO check screen."""
-    from .companies import price_mode
-    cp = {r["item_id"]: r["price"] for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ?", (cid,))} if price_mode(co) == "customer" else {}
+    """The items of this customer with your ERP price for this customer (before tax), for typing a code or a name on the PO check screen."""
+    cp, show = own_prices(cid), offered(cid)
     kp = {r["item_id"]: r["price"] for r in q("SELECT item_id, price FROM item_company_prices WHERE company_id = ?", (co["id"],))} if co else {}
     out = []
     for it in overlay(q("SELECT id, code, name, description, unit, price FROM items WHERE active = 1 AND kind IN ('item','service') AND code != '' ORDER BY code"), cid):
-        pr = cp.get(it["id"]) or kp.get(it["id"]) or it["price"] or 0
+        if show is not None and it["id"] not in show:
+            continue
+        pr = cp[it["id"]] if it["id"] in cp else (kp.get(it["id"]) or it["price"] or 0)
         out.append({"code": it["code"], "name": (it["description"] or it["name"] or "")[:90], "unit": it["unit"] or "", "price": round(pr / 100, 4) if pr else 0})
     return out
 

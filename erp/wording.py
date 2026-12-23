@@ -70,13 +70,29 @@ def own(customer_id):
     return {r["item_id"]: r for r in q("SELECT item_id, dc_name, description, unit, brand, cost_code FROM customer_prices WHERE customer_id = ?", (customer_id,))} if customer_id else {}
 
 
-def own_prices(customer_id):
-    """{item id: this customer's own price}, for a firm that prices per customer (a catalogue firm has one price for everybody)."""
+def _per_customer(customer_id):
     from .companies import customer_company, get_company, price_mode
+    return bool(customer_id) and price_mode(get_company(customer_company(customer_id))) == "customer"
+
+
+def own_prices(customer_id):
+    """{item id: price} in a firm that prices per customer: this customer's own price (0 when none is set) and 0 for an item that belongs to other customers only,
+    so a price never comes from anybody else's list. Items no customer has are not in the answer (their normal price is used). {} for a catalogue firm: one price for everybody."""
     from .db import q
-    if not customer_id or price_mode(get_company(customer_company(customer_id))) != "customer":
+    if not _per_customer(customer_id):
         return {}
-    return {r["item_id"]: r["price"] for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ? AND price > 0", (customer_id,))}
+    out = {r["item_id"]: 0 for r in q("SELECT DISTINCT item_id FROM customer_prices")}
+    out.update({r["item_id"]: r["price"] or 0 for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ?", (customer_id,))})
+    return out
+
+
+def offered(customer_id):
+    """The item ids to offer for this customer: its own items; when it has none yet, the items no customer has. None = every item (a catalogue firm)."""
+    from .db import q
+    if not _per_customer(customer_id):
+        return None
+    return ({r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ?", (customer_id,))}
+            or {r["id"] for r in q("SELECT id FROM items WHERE id NOT IN (SELECT item_id FROM customer_prices)")})
 
 
 def overlay(items, customer_id, with_price=False):
