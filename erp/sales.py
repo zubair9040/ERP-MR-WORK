@@ -1986,7 +1986,7 @@ def invoices_print():
                     stis.append(fh.read())
         hbl_c = company["hbl_customer_id"]
         pdf = batchpdf.build_pack(items, s_, imgs, summ_no, stis, undertaking=bool(hbl_c) and {d["inv"]["customer_id"] for d in items} == {hbl_c}, gst_label=label_no)
-    elif what == "separate":      # one receiving page, then every bill with its own undertaking
+    elif what == "separate":      # one receiving page, then every bill followed by its own undertaking
         pdf = batchpdf.build_separate(items, s_, imgs, summ_no)
     elif what == "billpack":      # branch summary, item summary, then for every bill: its invoice followed by its DC
         pdf = batchpdf.build_billpack(items, s_, imgs, summ_no)

@@ -3529,9 +3529,10 @@ def test_receiving_page_customer_keeps_every_bill_separate(app):
         pages = [p.extract_text() for p in PdfReader(io.BytesIO(r.data)).pages]
         assert len(pages) == 2 + 2 * 3
         assert all("BILLS RECEIVING" in p and "90705" in p and "990201" in p and "990203" in p for p in pages[:2])
-        assert "UNDERTAKING" in pages[2] and "Invoice No. 990201" in pages[2] and "PO-990201" in pages[2] and "990202" not in pages[2]
-        assert "RECV Bank" in pages[2] and "Habib" not in pages[2] and "GST Inv" not in pages[2]
-        assert "INVOICE" in pages[3] and "UNDERTAKING" in pages[4] and "Invoice No. 990202" in pages[4]
+        assert "INVOICE" in pages[2] and "UNDERTAKING" not in pages[2] and "990201" in pages[2]                # the bill first, then its undertaking
+        assert "UNDERTAKING" in pages[3] and "Invoice No. 990201" in pages[3] and "PO-990201" in pages[3] and "990202" not in pages[3]
+        assert "RECV Bank" in pages[3] and "Habib" not in pages[3] and "GST Inv" not in pages[3]
+        assert "990202" in pages[4] and "UNDERTAKING" not in pages[4] and "Invoice No. 990202" in pages[5]
         assert not any("SALES TAX INVOICE" in p for p in pages)
         post("/invoices/print", what="separate", inv=[str(i) for i in ids])                       # printed again: the same number
         with app.app_context():

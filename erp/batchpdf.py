@@ -823,7 +823,7 @@ def build_billpack(items, s, imgs, summary_no):
 
 
 def build_separate(items, s, imgs, no):
-    """One receiving page (customer + office copy), then every bill on its own: its undertaking, then the bill."""
+    """One receiving page (customer + office copy), then every bill on its own: the bill, then its undertaking."""
     def one(label, draw):
         buf = io.BytesIO()
         doc = Doc(buf, s, imgs, label=label)
@@ -833,8 +833,8 @@ def build_separate(items, s, imgs, no):
     parts = [one(lab, lambda doc: receiving_pages(doc, items, no)) for lab in ("CUSTOMER COPY", "OFFICE COPY (return signed)")]
     for d in items:
         i = d["inv"]
-        parts.append(one("", lambda doc: undertaking_page(doc, [d], i["number"], "", (f"{i['cname']},", "Pakistan."), d["po"], no)))
         parts.append(build([d], "invoices", s, imgs))
+        parts.append(one("", lambda doc: undertaking_page(doc, [d], i["number"], "", (f"{i['cname']},", "Pakistan."), d["po"], no)))
     return merge(parts)
 
 
