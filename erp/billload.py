@@ -87,6 +87,11 @@ def _branch_key(code, name):
     return ("c", code) if code else ("n", " ".join(str(name or "").split()).upper())
 
 
+def _po(v):
+    """PO-JS-72147, PO JS-72147 and JS-72147 are the same PO (the PO reader keeps the bank's PO- in front, the old files do not)."""
+    return re.sub(r"^P\.?O\.?[\s#:-]*", "", " ".join(str(v or "").upper().split()))
+
+
 def plan(cust_id, bills):
     """What loading would do; nothing is written. Every bill gets 'what' (new / there / bad), 'as' (its number in the ERP) and 'why'."""
     co = q("SELECT company_id FROM customers WHERE id = ?", (cust_id,), one=True)["company_id"]
@@ -102,7 +107,7 @@ def plan(cust_id, bills):
             continue
         own.add(n)
         if r["po_no"] and not r["void"]:
-            same[(r["po_no"].strip().upper(), r["total"])] = n
+            same.setdefault(_po(r["po_no"]), []).append((r["total"], n))
     sums = {}                                            # summary number -> does it hold another customer's bills?
     for r in q("""SELECT s.number, i.customer_id FROM bill_summaries s LEFT JOIN bill_summary_invoices l ON l.summary_id = s.id LEFT JOIN invoices i ON i.id = l.invoice_id
                   WHERE s.company_id = ?""", (co,)):
@@ -121,8 +126,8 @@ def plan(cust_id, bills):
             b["what"], b["why"] = "there", "loaded before"
         elif b["number"] in own:
             b["what"], b["why"] = "there", "already in the ERP for this customer"
-        elif b["po"] and (b["po"].upper(), b["target"]) in same:
-            b["what"], b["why"] = "there", f"already in the ERP as {same[(b['po'].upper(), b['target'])]} (same PO and amount)"
+        elif b["po"] and any(abs(t - b["target"]) <= 200 for t, _ in same.get(_po(b["po"]), ())):
+            b["what"], b["why"] = "there", f"already in the ERP as {next(n for t, n in same[_po(b['po'])] if abs(t - b['target']) <= 200)} (same PO and amount)"
         elif abs(b["tax"] - expect) > 200:
             b["what"], b["why"] = "bad", f"its items do not add up to the bill amount (difference {(b['tax'] - expect) / 100:,.2f})"
         elif b["number"].upper() in have:
@@ -225,6 +230,10 @@ def load(cust_id, bills, user, progress=None):
         pno += 1
         for iid, t, _w in lst:
             x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?,?,?)", (pid, iid, t))
+    for r in q("SELECT id, branch_code FROM invoices WHERE customer_id = ? AND branch_id IS NULL AND TRIM(COALESCE(branch_code, '')) != ''", (cust_id,)):
+        m = re.fullmatch(r"(?:DEPT|BUSINESS CODE|CODE)?[\s.:#-]*(\d{3,4})", r["branch_code"].strip().upper())          # its bills made in the ERP join the same branch in the reports
+        if m and _branch_key(m.group(1), "") in br:
+            x("UPDATE invoices SET branch_id = ? WHERE id = ?", (br[_branch_key(m.group(1), "")], r["id"]))
     if c["bill_mode"] == "single" and sums:                  # its own receiving pages go on after the last summary of the file
         x("UPDATE customers SET recv_next = MAX(COALESCE(recv_next, 1), ?) WHERE id = ?", (max(sums) + 1, cust_id))
     commit()

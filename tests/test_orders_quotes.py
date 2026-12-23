@@ -3634,7 +3634,7 @@ def test_old_bills_of_one_customer_are_checked_then_loaded_once(app):
         cid = x("INSERT INTO customers (name, code, company_id, created_at, bill_mode, recv_next) VALUES ('Oldbill Bank', 'OLDB', ?, '2026-01-01', 'single', 5)", (co,))
         other = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('Oldbill Other', 'OLDO', ?, '2026-01-01')", (co,))
         x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES (880002, '2025-01-01', ?, ?, 1, 1)", (other, co))
-        x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total, po_no) VALUES (880900, '2025-01-01', ?, ?, 10000, 11800, 'OB-3')", (cid, co))      # bill 3 was already made by hand
+        x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total, po_no, branch_code) VALUES (880900, '2025-01-01', ?, ?, 10000, 11800, 'PO-OB-3', 'DEPT 9001')", (cid, co))      # bill 3 was already made by hand
         commit()
 
     def bill(n, total, **k):
@@ -3674,6 +3674,7 @@ def test_old_bills_of_one_customer_are_checked_then_loaded_once(app):
         assert q("SELECT COUNT(*) AS n FROM bill_summary_invoices l JOIN bill_summaries s ON s.id = l.summary_id WHERE s.number = 701 AND s.company_id = ?", (co,), one=True)["n"] == 4
         assert q("SELECT recv_next FROM customers WHERE id = ?", (cid,), one=True)["recv_next"] == 702
         assert {r["code"] for r in q("SELECT code FROM customer_branches WHERE customer_id = ?", (cid,))} == {"9001", "9002"}
+        assert inv["880900"]["branch_id"] == inv["880001"]["branch_id"] is not None                                         # the bill made by hand joins the branch of its code
         assert "Stationery items as per DC 879007" in q("SELECT description FROM invoice_lines WHERE invoice_id = ?", (inv["880007"]["id"],), one=True)["description"]
         from erp.batchpdf import collect
         assert str(collect([inv["880001"]["id"]])[0]["dc"]) == "879001"                                                  # the DC number of the file is printed

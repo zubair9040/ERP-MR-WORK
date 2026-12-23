@@ -2127,6 +2127,8 @@ def _safe_sheet(sheet):
 
     def append(row):
         plain([ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in row])
+        n = sheet._current_row
+        sheet.last_row = [sheet.cell(n, i + 1) for i in range(len(row))]          # sheet[sheet.max_row] counts every cell again: minutes on a big file
     sheet.append = append
     return sheet
 
@@ -2134,6 +2136,7 @@ def _safe_sheet(sheet):
 def _summaries_workbook(sids):
     """The Excel of one or more summaries, three tabs holding only what the printed PDFs show: Branch summary, Item summary, Item wise.
     The last column of every tab is the summary number."""
+    import copy
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from . import batchpdf
@@ -2141,6 +2144,7 @@ def _summaries_workbook(sids):
     m = lambda p: round((p or 0) / 100, 2)  # noqa: E731
     thin = Side(style="thin", color="999999")
     box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    strong = Font(bold=True)
     per = []
     for sid in sids:
         s = _summary_or_404(sid)
@@ -2160,9 +2164,16 @@ def _summaries_workbook(sids):
         for i, w in enumerate(widths):
             sheet.column_dimensions[openpyxl.utils.get_column_letter(i + 1)].width = w
 
+    def boxed(cells, font=None):
+        """Same look for a whole row: made once and copied, a style set cell by cell is slow on a big file."""
+        if font:
+            cells[0].font = font
+        cells[0].border = box
+        for c in cells[1:]:
+            c._style = copy.copy(cells[0]._style)
+
     def bold(sheet):
-        for c in sheet[sheet.max_row]:
-            c.font, c.border = Font(bold=True), box
+        boxed(sheet.last_row, strong)
 
     head(ws, ["SR. NO.", "BR. / COST CODE", "DC NO.", "INVOICE NO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED AMOUNT", "AMOUNT WITHOUT GST", "GST AMOUNT", "NET AMOUNT",
               "SUMMARY NO"], [7, 12, 10, 12, 12, 16, 40, 14, 16, 13, 14, 12])
@@ -2170,8 +2181,7 @@ def _summaries_workbook(sids):
         rows = batchpdf.summary_rows(items)
         for r in rows:
             ws.append(r[:7] + [m(r[7]), m(r[8]), m(r[9]), m(r[10]), s["number"]])
-            for c in ws[ws.max_row]:
-                c.border = box
+            boxed(ws.last_row)
         if rows:
             ws.append(["", "", "", "", "", "", "GRAND TOTAL", sum(m(r[7]) for r in rows), sum(m(r[8]) for r in rows), sum(m(r[9]) for r in rows), sum(m(r[10]) for r in rows), s["number"]])
             bold(ws)
@@ -2182,8 +2192,7 @@ def _summaries_workbook(sids):
         for a in batchpdf.merged_items(items):
             t = batchpdf.rnd(a["amt"] * a["rate"] / 100)
             it.append([a["qty"] or "", a["name"], a["unit"], round((a["price"] or 0) / 100, 4) if a["price"] else "", m(a["amt"]), a["rate"], m(t), m(a["amt"] + t), s["number"]])
-            for c in it[it.max_row]:
-                c.border = box
+            boxed(it.last_row)
             ex += a["amt"]
             tax_ += t
         if items:
@@ -2201,8 +2210,8 @@ def _summaries_workbook(sids):
             key = (code, (l["description"] or "") if l else "")
             if prev is not None and key != prev_key:
                 iw.append(["", f"Total {prev}", "", "", "", "", "", sub_q, "", m(sub_a), s["number"]])
-                for c_ in iw[iw.max_row]:
-                    c_.font = Font(bold=True)
+                for c_ in iw.last_row:
+                    c_.font = strong
                 sub_q = sub_a = 0
             if not l:
                 break

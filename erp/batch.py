@@ -28,13 +28,16 @@ def get_batch(bid):
     return b
 
 
-def batch_rows(b):
-    """Every active branch of the customer with its invoice(s) on this PO, plus invoices without a branch."""
+def batch_rows(b, cache=None):
+    """Every active branch of the customer with its invoice(s) on this PO, plus invoices without a branch.
+    `cache` (a dict) keeps each customer's open bills and branches, for a page that shows many POs."""
     from .sales import tracking_link
     invs = q("""SELECT i.*, (SELECT COUNT(*) FROM wh_docs d WHERE d.invoice_id = i.id AND d.void = 0 AND d.type = 'DC') AS wh_dc
                 FROM invoices i WHERE i.batch_id = ? AND i.void = 0 ORDER BY i.number""", (b["id"],))
-    open_ = open_items(b["customer_id"])[0]
-    branches = q("SELECT * FROM customer_branches WHERE customer_id = ? ORDER BY active DESC, name COLLATE NOCASE", (b["customer_id"],))
+    cache, cid = {} if cache is None else cache, b["customer_id"]
+    if cid not in cache:
+        cache[cid] = open_items(cid)[0], q("SELECT * FROM customer_branches WHERE customer_id = ? ORDER BY active DESC, name COLLATE NOCASE", (cid,))
+    open_, branches = cache[cid]
     by_branch = {}
     for i in invs:
         by_branch.setdefault(i["branch_id"], []).append(i)
@@ -99,10 +102,10 @@ def combined_pdf(bid, draft=False):
 def index():
     where, args = rep_filter()
     st = request.args.get("status", "")
-    rows = []
+    rows, cache = [], {}
     for b in q(f"""SELECT b.*, c.name AS customer FROM po_batches b JOIN customers c ON c.id = b.customer_id
                    WHERE b.void = 0 {where} ORDER BY b.date DESC, b.id DESC LIMIT 500""", args):
-        _, _, t = batch_rows(b)
+        _, _, t = batch_rows(b, cache)
         cls, label = status_of(b, t)
         if st == "open" and (b["combined_no"] or cls == "paid"):
             continue

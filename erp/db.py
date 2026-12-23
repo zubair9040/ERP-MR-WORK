@@ -562,6 +562,8 @@ def _migrate_companies(con):
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_inv_co_num ON invoices(company_id, number)")
     for ix in ("CREATE INDEX IF NOT EXISTS ix_lines_poqty ON invoice_lines(invoice_id) WHERE po_qty > 0",
                "CREATE INDEX IF NOT EXISTS ix_inv_po ON invoices(customer_id, po_no)",
+               "CREATE INDEX IF NOT EXISTS ix_hblbl_inv ON hbl_billing_lines(invoice_id)",          # "is this bill in a summary?" reads it for every bill
+               "CREATE INDEX IF NOT EXISTS ix_inv_batch ON invoices(batch_id) WHERE batch_id IS NOT NULL",
                "CREATE INDEX IF NOT EXISTS ix_inv_date ON invoices(date, number)",
                "CREATE INDEX IF NOT EXISTS ix_inv_co_date ON invoices(company_id, date)"):
         con.execute(ix)
