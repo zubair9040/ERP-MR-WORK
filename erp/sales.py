@@ -386,7 +386,7 @@ def customer_bills_api(cid):
     info, out = paid_by_invoice(cid), {}
     for n in want:
         r = q("""SELECT i.id, (SELECT s.number FROM bill_summary_invoices l JOIN bill_summaries s ON s.id = l.summary_id WHERE l.invoice_id = i.id) AS sno
-                 FROM invoices i WHERE i.customer_id = ? AND i.void = 0 AND CAST(i.number AS TEXT) = ?""", (cid, n), one=True)
+                 FROM invoices i WHERE i.customer_id = ? AND i.void = 0 AND (CAST(i.number AS TEXT) = ? OR (CAST(i.number AS TEXT) GLOB ? || '[A-Z]')) ORDER BY LENGTH(i.number) LIMIT 1""", (cid, n, n), one=True)
         if r:
             d = info.get(r["id"]) or {"open": 0, "pays": []}
             out[n] = {"summary": r["sno"] or "", "paid": nice_date(max(p["date"] for p in d["pays"])) if d["pays"] and not d["open"] else ""}
@@ -887,7 +887,7 @@ def _item_form_extra(item_id):
 # Invoice ids that match a typed text on any field: each source table is scanned once (fast), instead of building one long text per invoice
 INV_IDS = """(SELECT id FROM invoices WHERE (COALESCE(po_no,'') || ' ' || COALESCE(ref_no,'') || ' ' || COALESCE(notes,'') || ' ' || COALESCE(deliver_to,'') || ' ' ||
     COALESCE(contact_person,'') || ' ' || COALESCE(contact_phone,'') || ' ' || COALESCE(courier,'') || ' ' || COALESCE(tracking_no,'') || ' ' ||
-    COALESCE(bilti_no,'') || ' ' || COALESCE(via,'') || ' ' || COALESCE(customer_message,'')) LIKE {p}
+    COALESCE(bilti_no,'') || ' ' || COALESCE(via,'') || ' ' || COALESCE(customer_message,'') || ' ' || COALESCE(old_dc,'')) LIKE {p}
   UNION SELECT invoice_id FROM hbl_dcs WHERE (COALESCE(req,'') || ' ' || COALESCE(dc_no,'') || ' ' || COALESCE(cc,'') || ' ' || COALESCE(loc,'') || ' ' || COALESCE(person,'') || ' ' || COALESCE(phone,'')) LIKE {p}
   UNION SELECT l.invoice_id FROM bill_summary_invoices l JOIN bill_summaries bs ON bs.id = l.summary_id WHERE CAST(bs.number AS TEXT) LIKE {p}
   UNION SELECT hl.invoice_id FROM hbl_billing_lines hl JOIN hbl_billings bl ON bl.id = hl.billing_id WHERE (bl.sumno || ' ' || bl.sinv) LIKE {p}
@@ -1311,6 +1311,10 @@ def invoice_form(iid=None):
                  ctn_count=:ctn_count, po_no=:po_no, customer_message=:customer_message, branch_id=:branch_id, batch_id=:batch_id,
                  courier=:courier, tracking_no=:tracking_no, delivery_mode=:delivery_mode, contact_person=:contact_person, contact_phone=:contact_phone, deliver_to=:deliver_to, branch_code=:branch_code, branch_type=:branch_type, updated_at=:t WHERE id=:id""",
               {**vals, "number": number, "id": iid})
+            for o in q("SELECT code, description, branch_id FROM invoice_lines WHERE invoice_id = ? AND branch_id IS NOT NULL ORDER BY sort", (iid,)):
+                hit = next((l for l in lines if "branch_id" not in l and (l["code"], l["description"]) == (o["code"], o["description"])), None)       # an item of an old bill keeps its branch
+                if hit:
+                    hit["branch_id"] = o["branch_id"]
             x("DELETE FROM invoice_lines WHERE invoice_id = ?", (iid,))
             if q("SELECT 1 FROM hbl_dcs WHERE invoice_id = ?", (iid,), one=True):
                 # an HBL (PO upload) invoice keeps its branch code / branch name / contact on the DC record too, and the DC record wins on print:
@@ -1331,8 +1335,8 @@ def invoice_form(iid=None):
                     {**vals, "uid": g.user["id"], "co": co["id"]})
         for l in lines:
             x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, po_qty, rate, percent,
-                 amount, kind, sort) VALUES (:iid, :item_id, :code, :description, :unit, :ctn_qty, :qty, :po_qty, :rate,
-                 :percent, :amount, :kind, :sort)""", {**l, "iid": iid})
+                 amount, kind, sort, branch_id) VALUES (:iid, :item_id, :code, :description, :unit, :ctn_qty, :qty, :po_qty, :rate,
+                 :percent, :amount, :kind, :sort, :branch_id)""", {"branch_id": None, **l, "iid": iid})
         from .companies import price_mode
         if price_mode(co) == "customer" and c["price_lock"]:        # a locked customer: the saved prices are not changed by an invoice, only warned about
             off = []

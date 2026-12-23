@@ -391,12 +391,12 @@ def close_db(_e=None):
 
 
 MIGRATIONS = {
-    "invoices": [("branch_type", "TEXT DEFAULT ''"), ("branch_code", "TEXT DEFAULT ''"), ("deliver_to", "TEXT DEFAULT ''"), ("branch_id", "INTEGER"), ("batch_id", "INTEGER"), ("courier", "TEXT DEFAULT ''"), ("tracking_no", "TEXT DEFAULT ''"),
+    "invoices": [("old_dc", "TEXT DEFAULT ''"), ("branch_type", "TEXT DEFAULT ''"), ("branch_code", "TEXT DEFAULT ''"), ("deliver_to", "TEXT DEFAULT ''"), ("branch_id", "INTEGER"), ("batch_id", "INTEGER"), ("courier", "TEXT DEFAULT ''"), ("tracking_no", "TEXT DEFAULT ''"),
                  ("shipped_on", "TEXT DEFAULT ''"), ("po_no", "TEXT DEFAULT ''"), ("company_id", "INTEGER"), ("delivered_on", "TEXT DEFAULT ''"), ("delivered_by", "TEXT DEFAULT ''"), ("bilti_no", "TEXT DEFAULT ''"), ("via", "TEXT DEFAULT ''"), ("ref_no", "TEXT DEFAULT ''"),
                  ("ctn_count", "TEXT DEFAULT ''"), ("customer_message", "TEXT DEFAULT ''"),
                  ("submitted_on", "TEXT DEFAULT ''"), ("submitted_by", "TEXT DEFAULT ''"), ("billed_on", "TEXT DEFAULT ''"), ("billed_by", "TEXT DEFAULT ''"), ("dispatched_on", "TEXT DEFAULT ''"), ("dispatched_by", "TEXT DEFAULT ''"), ("contact_person", "TEXT DEFAULT ''"), ("contact_phone", "TEXT DEFAULT ''"), ("delivery_mode", "TEXT DEFAULT ''")],
     "invoice_lines": [("unit", "TEXT DEFAULT ''"), ("ctn_qty", "TEXT DEFAULT ''"), ("code", "TEXT DEFAULT ''"),
-                      ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL"), ("po_qty", "REAL"), ("dc_name", "TEXT DEFAULT ''")],
+                      ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL"), ("po_qty", "REAL"), ("dc_name", "TEXT DEFAULT ''"), ("branch_id", "INTEGER")],
     "items": [("brand", "TEXT DEFAULT ''"), ("category", "TEXT DEFAULT ''"), ("hbl_code", "TEXT DEFAULT ''"), ("grp", "TEXT DEFAULT ''"), ("pcs_per_ctn", "REAL DEFAULT 0"), ("kind", "TEXT DEFAULT 'item'"), ("percent", "REAL DEFAULT 0"), ("reorder_level", "REAL DEFAULT 0"),
               ("opening_qty", "REAL DEFAULT 0"), ("opening_cost", "INTEGER DEFAULT 0"), ("track_stock", "INTEGER DEFAULT 1"),
               ("barcode", "TEXT DEFAULT ''"), ("location", "TEXT DEFAULT ''"), ("company_id", "INTEGER"), ("dc_name", "TEXT DEFAULT ''")],

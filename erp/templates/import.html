@@ -2,6 +2,7 @@
 {% block title %}Import from QuickBooks{% endblock %}
 {% block content %}
 {% if preview is none %}
+{% if can('admin.import') %}<div class="card" style="margin-bottom:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><a class="btn" href="{{ url_for('importer.bills') }}">{{ icon('upload', 16) }} Load old bills of one customer</a><span class="muted">For the JS Bank file (tabs BILLS and ITEMS). It is checked first; nothing is saved until you press Load.</span></div>{% endif %}
 <div class="grid2">
   <div class="card">
     <h3>Upload a QuickBooks export</h3>

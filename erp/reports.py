@@ -200,16 +200,32 @@ def _sales_by_time(by, where, args, flt):
     open_ = {}
     for cid in {r["cust"] for r in rows}:
         open_.update(open_items(cid)[0])
+    split = {}                           # a bill whose items went to several branches is shared out over them by the amount of the items
+    if by == "branch":
+        ids = {r["id"] for r in rows}
+        for s in q("""SELECT l.invoice_id, TRIM(COALESCE(b.code, '') || ' ' || b.name) AS k, SUM(l.amount) AS amt FROM invoice_lines l JOIN customer_branches b ON b.id = l.branch_id
+                      GROUP BY l.invoice_id, b.id"""):
+            if s["invoice_id"] in ids and s["amt"] > 0:
+                split.setdefault(s["invoice_id"], []).append((s["k"], s["amt"]))
     agg = {}
     for r in rows:
-        a = agg.setdefault(r["k"], [0, 0, 0, 0, 0])
         left = open_.get(r["id"], 0)
-        for n, v in enumerate((1, r["net"], r["total"], r["total"] - left, left)):
-            a[n] += v or 0
+        vals = (r["net"] or 0, r["total"] or 0, (r["total"] or 0) - left, left)
+        parts = split.get(r["id"]) or [(r["k"], 1)]
+        whole, run, used = sum(p for _, p in parts), 0, [0] * 4
+        for k, p in parts:
+            a = agg.setdefault(k, [0, 0, 0, 0, 0])
+            a[0] += 1
+            run += p
+            for n, v in enumerate(vals):         # running shares, so the parts always add up to the bill
+                upto = round(v * run / whole)
+                a[n + 1] += upto - used[n]
+                used[n] = upto
     keys = sorted(agg, key=lambda k: -agg[k][2]) if by == "branch" else sorted(agg, reverse=True)
     data = [[_by_name(by, k)] + agg[k] for k in keys]
     return _table(f"Sales by {head.lower()}", [head, "Invoices", "Without GST", "With GST", "Paid", "Unpaid"], data, {2, 3, 4, 5},
-                  ["Total"] + [sum(d[n] for d in data) for n in range(1, 6)], flt, "Paid and unpaid are as of today, for the bills made in these dates.")
+                  ["Total", len(rows)] + [sum(d[n] for d in data) for n in range(2, 6)], flt, "Paid and unpaid are as of today, for the bills made in these dates."
+                  + (" A bill for several branches is counted in each of them, with the amount of its own items." if split else ""))
 
 
 @bp.route("/sales")
@@ -226,7 +242,8 @@ def sales():
     if by in ("item", "group") or iw:
         # from the invoice lines, so item / group filters work for every grouping
         key = {"item": "COALESCE(NULLIF(it.code, ''), NULLIF(l.code, ''), it.name, l.description)", "group": "COALESCE(NULLIF(it.grp, ''), '(no group)')",
-               "rep": "COALESCE(r.code || ' · ' || r.name, '(no rep)')", "customer": "c.name", **{k: v[1] for k, v in TIME_BY.items()}}.get(by, "c.name")
+               "rep": "COALESCE(r.code || ' · ' || r.name, '(no rep)')", "customer": "c.name", **{k: v[1] for k, v in TIME_BY.items()},
+               "branch": f"COALESCE((SELECT TRIM(COALESCE(lb.code, '') || ' ' || lb.name) FROM customer_branches lb WHERE lb.id = l.branch_id), {BRANCH_SQL})"}.get(by, "c.name")
         if by == "item":
             rows = _item_rows(where, args, iw)
         else:

@@ -3593,3 +3593,109 @@ def test_update_switches_js_bank_to_the_receiving_page_once(tmp_path):
     con = sqlite3.connect(p)
     assert con.execute("SELECT bill_mode FROM customers WHERE id = 901").fetchone()[0] == ""
     con.close()
+
+
+def _old_bills_xlsx(rows, items):
+    import io
+    import openpyxl
+    from erp.billload import BILL_COLS, ITEM_COLS
+    wb = openpyxl.Workbook()
+    a, b = wb.active, wb.create_sheet("ITEMS")
+    a.title = "BILLS"
+    for ws, cols, data in ((a, BILL_COLS, rows), (b, ITEM_COLS, items)):
+        ws.append([v.upper() for v in cols.values()])
+        for r in data:
+            ws.append([r.get(k) for k in cols])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def _bills_job(admin, location):
+    import time
+    job = location.split("job=")[1]
+    for _ in range(100):
+        st = admin.get(f"/import/bills/status/{job}").json
+        if st["state"] != "running":
+            return st, admin.get(location).text
+        time.sleep(0.05)
+    raise AssertionError("the job did not finish")
+
+
+def test_old_bills_of_one_customer_are_checked_then_loaded_once(app):
+    import datetime as D
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with admin.session_transaction() as ss:
+        ss["cos"] = []
+    with app.app_context():
+        co = q("SELECT MIN(id) AS m FROM companies", one=True)["m"]
+        cid = x("INSERT INTO customers (name, code, company_id, created_at, bill_mode, recv_next) VALUES ('Oldbill Bank', 'OLDB', ?, '2026-01-01', 'single', 5)", (co,))
+        other = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('Oldbill Other', 'OLDO', ?, '2026-01-01')", (co,))
+        x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES (880002, '2025-01-01', ?, ?, 1, 1)", (other, co))
+        x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total, po_no) VALUES (880900, '2025-01-01', ?, ?, 10000, 11800, 'OB-3')", (cid, co))      # bill 3 was already made by hand
+        commit()
+
+    def bill(n, total, **k):
+        return {"number": n, "dc": n - 1000, "date": D.datetime(2025, 3, 10), "delivered": D.datetime(2025, 3, 5), "po": f"OB-{n - 880000}", "req": f"R{n}", "bcode": "9001", "branch": "Gilgit", "to": "Gilgit",
+                "summary": 701, "stage": "Submitted", "excl": round(total / 1.18, 2), "total": total, "status": "Paid", "paid_on": D.datetime(2025, 4, 1), "received": total, **k}
+    rows = [bill(880001, 1180), bill(880002, 236, status="Unpaid", paid_on=None, received=None), bill(880003, 118), bill(880004, 590, received=580, bcode="", branch=""),
+            bill(880005, 500, summary=None), bill(880006, 118, stage="Not submitted", summary=None, status="Unpaid", paid_on=None, received=None), bill(880007, 354)]
+    it = {"code": "ZZ-NOT", "unit": "PCS", "bcode": "9001", "branch": "Gilgit"}
+    items = [{**it, "number": 880001, "name": "Pen", "qty": 10, "price": 100, "amount": 1000}, {**it, "number": 880002, "name": "Pen", "qty": 2, "price": 100, "amount": 200},
+             {**it, "number": 880003, "name": "Pen", "qty": 1, "price": 100, "amount": 100},
+             {**it, "number": 880004, "name": "Pen", "qty": 3, "price": 100, "amount": 300}, {**it, "number": 880004, "name": "Pad", "qty": 2, "price": 100, "amount": 200, "bcode": "9002", "branch": "Skardu"},
+             {**it, "number": 880005, "name": "Pen", "qty": 1, "price": 100, "amount": 100}, {**it, "number": 880006, "name": "Pen", "qty": 1, "price": 100, "amount": 100}]
+    t = _tok(admin, "/import/bills")
+
+    def preview():
+        r = admin.post("/import/bills", data={"_csrf": t, "step": "preview", "customer_id": cid, "file": (_old_bills_xlsx(rows, items), "o.xlsx")}, content_type="multipart/form-data")
+        return _bills_job(admin, r.headers["Location"])[1]
+    html = preview()
+    assert "5 bills</b> of <b>Oldbill Bank" in html and "880002A" in html and "same PO and amount" in html and "do not add up" in html and "ZZ-NOT" in html
+    with app.app_context():
+        assert q("SELECT COUNT(*) AS n FROM invoices WHERE customer_id = ?", (cid,), one=True)["n"] == 1             # the check saves nothing
+        assert not q("SELECT 1 FROM customer_branches WHERE customer_id = ?", (cid,))
+    token = re.search(r'name="token" value="([^"]+)"', html).group(1)
+    go = {"_csrf": t, "step": "apply", "token": token, "customer_id": cid}
+    st, html2 = _bills_job(admin, admin.post("/import/bills", data=go).headers["Location"])
+    assert st["state"] == "done" and "5 bills loaded" in html2, st
+    assert "expired or is already loaded" in admin.post("/import/bills", data=go, follow_redirects=True).text                 # pressed twice
+    with app.app_context():
+        from erp.ledger import balance, open_items
+        inv = {str(r["number"]): r for r in q("SELECT * FROM invoices WHERE customer_id = ?", (cid,))}
+        assert set(inv) == {"880900", "880001", "880002A", "880004", "880006", "880007"}
+        assert inv["880001"]["total"] == 118000 and inv["880001"]["old_dc"] == "879001" and inv["880001"]["delivered_on"] == "2025-03-05" and inv["880001"]["submitted_on"] == "2025-03-10"
+        assert inv["880006"]["billed_on"] == "" and inv["880006"]["submitted_on"] == "" and inv["880006"]["delivered_on"]
+        assert balance(cid) == 11800 + 23600 + 11800 and {k for k, v in open_items(cid)[0].items() if v} == {inv[n]["id"] for n in ("880900", "880002A", "880006")}
+        p = q("SELECT * FROM payments WHERE customer_id = ?", (cid,))
+        assert len(p) == 1 and p[0]["amount"] == 118000 + 59000 + 35400 and p[0]["wht"] == 1000 and p[0]["date"] == "2025-04-01"
+        assert q("SELECT COUNT(*) AS n FROM bill_summary_invoices l JOIN bill_summaries s ON s.id = l.summary_id WHERE s.number = 701 AND s.company_id = ?", (co,), one=True)["n"] == 4
+        assert q("SELECT recv_next FROM customers WHERE id = ?", (cid,), one=True)["recv_next"] == 702
+        assert {r["code"] for r in q("SELECT code FROM customer_branches WHERE customer_id = ?", (cid,))} == {"9001", "9002"}
+        assert "Stationery items as per DC 879007" in q("SELECT description FROM invoice_lines WHERE invoice_id = ?", (inv["880007"]["id"],), one=True)["description"]
+        from erp.batchpdf import collect
+        assert str(collect([inv["880001"]["id"]])[0]["dc"]) == "879001"                                                  # the DC number of the file is printed
+    rep = admin.get(f"/reports/sales?by=branch&from=2025-03-10&to=2025-03-10").text
+    assert "9002 Skardu" in rep and "236.00" in rep                                                                       # the bill of two branches is split over them
+    assert admin.get(f"/api/customer/{cid}/bills?n=880002").json["880002"]["summary"] == 701                             # found without its letter
+    html = preview()
+    assert "loaded before" in html and "Load 0" not in html and 'onclick="return confirm' not in html
+
+
+def test_editing_an_old_bill_keeps_the_branch_of_its_items(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT id, company_id FROM customers WHERE active = 1 AND company_id IS NOT NULL LIMIT 1", one=True)
+        b = x("INSERT INTO customer_branches (customer_id, code, name) VALUES (?, '9555', 'Keepme')", (c["id"],))
+        i = x("INSERT INTO invoices (number, date, due_date, customer_id, company_id, tax_rate, subtotal, tax, total) VALUES (881001, '2025-01-01', '2025-01-01', ?, ?, 0, 10000, 0, 10000)", (c["id"], c["company_id"]))
+        x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort, branch_id) VALUES (?, '', 'Branch pen', 1, 10000, 10000, 'item', 1, ?)", (i, b))
+        commit()
+    r = admin.post(f"/invoices/{i}/edit", data={"_csrf": _tok(admin, f"/invoices/{i}/edit"), "customer_id": c["id"], "date": "2025-01-01", "due_date": "2025-01-01", "number": "881001", "tax_rate": "0",
+                                           "item_id": [""], "code": [""], "description": ["Branch pen"], "unit": [""], "ctn_qty": [""], "qty": ["3"], "rate": ["100"], "price": ["100"], "kind": ["item"]})
+    assert r.status_code == 302
+    with app.app_context():
+        l = q("SELECT qty, branch_id FROM invoice_lines WHERE invoice_id = ?", (i,), one=True)
+        assert l["qty"] == 3 and l["branch_id"] == b

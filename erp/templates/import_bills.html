@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Load old bills{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('importer.index') }}">← Import data</a></p>
+<div class="card" style="max-width:860px">
+  <h3>Load the old bills of one customer</h3>
+  <p class="muted">The checked Excel file with the tabs BILLS and ITEMS. Every bill comes in with its items, branch, summary number and payment. A bill that is already in the ERP is left as it is.</p>
+  {% if st and st.state == 'running' %}
+  <div class="flash ok"><b id="jstep">{{ st.step }}</b></div>
+  <p class="muted">This runs in the background. The page opens the result by itself when it is ready.</p>
+  <script>(function(){const u={{ url_for('importer.bills_status', job=job)|tojson }};let n=0;const t=setInterval(()=>{fetch(u,{credentials:'same-origin'}).then(r=>r.json()).then(j=>{
+    if(j.step)document.getElementById('jstep').textContent=j.step;
+    if(j.state&&j.state!=='running'){clearInterval(t);location.reload()}}).catch(()=>{if(++n>60)clearInterval(t)})},2000)})();</script>
+  {% elif st and st.state == 'error' %}
+  <div class="flash err"><b>Nothing was saved.</b> {{ st.message }}</div>
+  <p><a class="btn light" href="{{ url_for('importer.bills') }}">Try again</a></p>
+  {% elif st and st.message %}
+  <div class="flash ok"><b>{{ st.message }}</b></div>
+  <p><a class="btn" href="{{ url_for('sales.customer_view', cid=st.cust) }}">Open the customer</a> <a class="btn light" href="{{ url_for('sales.summaries') }}">Summaries</a></p>
+  {% elif not p %}
+  {% if job %}<div class="flash err">This check has expired. Please upload the file again.</div>{% endif %}
+  <form method="post" enctype="multipart/form-data">{{ csrf_field() }}<input type="hidden" name="step" value="preview">
+    <label>Whose bills are these?<select name="customer_id" required><option value="">Choose the customer</option>{% for c in custs %}<option value="{{ c.id }}" {{ 'selected' if c.id == pre }}>{{ c.name }}{% if c.company %} · {{ c.company }}{% endif %}</option>{% endfor %}</select></label>
+    <label>Excel file<input type="file" name="file" accept=".xlsx,.xlsm" required></label>
+    <button class="btn">Check first (nothing is saved)</button>
+  </form>
+  {% endif %}
+</div>
+{% if p and st.state == 'done' and not st.message %}
+<div class="card" style="margin-top:14px">
+  <h3>Preview: nothing is saved yet</h3>
+  <p style="font-size:16px"><b>{{ '{:,}'.format(p.new) }} bills</b> of <b>{{ p.customer }}</b> will be loaded, {{ p.total|money }}. Of these, <b>{{ '{:,}'.format(p.unpaid) }} stay unpaid</b>: {{ p.unpaid_total|money }}.</p>
+  {% if p.opening %}<div class="flash err">{{ p.customer }} has an opening balance of {{ p.opening|money }} in the ERP. If it is for these same bills, they would count twice: clear the opening balance first (Customers → Edit).</div>{% endif %}
+  {% if p.bad %}<div class="flash err">{{ p.bad|length }} bills cannot be loaded; see the list below.</div>{% endif %}
+  <div class="tablewrap"><table><tr><th>Year</th><th class="n">Bills</th><th class="n">Amount with GST</th><th class="n">Paid bills</th><th class="n">Paid</th><th class="n">Unpaid bills</th><th class="n">Unpaid</th></tr>
+  {% for y in p.years %}<tr><td>{{ y[0] }}</td><td class="n">{{ '{:,}'.format(y[1]) }}</td><td class="n">{{ y[2]|money }}</td><td class="n">{{ '{:,}'.format(y[3]) }}</td><td class="n">{{ y[4]|money }}</td><td class="n">{{ '{:,}'.format(y[5]) }}</td><td class="n">{{ y[6]|money }}</td></tr>{% endfor %}</table></div>
+  <div class="tablewrap" style="margin-top:12px"><table>
+    <tr><td>Balance of {{ p.customer }}</td><td>Now {{ p.now_balance|money }} ({{ p.now_bills }} bills in the ERP). After loading: <b>{{ p.after_balance|money }}</b></td></tr>
+    <tr><td>Already in the ERP, left as they are</td><td>{{ p.there|length }} bills</td></tr>
+    <tr><td>Number already used in this company</td><td>{% if p.letters %}<b>{{ p.letters }} bills get a letter</b>, for example {{ p.letter_eg[0] }} ({{ p.letters_unpaid }} of them are unpaid). The payment screen still finds them by the number without the letter.{% else %}None: every bill keeps its number{% endif %}</td></tr>
+    <tr><td>Summaries</td><td>{% if p.summaries[0] %}{{ p.summaries[0] }} summaries, {{ p.summaries[1] }} to {{ p.summaries[2] }}{% else %}None{% endif %}{% if p.badsum %}. <b>Already used by another customer, so these bills come without a summary: {{ p.badsum|join(', ') }}</b>{% endif %}</td></tr>
+    <tr><td>Bills not submitted yet</td><td>{{ p.not_done }}</td></tr>
+    <tr><td>Payments</td><td>{{ p.pays }}, one for each day the bank paid.{% if p.short %} {{ p.short }} paid bills came {{ p.short_total|money }} short in total; the bills are closed and this amount goes in "tax deducted".{% endif %}</td></tr>
+    <tr><td>Items</td><td>{{ '{:,}'.format(p.lines) }} item lines.{% if p.no_items %} {{ p.no_items }} bills have no item list in the file and get one line with the amount.{% endif %}{% if p.miss %} {{ p.miss|length }} item codes are not in your item list; their lines keep the code and name of the file: {{ p.miss[:12]|join(', ') }}{{ ' ...' if p.miss|length > 12 }}{% endif %}</td></tr>
+    <tr><td>New branches</td><td>{{ p.branches }} are added to this customer</td></tr>
+    <tr><td>Next new bill number</td><td>{{ p.next_now }}{% if p.next_after != p.next_now %} becomes <b>{{ p.next_after }}</b>{% else %} (no change){% endif %}</td></tr></table></div>
+  <form method="post" style="margin-top:14px">{{ csrf_field() }}<input type="hidden" name="step" value="apply"><input type="hidden" name="token" value="{{ st.token }}"><input type="hidden" name="customer_id" value="{{ st.cust }}">
+    {% if p.new %}<button class="btn alt" onclick="return confirm('Load {{ p.new }} bills now? A backup is taken first.')">Load {{ '{:,}'.format(p.new) }} bills now</button> {% endif %}<a class="btn light" href="{{ url_for('importer.bills') }}">{{ 'Cancel' if p.new else 'Back' }}</a>
+    <span class="muted">A backup is taken first.</span></form>
+</div>
+{% for title, lst in (('Cannot be loaded', p.bad), ('Already in the ERP, left as they are', p.there)) if lst %}
+<div class="card" style="margin-top:14px"><h3>{{ title }} ({{ lst|length }})</h3><div class="tablewrap" style="max-height:360px;overflow:auto"><table><tr><th>Invoice</th><th>Date</th><th class="n">Amount</th><th>Why</th></tr>
+{% for r in lst %}<tr><td>{{ r[0] }}</td><td>{{ r[1]|d }}</td><td class="n">{{ r[2]|money }}</td><td>{{ r[3] }}</td></tr>{% endfor %}</table></div></div>{% endfor %}
+{% if p.open %}<div class="card" style="margin-top:14px"><h3>Bills that stay unpaid ({{ p.open|length }})</h3><div class="tablewrap" style="max-height:560px;overflow:auto"><table>
+<tr><th>Invoice</th><th>In the ERP</th><th>Date</th><th>Summary</th><th>Branch</th><th>PO</th><th class="n">Items</th><th class="n">Amount</th><th>Bill status</th></tr>
+{% for r in p.open %}<tr><td>{{ r[0] }}</td><td><b>{{ r[1] }}</b></td><td>{{ r[2]|d }}</td><td>{{ r[3] }}</td><td>{{ r[4] }}</td><td>{{ r[5] }}</td><td class="n">{{ r[6] }}</td><td class="n">{{ r[7]|money }}</td><td>{{ r[8] }}</td></tr>{% endfor %}</table></div></div>{% endif %}
+{% endif %}
+{% endblock %}

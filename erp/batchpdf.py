@@ -100,7 +100,7 @@ def collect(ids):
         lines = [dict(l, dcname=docdata.dc_text(dcn, l)) for l in lines]
         rate = r["tax_rate"] or 0
         addr = (r["deliver_to"] or "").strip() or r["hbl_loc"] or " ".join(v for v in (r["bname"], r["baddress"]) if v) or r["caddress"] or ""
-        out.append({"inv": r, "btype": (r["branch_type"] or r["bbtype"] or ""), "lines": lines, "dc": r["hbl_dc"] or r["number"], "req": r["hbl_req"] or r["ref_no"] or "",
+        out.append({"inv": r, "btype": (r["branch_type"] or r["bbtype"] or ""), "lines": lines, "dc": r["hbl_dc"] or r["old_dc"] or r["number"], "req": r["hbl_req"] or r["ref_no"] or "",
                     "cc": r["hbl_cc"] or r["branch_code"] or r["bcode"] or "", "loc": r["hbl_loc"] or _branch_label(r), "addr": addr, "po": r["po_no"] or "", "tax_rate": rate,
                     "taxable": r["subtotal"] if r["tax"] else 0, "nontax": 0 if r["tax"] else r["subtotal"],
                     "person": r["contact_person"] or r["hbl_person"] or r["ccontact"] or "",

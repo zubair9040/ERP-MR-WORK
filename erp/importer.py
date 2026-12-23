@@ -1078,3 +1078,77 @@ def index():
               (("customers", "customers"), ("items", "items"), ("invoices", "invoices"))}
     return render_template("import.html", kinds=KINDS_, preview=None, counts=counts, pre=request.args.get("kind", ""), comps=q("SELECT id, name FROM companies WHERE active = 1 ORDER BY sort, id"),
                            custs=q("SELECT id, name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE"))
+
+
+# ---- old bills of one customer (checked file), checked and loaded in the background --------------------------------
+def _bills_worker(app, kind, job, token, cust_id, user_id):
+    from . import billload
+    from .hbl import _job_file, _job_set
+    with app.app_context():
+        jpath, xpath = _job_file(job), _job_file(token, "xlsx")
+        try:
+            bills = billload.read_file(xpath)
+            _job_set(jpath, step="Checking against the ERP...")
+            billload.plan(cust_id, bills)
+            if kind == "preview":
+                _job_set(jpath, state="done", plan=billload.overview(cust_id, bills))
+                return
+            from .backup import make_backup
+            _job_set(jpath, step="Taking a backup...")
+            make_backup(app.config["DATABASE"], os.path.join(app.config["DATA_DIR"], "backups"))          # a failed backup stops the load
+            msg = billload.load(cust_id, bills, user_id, progress=lambda n, t: _job_set(jpath, step=f"Loading... {n:,} of {t:,} bills"))
+            os.remove(xpath)
+            _job_set(jpath, state="done", message=msg)
+        except Exception as e:                       # shown on the page; a load is saved only at its end, so an error leaves the ERP as it was
+            _job_set(jpath, state="error", message=str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}")
+
+
+@bp.route("/bills", methods=["GET", "POST"])
+def bills():
+    """Load the old bills of one customer from the checked Excel file: check first (nothing is saved), then load."""
+    import threading
+
+    from .hbl import _job_file, _job_set
+    app = current_app._get_current_object()
+
+    def start(kind, token, cust_id):
+        job = secrets.token_hex(8)
+        _job_set(_job_file(job), state="running", kind=kind, token=token, cust=cust_id, step="Reading the file... (about a minute)")
+        threading.Thread(target=_bills_worker, args=(app, kind, job, token, cust_id, g.user["id"]), daemon=True).start()
+        return redirect(url_for("importer.bills", job=job))
+    if request.method == "POST":
+        cust_id = request.form.get("customer_id", type=int)
+        if not cust_id or not q("SELECT 1 FROM customers WHERE id = ?", (cust_id,), one=True):
+            flash("Choose the customer of these bills.", "err")
+            return redirect(url_for("importer.bills"))
+        if request.form.get("step") == "apply":
+            token = re.sub(r"[^A-Za-z0-9]", "", request.form.get("token", ""))
+            src = _job_file(token, "xlsx")
+            if not os.path.exists(src):
+                flash("That upload has expired or is already loaded. Please upload the file again.", "err")
+                return redirect(url_for("importer.bills"))
+            fresh = secrets.token_hex(8)
+            os.replace(src, _job_file(fresh, "xlsx"))          # taken once: a second click cannot load the same file twice
+            return start("apply", fresh, cust_id)
+        f = request.files.get("file")
+        if not f or not f.filename.lower().endswith((".xlsx", ".xlsm")):
+            flash("Choose the .xlsx file of the old bills.", "err")
+            return redirect(url_for("importer.bills"))
+        token = secrets.token_hex(8)
+        f.save(_job_file(token, "xlsx"))
+        return start("preview", token, cust_id)
+    job = re.sub(r"[^A-Za-z0-9]", "", request.args.get("job", ""))
+    st = json.load(open(_job_file(job))) if job and os.path.exists(_job_file(job)) else None
+    custs = q("""SELECT c.id, c.name, c.bill_mode, co.name AS company FROM customers c LEFT JOIN companies co ON co.id = c.company_id WHERE c.active = 1 ORDER BY c.name COLLATE NOCASE""")
+    one = [c["id"] for c in custs if c["bill_mode"] == "single"]
+    return render_template("import_bills.html", job=job, st=st, p=(st or {}).get("plan"), custs=custs, pre=one[0] if len(one) == 1 else None)
+
+
+@bp.route("/bills/status/<job>")
+def bills_status(job):
+    from .hbl import _job_file
+    path = _job_file(re.sub(r"[^A-Za-z0-9]", "", job))
+    if not os.path.exists(path):
+        return {"state": "gone"}
+    st = json.load(open(path))
+    return {k: st.get(k) for k in ("state", "step", "message")}
