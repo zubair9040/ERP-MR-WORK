@@ -419,7 +419,7 @@ MIGRATIONS = {
     "messages": [("channel", "TEXT DEFAULT 'whatsapp'"), ("supplier_id", "INTEGER")],
     "gst_invoices": [("qty_text", "TEXT DEFAULT '1 LOT'"), ("desc_text", "TEXT DEFAULT 'STATIONERY ITEMS'"), ("buyer_ntn", "TEXT DEFAULT ''"), ("buyer_gst", "TEXT DEFAULT ''"), ("hbl_billing_id", "INTEGER")],
     "users": [("role_id", "INTEGER"), ("company_ids", "TEXT DEFAULT ''")],
-    "customers": [("code", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''"), ("send_by", "TEXT DEFAULT 'whatsapp'"), ("company_id", "INTEGER"), ("payment_mode", "TEXT DEFAULT 'fifo'"), ("statement_mode", "TEXT DEFAULT 'activity'"), ("bill_submit", "INTEGER DEFAULT 0"), ("price_lock", "INTEGER DEFAULT 0"), ("ntn", "TEXT DEFAULT ''"), ("strn", "TEXT DEFAULT ''")],
+    "customers": [("code", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''"), ("send_by", "TEXT DEFAULT 'whatsapp'"), ("company_id", "INTEGER"), ("payment_mode", "TEXT DEFAULT 'fifo'"), ("statement_mode", "TEXT DEFAULT 'activity'"), ("bill_submit", "INTEGER DEFAULT 0"), ("bill_mode", "TEXT DEFAULT ''"), ("recv_next", "INTEGER"), ("price_lock", "INTEGER DEFAULT 0"), ("ntn", "TEXT DEFAULT ''"), ("strn", "TEXT DEFAULT ''")],
 }
 
 
@@ -457,6 +457,10 @@ def init_db(path):
     from .perms import seed
     seed(con)
     _backfill_customers(con)
+    if not con.execute("SELECT 1 FROM settings WHERE key = 'js_receiving_v1'").fetchone():
+        # JS Bank takes and pays every bill separately: its summary is only a receiving page, numbered on from the 704 of the JS register
+        con.execute("UPDATE customers SET bill_mode = 'single', recv_next = COALESCE(recv_next, 705) WHERE name LIKE 'js bank%' OR name LIKE 'j.s bank%' OR name LIKE 'j.s. bank%'")
+        con.execute("INSERT INTO settings (key, value) VALUES ('js_receiving_v1', '1')")
     if not con.execute("SELECT 1 FROM settings WHERE key = 'salary_rule_v3'").fetchone():
         con.execute("UPDATE settings SET value = '10' WHERE key = 'allowance_absent_limit' AND value = '12'")
         con.execute("INSERT INTO settings (key, value) VALUES ('salary_rule_v3', '1')")

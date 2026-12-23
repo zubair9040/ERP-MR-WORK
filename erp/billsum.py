@@ -23,6 +23,27 @@ def next_summary_no(company_id):
     return last + 1
 
 
+def single_customers():
+    """Ids of the customers whose bills stay separate: their summary is only a receiving page, every bill is sent and paid by its own number."""
+    return {r["id"] for r in q("SELECT id FROM customers WHERE bill_mode = 'single'")}
+
+
+def next_receiving_no(customer_id):
+    """The receiving series of such a customer (its own numbers, e.g. JS Bank 705, 706 ...)."""
+    c = q("SELECT company_id, recv_next FROM customers WHERE id = ?", (customer_id,), one=True)
+    n = c["recv_next"] or next_summary_no(c["company_id"])
+    while q("SELECT 1 FROM bill_summaries WHERE company_id = ? AND number = ?", (c["company_id"], n), one=True):
+        n += 1
+    return n
+
+
+def _one_single(invoice_ids):
+    """The customer id when all these bills belong to ONE customer whose bills stay separate, else None."""
+    ids = sorted(set(invoice_ids))
+    cs = [r["customer_id"] for r in q(f"SELECT DISTINCT customer_id FROM invoices WHERE id IN ({','.join('?' * len(ids))})", ids)] if ids else []
+    return cs[0] if len(cs) == 1 and cs[0] in single_customers() else None
+
+
 class SummaryClash(Exception):
     """Some ticked invoices already sit on another summary: the new summary is stopped."""
 
@@ -63,10 +84,13 @@ def summary_for(company_id, invoice_ids, who_id=None, date=None):
     taken = on_summaries(ids)
     if taken:                   # some of them are already on another summary: stop, nothing is made
         raise SummaryClash(clash_text(taken) + " No new summary was made. Untick them, or open that summary and press Take out first.")
-    num = next_summary_no(company_id)
+    single = _one_single(ids)
+    num = next_receiving_no(single) if single else next_summary_no(company_id)
     sid = x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (company_id, num, date or today(), who_id, now()))
     for i in ids:
         x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, i))
+    if single:
+        x("UPDATE customers SET recv_next = ? WHERE id = ?", (num + 1, single))
     commit()
     return q("SELECT * FROM bill_summaries WHERE id = ?", (sid,), one=True), True
 
@@ -77,6 +101,7 @@ def cancel_summary(summary_id):
     s = q("SELECT * FROM bill_summaries WHERE id = ?", (summary_id,), one=True)
     if not s:
         return "That summary is not there any more."
+    single = _one_single([r["invoice_id"] for r in q("SELECT invoice_id FROM bill_summary_invoices WHERE summary_id = ?", (summary_id,))])
     x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (summary_id,))
     gst_msg = ""
     if s["gst_id"]:
@@ -85,7 +110,9 @@ def cancel_summary(summary_id):
             x("UPDATE gst_invoices SET void = 1 WHERE id = ?", (g["id"],))
             gst_msg = f" The sales tax invoice {g['prefix'] or ''}{g['number']} made with it was voided."
     x("DELETE FROM bill_summaries WHERE id = ?", (summary_id,))
+    if single:
+        x("UPDATE customers SET recv_next = ? WHERE id = ? AND recv_next = ?", (s["number"], single, s["number"] + 1))
     commit()
-    nxt = next_summary_no(s["company_id"])
+    nxt = next_receiving_no(single) if single else next_summary_no(s["company_id"])
     return (f"Summary {s['number']} was cancelled: its invoices are free again.{gst_msg} "
             + (f"The next summary will take number {s['number']} again." if nxt == s["number"] else f"The next summary number stays {nxt}."))

@@ -619,6 +619,43 @@ def summary_pages(doc, items, title_no=""):
         doc.pages += 1
 
 
+def receiving_pages(doc, items, no):
+    """The receiving page: a list of the bills handed over, to be signed and stamped. Every bill on it is separate, with its own undertaking."""
+    rows = [[n, d["cc"], d["dc"], d["inv"]["number"], d["req"], d["po"], d["loc"] or d["inv"]["cname"], money(d["inv"]["subtotal"]), money(d["inv"]["tax"]), money(d["inv"]["total"])]
+            for n, d in enumerate(items, 1)]
+    widths = [4, 6, 7.5, 8, 9, 10, 29, 10, 9, 10.5]
+    head = ["SR.\nNO.", "BR.\nCODE", "DC NO.", "INVOICE\nNO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "AMOUNT\nWITHOUT\nGST", "GST\nAMOUNT", "NET\nAMOUNT"]
+    hh, rh = _row_heights(doc, widths, head, rows, ["c"] * len(widths), fonts=(6.5, 8))
+    pages = _pack(rh, 280 - 72 - hh, 280 - 44 - hh, 62)
+    names = _names(items)
+    for pn, idx in enumerate(pages, 1):
+        doc.header("BILLS RECEIVING", no, _doc_date(items, no))
+        doc.rect(LM, 43, 112, 16, fill=doc.tint2, stroke=doc.accent, width=0.6, radius=1.8)
+        doc.text(LM + 3.5, 45, "BILLS HANDED OVER TO  (M/S)", "Helvetica-Bold", 6.5, color=doc.accent)
+        doc.text(LM + 3.5, 49.5, names[0] if len(names) == 1 else "ALL CUSTOMERS", "Helvetica-Bold", 11)
+        doc.keybox(43, [("RECEIVING NO", no), ("BILLS", len(items))], width=70, height=16)
+        y = doc.table(63 if pn == 1 else 44, widths, head, [rows[i] for i in idx], ["c"] * 6 + ["l"] + ["c"] * 3, fonts=(6.5, 8))
+        if pn == len(pages):
+            cx = centers(widths)
+            doc.rect(LM, y + 1.5, RM - LM, 6.5, fill=doc.tint, stroke=doc.accent, width=0.6)
+            doc.text(cx[6], y + 3.0, f"TOTAL OF {len(items)} BILLS", "Helvetica-Bold", 8.5, "c", color=doc.accent)
+            for k, v in ((7, "subtotal"), (8, "tax"), (9, "total")):
+                doc.text(cx[k], y + 3.0, money(sum(d["inv"][v] for d in items)), "Helvetica-Bold", 8.5, "c")
+            y += 13
+            doc.text(LM, y, "This page is only for receiving. Every bill is separate and has its own undertaking.", "Helvetica-Bold", 8.5)
+            doc.text(LM, y + 4.6, "Please pay each bill by its own invoice number.", "Helvetica", 8.5)
+            y += 12
+            doc.rect(LM, y, RM - LM, 34, stroke=doc.accent, width=0.8, radius=1.8)
+            doc.text(LM + 3.5, y + 2.5, "RECEIVED BY", "Helvetica-Bold", 8, color=doc.accent)
+            for k, lab in enumerate(("Name", "Signature", "Date")):
+                doc.text(LM + 3.5, y + 10.5 + k * 8, lab, "Helvetica", 9)
+                doc.hline(LM + 24, LM + 95, y + 14 + k * 8, 0.5, doc.accent)
+            doc.text(RM - 40, y + 2.5, "STAMP", "Helvetica-Bold", 8, "c", color=doc.accent)
+        doc.footer(pn, len(pages))
+        doc.c.showPage()
+        doc.pages += 1
+
+
 def item_pages(doc, items, ref=""):
     its = merged_items(items)
     rows = []
@@ -652,19 +689,19 @@ def item_pages(doc, items, ref=""):
         doc.pages += 1
 
 
-def undertaking_page(doc, items, summary_no, gst_label):
-    """The HBL undertaking letter (no withholding tax: the tax was collected at import)."""
+def undertaking_page(doc, items, summary_no, gst_label, to=("Habib Bank Limited,", "Pakistan."), po="", date_no=None):
+    """The undertaking letter (no withholding tax: the tax was collected at import), for HBL's summary or for one bill of another customer."""
     total = sum(d["inv"]["total"] for d in items)
     s = doc.s
-    doc.header("UNDERTAKING", "", _doc_date(items, summary_no))
+    doc.header("UNDERTAKING", "", _doc_date(items, date_no or summary_no))
     y = 46
-    for ln in ("To,", "Finance Department", "Habib Bank Limited,", "Pakistan."):
+    for ln in ("To,", "Finance Department", *to):
         doc.text(LM, y, ln, "Helvetica-Bold", 10)
         y += 4.8
     y += 5
     doc.text(105, y, "UNDERTAKING", "Helvetica-Bold", 12, "c", True, color=doc.accent)
     y += 10
-    for ln in (f"Invoice No. {summary_no}", f"GST Inv No. {gst_label}" if gst_label else "", f"Dated: {_dmy(items[0]['inv']['date'])}", f"Amount: {fmt(total)}"):
+    for ln in (f"Invoice No. {summary_no}", f"GST Inv No. {gst_label}" if gst_label else "", f"P.O. No. {po}" if po else "", f"Dated: {_dmy(items[0]['inv']['date'])}", f"Amount: {fmt(total)}"):
         if ln:
             doc.text(LM, y, ln, "Helvetica-Bold", 10, under=True)
             y += 5.2
@@ -783,6 +820,22 @@ def build_billpack(items, s, imgs, summary_no):
     """Branch summary + item summary + one invoice and one DC per bill (the invoice, then its DC)."""
     parts = [build(items, "summary", s, imgs, summary_no, label="CUSTOMER COPY"), build(items, "items", s, imgs, summary_no)]
     return merge(parts + [build_invdc(items, s, imgs)])
+
+
+def build_separate(items, s, imgs, no):
+    """One receiving page (customer + office copy), then every bill on its own: its undertaking, then the bill."""
+    def one(label, draw):
+        buf = io.BytesIO()
+        doc = Doc(buf, s, imgs, label=label)
+        draw(doc)
+        doc.c.save()
+        return buf.getvalue()
+    parts = [one(lab, lambda doc: receiving_pages(doc, items, no)) for lab in ("CUSTOMER COPY", "OFFICE COPY (return signed)")]
+    for d in items:
+        i = d["inv"]
+        parts.append(one("", lambda doc: undertaking_page(doc, [d], i["number"], "", (f"{i['cname']},", "Pakistan."), d["po"], no)))
+        parts.append(build([d], "invoices", s, imgs))
+    return merge(parts)
 
 
 def build_invdc(items, s, imgs):

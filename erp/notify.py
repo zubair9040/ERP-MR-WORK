@@ -155,7 +155,7 @@ def statement_data(cid, start, end, mode="period", opts=None):
     opts = {"aging": True, "details": False, "by_summary": True, "paid_on": True, **(opts or {})}
     c = q("SELECT * FROM customers WHERE id = ?", (cid,), one=True)
     st = open_statement(cid, end) if mode == "open" else statement(cid, start, end)
-    if opts["by_summary"] and not opts["details"]:          # one line per bill summary, not every invoice
+    if opts["by_summary"] and not opts["details"] and c["bill_mode"] != "single":          # one line per bill summary, not every invoice (JS Bank: every bill, it pays them one by one)
         from .ledger import collapse_summaries
         st = collapse_summaries(st)
     if opts["paid_on"]:                                     # 'Paid on' column: when each bill / summary was paid

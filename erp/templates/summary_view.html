@@ -4,6 +4,7 @@
 <p><a href="{{ url_for('sales.summaries') }}">← Summaries</a></p>
 <div class="card">
   <h3>Summary {{ s.number }} <span class="muted" style="font-weight:400">· {{ s.cocode }} · {{ s.date|d }}{% if gst %} · sales tax invoice {{ gst.no }}{% endif %}</span></h3>
+  {% if single %}<p class="note"><b>Receiving page only.</b> The bills of this customer stay separate: each one has its own undertaking and is paid by its own invoice number.</p>{% endif %}
   <p class="muted">These are the invoices on this summary. Click an invoice number to change its price or items, then print the summary again: it keeps the same number.
     <b>Take out</b> removes one invoice from the summary and marks it <b>bill not done</b> again, so it can go on another summary.
     <b>Add invoice</b> puts more invoices on this summary (marked <b>bill done</b>). An invoice that is already on another summary is stopped with a warning.</p>
@@ -32,7 +33,7 @@
       {% if pay.pays|length > 1 %}<tr class="total"><td colspan="5">Paid in {{ pay.pays|length }} parts</td><td class="n">{{ pay.paid|money }}</td></tr>{% endif %}
     </table></div>{% else %}<p class="muted" style="margin:6px 0 0">No payment on these bills yet.</p>{% endif %}
   </div>
-  {% if gst_ok %}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line, #e5e7eb)">
+  {% if gst_ok and (gst or not single) %}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line, #e5e7eb)">
     <span><b>Sales tax (GST) invoice:</b></span>
     {% if gst %}<a class="btn light small" href="{{ url_for('gst.view', gid=gst.id) }}">Open {{ gst.no }}</a>
       <a class="btn small" href="{{ url_for('gst.pdf', gid=gst.id) }}" target="_blank" style="background:#1e8449;color:#fff">{{ icon('print', 14) }} GST invoice PDF</a>
@@ -45,7 +46,7 @@
 <form method="post" id="selform" action="{{ url_for('sales.invoices_print') }}" target="_blank">{{ csrf_field() }}
 {% for r in rows %}<input type="hidden" name="inv" value="{{ r.id }}">{% endfor %}
 <p style="display:flex;gap:8px;flex-wrap:wrap">
-  {% for w, t in [('summary', 'Branch summary'), ('items', 'Item summary'), ('billpack', 'BILL PACK'), ('invdc', 'Invoice + DC'), ('invoices', 'Invoices'), ('dcs', 'DCs')] %}
+  {% for w, t in [('summary', 'Branch summary'), ('items', 'Item summary'), ('billpack', 'BILL PACK'), ('invdc', 'Invoice + DC'), ('invoices', 'Invoices'), ('dcs', 'DCs')] + ([('separate', 'receiving page + undertaking & invoice of each bill')] if single else []) %}
   <button class="btn light small" name="what" value="{{ w }}" {{ 'disabled' if not rows }}>{{ icon('print', 14) }} Print {{ t }}</button>{% endfor %}
   <a class="btn light small" href="{{ url_for('sales.summary_excel', sid=s.id) }}">{{ icon('excel', 14) }} Excel (branch, item summary, item wise)</a></p>
 </form>

@@ -15,7 +15,12 @@
 <form method="post" id="payform" autocomplete="off">
 {{ csrf_field() }}
 <input type="hidden" name="apply_mode" id="apply_mode" value="{{ f.apply_mode or '' }}">
-<style>.qb.pay-one { grid-template-columns: 1fr } .qb.pay-one .qb-side { border-left: 0; border-top: 1px solid var(--line); padding-top: 4px }</style>
+<style>.qb.pay-one { grid-template-columns: 1fr } .paidbox { display:grid; grid-template-columns:minmax(260px,340px) 1fr; gap:18px; border:1px solid var(--line); border-radius:8px; padding:12px; margin:6px 0 10px }
+.paidbox[hidden] { display:none } .pb-in { display:flex; flex-direction:column; gap:6px } .pb-in textarea { font-family:ui-monospace,monospace; font-size:13px; width:100% } .pb-out { overflow-x:auto; min-width:0 }
+@media (max-width:760px) { .paidbox { grid-template-columns:1fr } }
+.pb-out table { width:100% } .pb-out td, .pb-out th { padding:4px 8px; text-align:left; white-space:nowrap } .pb-out .n { text-align:right }
+#openinv tr.subbill td { font-size:12.5px } #openinv .tw { border:0; background:none; cursor:pointer; padding:0 4px; color:inherit; font-size:13px; min-width:22px } #openinv tr.subbill td.nm { padding-left:34px !important }
+.qb.pay-one .qb-side { border-left: 0; border-top: 1px solid var(--line); padding-top: 4px }</style>
 <div class="qb pay-one">
   <div class="qb-main">
     <div class="qb-bar">
@@ -42,7 +47,16 @@
         <label>CHEQUE / REFERENCE #<input name="reference" value="{{ f.reference or '' }}"></label>
       </div>
       <div class="grid-wrap">
-        <p style="margin:4px 0"><input id="findrow" placeholder="Find summary no / invoice no / PO" style="width:260px"></p>
+        <p style="margin:4px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="findrow" placeholder="Find summary no / invoice no / PO" style="width:260px">
+          <button type="button" class="btn grey small" id="paidbtn">{{ icon('list', 14) }} Enter the bank's list of paid invoices</button></p>
+        <div id="paidbox" class="paidbox" hidden>
+          <div class="pb-in"><b>Invoice number and amount, one bill on each line</b>
+            <span class="muted">Copy the two columns from the bank's Excel or email and paste them here. Without an amount, the full bill is taken.</span>
+            <textarea id="paidtext" rows="8" spellcheck="false" placeholder="44957   5,758.00&#10;44961   2,680.00"></textarea>
+            <label class="check"><input type="checkbox" id="paidtax" style="width:auto"> If less was paid, the rest is tax deducted (close the bill)</label>
+            <button type="button" class="btn small" id="paidfind">Find and tick these bills</button></div>
+          <div class="pb-out" id="paidout"><p class="muted">The ERP finds each bill, whatever summary it is on, and ticks only that bill.</p></div>
+        </div>
         <table class="grid" id="openinv" style="min-width:860px">
           <thead><tr><th style="width:34px">✓</th><th style="width:105px">DATE</th><th style="width:190px">SUMMARY / INV NO</th><th style="width:110px">GST NO</th><th style="width:130px">PO NO</th><th class="c-amt">AMOUNT</th><th class="c-amt">REMAINING</th><th style="width:130px">PAYMENT</th></tr></thead>
           <tbody><tr><td colspan="8" class="amt" style="text-align:left">Choose a customer to see their open invoices.</td></tr></tbody>
@@ -100,6 +114,11 @@
     render();
   }
 
+  const one = i => ({key: String(i.id), id: i.id, number: String(i.number), date: i.date, po_no: i.inv_po || '', total: num(i.total), open: num(i.open), pay: preset[String(i.id)] || 0});
+  // a summary line holds its bills: the amount is kept on each bill, so the bank can pay some bills of a summary and not the others
+  function setPay(r, v) { if (!r.subs) { r.pay = v; return; } let left = v; r.subs.forEach(x => { x.pay = r2(Math.min(left, x.open)); left = r2(left - x.pay); }); sum(r); }
+  function sum(r) { if (r.subs) r.pay = r2(r.subs.reduce((s, x) => s + x.pay, 0)); }
+
   function build() {
     rows = [];
     if (num(data.opening_open) > 0) rows.push({key: 'opening', label: 'Opening balance', date: '', due: '', total: num(data.opening_open), open: num(data.opening_open)});
@@ -109,7 +128,8 @@
         let g = sgroups[i.summary.no];
         if (!g) { g = sgroups[i.summary.no] = {key: 'sum' + i.summary.no, summary: i.summary.no, label: 'Summary ' + i.summary.no, gst: i.summary.gst || '', po_no: i.inv_po || '',
           date: i.date, due: i.due, overdue: false, total: 0, open: 0, subs: []}; rows.push(g); }
-        g.subs.push({key: String(i.id), open: num(i.open)}); g.total = r2(g.total + num(i.total)); g.open = r2(g.open + num(i.open));
+        g.subs.push(one(i)); g.total = r2(g.total + num(i.total)); g.open = r2(g.open + num(i.open));
+        if ((i.inv_po || '') !== g.po_no) g.po_no = 'Multiple PO';
         g.overdue = g.overdue || i.overdue;
         return;
       }
@@ -117,15 +137,15 @@
         let g = groups[i.po.id];
         if (!g) { g = groups[i.po.id] = {key: 'po' + i.po.id, po: i.po.id, label: 'Combined inv. ' + i.po.combined_no, gst: '', po_no: i.po.po_no,
           date: i.date, due: i.due, overdue: false, total: 0, open: 0, subs: []}; rows.push(g); }
-        g.subs.push({key: String(i.id), open: num(i.open)}); g.total = r2(g.total + num(i.total)); g.open = r2(g.open + num(i.open));
+        g.subs.push(one(i)); g.total = r2(g.total + num(i.total)); g.open = r2(g.open + num(i.open));
         g.overdue = g.overdue || i.overdue;
         return;
       }
-      rows.push({key: String(i.id), id: i.id, label: 'Invoice #' + i.number, gst: '', po_no: i.inv_po || '', date: i.date, due: i.due,
+      rows.push({key: String(i.id), id: i.id, label: 'Invoice #' + i.number, recv: i.recv, gst: '', po_no: i.inv_po || '', date: i.date, due: i.due,
         overdue: i.overdue, total: num(i.total), open: num(i.open)});
     });
     rows.forEach(r => {
-      if (r.subs) { r.label += ' (' + r.subs.length + (r.summary ? ' bills)' : ' branch bills)'); r.pay = r2(r.subs.reduce((s, x) => s + (preset[x.key] || 0), 0)); }
+      if (r.subs) { r.label += ' (' + r.subs.length + (r.summary ? ' bills)' : ' branch bills)'); sum(r); r.show = r.pay > 0 && r.subs.some(x => x.pay < x.open - 0.001); }
       else r.pay = preset[r.key] || 0;
     });
   }
@@ -135,11 +155,9 @@
     rows.forEach(r => { const a = Math.min(left, r.open); r.auto = r2(a); left = r2(left - a); });
   }
 
-  function hidden(r, pay) {
-    if (!r.subs) return `<input type="hidden" name="alloc_invoice" value="${r.key}"><input type="hidden" name="alloc_amount" value="${pay || ''}">`;
-    let left = pay || 0;  // spread over the branch bills, oldest first
-    return r.subs.map(x => { const a = r2(Math.min(left, x.open)); left = r2(left - a);
-      return `<input type="hidden" name="alloc_invoice" value="${x.key}"><input type="hidden" name="alloc_amount" value="${a || ''}">`; }).join('');
+  function spread(r, pay) { let left = pay || 0; return r.subs.map(x => { const v = r2(Math.min(left, x.open)); left = r2(left - v); return v; }); }
+  function hidden(r) {
+    return (r.subs || [r]).map(x => `<input type="hidden" name="alloc_invoice" value="${x.key}"><input type="hidden" name="alloc_amount" value="${x.pay || ''}">`).join('');
   }
 
   function render() {
@@ -151,29 +169,46 @@
     else tb.innerHTML = rows.map((r, k) => {
       const pay = manual ? r.pay : r.auto;
       const link = r.summary ? `<a href="/summaries?q=${r.summary}" target="_blank"><b>${r.label}</b></a>` : r.id ? `<a href="/invoices/${r.id}" target="_blank">${r.label}</a>` : (r.po ? `<a href="/po/${r.po}" target="_blank">${r.label}</a>` : r.label);
+      const n = r.subs ? r.subs.filter(x => x.pay > 0).length : 0;
+      const note = manual && n && n < r.subs.length ? `<br><small class="muted" style="padding-left:26px">${n} of ${r.subs.length} bills ticked</small>` : '';
+      const autos = r.subs && !manual ? spread(r, pay) : null;
+      const bills = r.subs && r.show ? r.subs.map((x, j) => { const v = manual ? x.pay : autos[j];
+        return `<tr class="subbill ${v ? 'picked' : ''}"><td style="text-align:center">${manual ? `<input type="checkbox" class="tick" data-k="${k}" data-j="${j}" ${v ? 'checked' : ''}>` : (v ? '✓' : '')}</td>
+          <td class="amt" style="text-align:left">${x.date}</td><td class="amt nm" style="text-align:left"><a href="/invoices/${x.id}" target="_blank">Invoice #${x.number}</a></td><td></td>
+          <td class="amt" style="text-align:left">${x.po_no}</td><td class="amt">${fmt(x.total)}</td><td class="amt">${fmt(x.open)}</td>
+          <td class="${manual ? '' : 'amt'}">${manual ? `<input class="r payin" data-k="${k}" data-j="${j}" value="${v ? v.toFixed(2) : ''}" inputmode="decimal">` : (v ? fmt(v) : '')}</td></tr>`; }).join('') : '';
       const cell = manual
         ? `<input class="r payin" data-k="${k}" value="${pay ? pay.toFixed(2) : ''}" inputmode="decimal">
-           ${hidden(r, pay)}`
+           ${hidden(r)}`
         : `<span style="padding:0 8px;font-weight:600">${pay ? fmt(pay) : ''}</span>`;
       return `<tr class="${pay ? 'picked' : ''}"><td style="text-align:center">${manual ? `<input type="checkbox" class="tick" data-k="${k}" ${pay ? 'checked' : ''}>` : (pay ? '✓' : '')}</td>
-        <td class="amt" style="text-align:left">${r.date}</td><td class="amt" style="text-align:left">${link}</td>
+        <td class="amt" style="text-align:left">${r.date}</td><td class="amt" style="text-align:left;white-space:nowrap">${r.subs ? `<button type="button" class="tw" data-k="${k}" title="Show the bills" aria-expanded="${!!r.show}">${r.show ? '▾' : '▸'}</button>` : ''}${link}${r.recv ? `<br><small class="muted">Receiving ${r.recv}</small>` : ''}${note}</td>
         <td class="amt" style="text-align:left">${r.gst || ''}</td><td class="amt" style="text-align:left">${r.po_no || ''}</td><td class="amt">${fmt(r.total)}</td>
-        <td class="amt">${fmt(r.open)}</td><td class="${manual ? '' : 'amt'}">${cell}</td></tr>`;
+        <td class="amt">${fmt(r.open)}</td><td class="${manual ? '' : 'amt'}">${cell}</td></tr>` + bills;
     }).join('');
+    rows.forEach((r, k) => { if (!r.subs) return; const c = tb.querySelector(`.tick[data-k="${k}"]:not([data-j])`); if (c) c.indeterminate = r.pay > 0 && r.subs.some(x => !x.pay); });
+    tb.querySelectorAll('.tw').forEach(b => b.addEventListener('click', () => { const r = rows[b.dataset.k]; r.show = !r.show; render(); }));
     const fr = document.getElementById('findrow');
-    const applyFind = () => { const v = fr.value.trim().toLowerCase(); tb.querySelectorAll('tr').forEach(tr => { tr.style.display = !v || tr.textContent.toLowerCase().includes(v) ? '' : 'none'; }); };
-    fr.oninput = applyFind; applyFind();
+    const applyFind = () => { const v = fr.value.trim().toLowerCase();
+      let grp = false; tb.querySelectorAll('tr').forEach(tr => { const s = tr.classList.contains('subbill'), hit = !v || tr.textContent.toLowerCase().includes(v); if (!s) grp = hit; tr.style.display = hit || (s && grp) || (!s && tr.nextElementSibling && tr.nextElementSibling.classList.contains('subbill') && inside(tr, v)) ? '' : 'none'; }); };
+    const inside = (tr, v) => { for (let n = tr.nextElementSibling; n && n.classList.contains('subbill'); n = n.nextElementSibling) if (n.textContent.toLowerCase().includes(v)) return true; return false; };
+    fr.oninput = () => { const v = fr.value.trim().toLowerCase();      // typing an invoice number opens the summary it is on
+      let ch = false; if (v.length > 2) rows.forEach(r => { if (r.subs && !r.show && r.subs.some(x => x.number.toLowerCase().includes(v) || x.po_no.toLowerCase().includes(v))) r.show = ch = true; }); if (ch) render(); else applyFind(); };
+    applyFind();
     tb.querySelectorAll('.tick').forEach(t => t.addEventListener('change', () => {
-      const r = rows[t.dataset.k];
+      const r = rows[t.dataset.k], x = t.dataset.j === undefined ? null : r.subs[t.dataset.j], cur = (x || r).pay;
+      let v = 0;
       if (t.checked) {
-        const used = rows.reduce((s, x) => s + (x === r ? 0 : x.pay), 0);
-        r.pay = amountTyped ? r2(Math.max(0, Math.min(r.open, num(amount.value) - used))) : r.open;
-        if (amountTyped && !r.pay) r.pay = r.open;
-      } else r.pay = 0;
+        const room = num(amount.value) - rows.reduce((s, z) => s + z.pay, 0) + cur;
+        v = amountTyped ? r2(Math.max(0, Math.min((x || r).open, room))) : (x || r).open;
+        if (!v) v = (x || r).open;
+      }
+      if (x) { x.pay = v; sum(r); } else setPay(r, v);
       syncAmount(); render();
     }));
     tb.querySelectorAll('.payin').forEach(i => {
-      i.addEventListener('change', () => { const r = rows[i.dataset.k]; r.pay = r2(Math.min(num(i.value), r.open)); syncAmount(); render(); });
+      i.addEventListener('change', () => { const r = rows[i.dataset.k], x = i.dataset.j === undefined ? null : r.subs[i.dataset.j], v = r2(Math.max(0, Math.min(num(i.value), (x || r).open)));
+        if (x) { x.pay = v; sum(r); } else setPay(r, v); syncAmount(); render(); });
       i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); i.dispatchEvent(new Event('change')); } });
     });
     totals();
@@ -182,6 +217,45 @@
   function syncAmount() {
     if (!amountTyped) amount.value = rows.reduce((s, r) => s + r.pay, 0).toFixed(2);
   }
+
+  // the bank's own list of paid invoices: find every bill in its summary and tick only that bill
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+  document.getElementById('paidbtn').addEventListener('click', () => { const b = document.getElementById('paidbox'); b.hidden = !b.hidden; if (!b.hidden) document.getElementById('paidtext').focus(); });
+  document.getElementById('paidfind').addEventListener('click', async () => {
+    const out = document.getElementById('paidout');
+    if (!data) { out.innerHTML = '<p class="red">Choose the customer first.</p>'; return; }
+    const all = {}, bare = {};
+    rows.forEach(r => (r.subs || (r.id ? [Object.assign(r, {number: r.label.replace('Invoice #', '')})] : [])).forEach(x => {
+      const n = x.number.toUpperCase(); all[n] = {r, x}; const b = n.replace(/[A-Z]+$/, ''); bare[b] = bare[b] ? 'many' : {r, x}; }));
+    const list = [];
+    document.getElementById('paidtext').value.split(/\n/).forEach(line => {
+      const w = line.trim().split(/[\s;|]+/).filter(Boolean); if (!w.length) return;
+      let k = w.findIndex(s => all[s.toUpperCase()] || bare[s]); if (k < 0) k = w.findIndex(s => /^\d{3,}[A-Za-z]?$/.test(s)); if (k < 0) return;
+      const rest = w.slice(k + 1).filter(s => /^[\d,]*\.?\d+$/.test(s)); list.push({n: w[k].toUpperCase(), amt: rest.length ? num(rest[rest.length - 1]) : null}); });
+    if (!list.length) { out.innerHTML = '<p class="red">No invoice numbers found in the text.</p>'; return; }
+    const miss = list.filter(l => !all[l.n] && (!bare[l.n] || bare[l.n] === 'many')).map(l => l.n);
+    const known = miss.length ? await fetch('/api/customer/' + cust.value + '/bills?n=' + encodeURIComponent(miss.join(','))).then(r => r.json()).catch(() => ({})) : {};
+    const tax = document.getElementById('paidtax').checked, seen = {};
+    rows.forEach(r => setPay(r, 0));
+    let bank = 0, ok = 0, wh = 0, extra = 0;
+    const lines = list.map(l => {
+      const h = all[l.n] || (bare[l.n] !== 'many' && bare[l.n]); bank += l.amt || 0;
+      if (h && seen[h.x.key]) return [l, h, 'bad', 'Twice in the list, counted once'];
+      if (!h) { const p = known[l.n]; return [l, null, 'bad', p ? (p.paid ? 'Already paid on ' + p.paid : 'Not open') : 'No such bill for this customer', p]; }
+      seen[h.x.key] = 1; ok++;
+      const a = l.amt === null ? h.x.open : l.amt, short = r2(h.x.open - a); if (l.amt === null) bank += a;
+      h.x.pay = short > 0 && !tax ? a : h.x.open; sum(h.r); h.r.show = true;
+      if (short > 0.004 && tax) { wh = r2(wh + short); return [l, h, 'warn', 'Tax deducted ' + fmt(short)]; }
+      if (short > 0.004) return [l, h, 'warn', 'Short by ' + fmt(short) + ', stays unpaid'];
+      if (short < -0.004) { extra = r2(extra - short); return [l, h, 'warn', 'Paid ' + fmt(-short) + ' too much, kept as advance']; }
+      return [l, h, 'ok', '✓ Full bill']; });
+    amount.value = r2(rows.reduce((s, r) => s + r.pay, 0) + extra).toFixed(2); amountTyped = true;
+    wht.value = wh ? wh.toFixed(2) : ''; whtShow(); setMode('manual');
+    const bad = lines.filter(z => z[2] === 'bad'), col = {ok: 'green', warn: '', bad: 'red'};
+    out.innerHTML = `<p style="margin:0 0 6px"><b>${ok} of ${list.length} bills found and ticked.</b> Bank's list ${fmt(bank)}${bad.length ? ` · <span class="red">${bad.length} to check</span>` : ''}</p>
+      <table><tr><th>Invoice</th><th>Summary</th><th class="n">Bill</th><th class="n">Bank paid</th><th>Result</th></tr>${lines.sort((a, b) => (a[2] === 'ok') - (b[2] === 'ok')).map(([l, h, c, t, p]) =>
+        `<tr><td>${esc(l.n)}</td><td>${h && (h.r.summary || h.r.recv) ? (h.r.summary || h.r.recv) : (p && p.summary) || ''}</td><td class="n">${h ? fmt(h.x.open) : ''}</td><td class="n">${l.amt === null ? '' : fmt(l.amt)}</td><td class="${col[c]}">${c === 'warn' ? '<b>' + esc(t) + '</b>' : esc(t)}</td></tr>`).join('')}</table>`;
+  });
 
   function totals() {
     const manual = modeInput.value === 'manual';

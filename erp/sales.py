@@ -125,6 +125,7 @@ def customer_form(cid=None):
                 credit_limit=to_paisa(f.get("credit_limit")), opening_balance=to_paisa(f.get("opening_balance")),
                 opening_date=parse_date(f.get("opening_date")), notes=f.get("notes", "").strip(),
                 active=1 if f.get("active") else 0, bill_submit=1 if f.get("bill_submit") else 0, price_lock=1 if f.get("price_lock") else 0,
+                bill_mode="single" if f.get("bill_mode") == "single" else "", recv_next=f.get("recv_next", type=int) or None,
                 payment_mode="billwise" if f.get("payment_mode") == "billwise" else "fifo",
                 statement_mode="open" if f.get("statement_mode") == "open" else "activity",
                 send_by=f.get("send_by") if f.get("send_by") in ("whatsapp", "email", "both") else "whatsapp",
@@ -376,6 +377,22 @@ def customer_whatsapp(cid, what):
     return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.customer_view", cid=cid))
 
 
+@bp.route("/api/customer/<int:cid>/bills")
+def customer_bills_api(cid):
+    """Bills of this customer by number, open or not: on which summary, and when they were paid (for the bank's list of paid invoices)."""
+    from .ledger import paid_by_invoice
+    get_customer(cid)
+    want = [v.strip().upper() for v in request.args.get("n", "").split(",") if v.strip()][:500]
+    info, out = paid_by_invoice(cid), {}
+    for n in want:
+        r = q("""SELECT i.id, (SELECT s.number FROM bill_summary_invoices l JOIN bill_summaries s ON s.id = l.summary_id WHERE l.invoice_id = i.id) AS sno
+                 FROM invoices i WHERE i.customer_id = ? AND i.void = 0 AND CAST(i.number AS TEXT) = ?""", (cid, n), one=True)
+        if r:
+            d = info.get(r["id"]) or {"open": 0, "pays": []}
+            out[n] = {"summary": r["sno"] or "", "paid": nice_date(max(p["date"] for p in d["pays"])) if d["pays"] and not d["open"] else ""}
+    return jsonify(out)
+
+
 @bp.route("/api/customer/<int:cid>")
 def customer_api(cid):
     c = get_customer(cid)
@@ -397,7 +414,7 @@ def customer_api(cid):
                         WHERE i.id IN ({','.join('?' * len(ids))}) ORDER BY i.date, i.number""", ids):
             open_list.append({"id": i["id"], "number": i["number"], "inv_po": i["inv_po"] or "", "date": nice_date(i["date"]),
                               "due": nice_date(i["due_date"]), "overdue": (i["due_date"] or i["date"]) < today(),
-                              "total": plain(i["total"]), "open": plain(open_by_inv[i["id"]]), "summary": sums.get(i["id"]),
+                              "total": plain(i["total"]), "open": plain(open_by_inv[i["id"]]), "summary": None if c["bill_mode"] == "single" else sums.get(i["id"]), "recv": (sums.get(i["id"]) or {}).get("no", ""),
                               "po": ({"id": i["po_id"], "po_no": i["po_no"], "combined_no": i["combined_no"]}
                                      if i["po_id"] and i["combined_no"] else None)})
     recent = q("""SELECT * FROM (
@@ -421,7 +438,7 @@ def customer_api(cid):
     descs, units = ({str(k): r[col] for k, r in mine.items() if (r[col] or "").strip()} for col in ("description", "unit"))
     return jsonify(own_items=sorted(mine if show is None else show), descs=descs, units=units, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
                              "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"]), "hide": hidden_fields(co)} if co else None),
-                   id=c["id"], name=c["name"], payment_mode=c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
+                   id=c["id"], name=c["name"], payment_mode="billwise" if c["bill_mode"] == "single" else c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
                    balance=plain(balance(cid)), credit_limit=plain(c["credit_limit"]),
                    opening_open=plain(opening_left), credit=plain(credit), open_invoices=open_list,
@@ -978,7 +995,7 @@ def invoices():
     from .perms import has
     hbl = hbl_co() if has("invoices.edit") else None
     pend = pending_counts()[2]
-    return render_template("invoices.html", today_iso=today(), custs=scoped_customer_list(False), show_type=any(r["i"]["btype"] for r in out) or bool(a.get("btype")), pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
+    return render_template("invoices.html", any_single=q("SELECT 1 FROM customers WHERE bill_mode = 'single' LIMIT 1", one=True), today_iso=today(), custs=scoped_customer_list(False), show_type=any(r["i"]["btype"] for r in out) or bool(a.get("btype")), pend=pend, rows=out, delivery_text=delivery_text, hbl=hbl, any_hbl=any(r["i"]["hbl_dc"] for r in out), reps=q("SELECT * FROM reps ORDER BY name"),
                            total=sum(r["i"]["total"] for r in out if not r["i"]["void"]),
                            open_total=sum(r["open"] for r in out))
 
@@ -1920,7 +1937,7 @@ def invoices_print():
     from . import batchpdf, billsum, gstinv
     from .companies import co_images, co_settings
     what = request.form.get("what")
-    if what not in ("invoices", "dcs", "slips", "summary", "items", "pack", "billpack", "invdc"):
+    if what not in ("invoices", "dcs", "slips", "summary", "items", "pack", "billpack", "invdc", "separate"):
         abort(400)
     ids = _ticked_ids()
     if not ids:
@@ -1931,8 +1948,11 @@ def invoices_print():
         return _back_to_list()
     items = batchpdf.collect(ids)
     cos = {d["inv"]["company_id"] for d in items}
-    if what in ("summary", "items", "pack", "billpack") and len(cos) > 1:
+    if what in ("summary", "items", "pack", "billpack", "separate") and len(cos) > 1:
         flash("A summary is for one company. Tick the invoices of one company.", "err")
+        return _back_to_list()
+    if what == "separate" and (len({d["inv"]["customer_id"] for d in items}) > 1 or items[0]["inv"]["customer_id"] not in billsum.single_customers()):
+        flash("The receiving page is for ONE customer whose bills stay separate (like JS Bank). Tick the bills of that customer only, or switch it on in Customers > Edit > Bills are sent.", "err")
         return _back_to_list()
     if what in ("summary", "items", "pack", "billpack"):
         kinds = {}
@@ -1945,7 +1965,7 @@ def invoices_print():
     cid = items[0]["inv"]["company_id"]
     s_, imgs = co_settings(cid), co_images(cid)
     summ_no = ""
-    if what in ("summary", "items", "pack", "billpack"):
+    if what in ("summary", "items", "pack", "billpack", "separate"):
         try:
             sm, _created = billsum.summary_for(cid, ids, g.user["id"], today())
         except billsum.SummaryClash as e:
@@ -1966,18 +1986,20 @@ def invoices_print():
                     stis.append(fh.read())
         hbl_c = company["hbl_customer_id"]
         pdf = batchpdf.build_pack(items, s_, imgs, summ_no, stis, undertaking=bool(hbl_c) and {d["inv"]["customer_id"] for d in items} == {hbl_c}, gst_label=label_no)
+    elif what == "separate":      # one receiving page, then every bill with its own undertaking
+        pdf = batchpdf.build_separate(items, s_, imgs, summ_no)
     elif what == "billpack":      # branch summary, item summary, then for every bill: its invoice followed by its DC
         pdf = batchpdf.build_billpack(items, s_, imgs, summ_no)
     elif what == "invdc":         # no summary: for every bill its invoice, then its DC
         pdf = batchpdf.build_invdc(items, s_, imgs)
     else:
         pdf = batchpdf.build(items, what, s_, imgs, summary_no=summ_no)
-    if what in ("invoices", "pack", "billpack", "invdc"):          # printing the bills = the bills are made: show "Bill done" where nothing was marked yet
+    if what in ("invoices", "pack", "billpack", "invdc", "separate"):          # printing the bills = the bills are made: show "Bill done" where nothing was marked yet
         for d in items:
             if not d["inv"]["void"] and stage_of(d["inv"]) == 0:
                 set_stage(d["inv"]["id"], 1, g.user["name"])
         commit()
-    label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "pack": "Bill_pack", "billpack": "Bill_pack", "invdc": "Invoice_DC"}[what]
+    label = {"invoices": "Invoices", "dcs": "DCs", "slips": "Slips", "summary": "Summary", "items": "Item_summary", "pack": "Bill_pack", "billpack": "Bill_pack", "invdc": "Invoice_DC", "separate": "Receiving"}[what]
     nums = sorted((d["inv"]["number"] for d in items), key=inv_no_key)
     names = {d["inv"]["cname"] for d in items}
     span = str(nums[0]) if nums[0] == nums[-1] else f"{nums[0]}-{nums[-1]}"
@@ -2044,7 +2066,7 @@ def summaries():
                 WHERE 1 = 1 {cw.replace('s.company_id', 'b.company_id')} ORDER BY bl.id DESC LIMIT 100""", ca)
     groups = {r["id"]: [] for r in rows}
     if groups:
-        for r in q(f"""SELECT l.summary_id, i.id, i.customer_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id
+        for r in q(f"""SELECT l.summary_id, i.id, i.customer_id, i.number FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id
                        WHERE i.void = 0 AND l.summary_id IN ({','.join('?' * len(groups))})""", list(groups)):
             groups[r["summary_id"]].append(r)
     pay = _summary_paid(groups)
@@ -2220,6 +2242,7 @@ def _summary_or_404(sid):
 @bp.route("/summaries/<int:sid>")
 def summary_view(sid):
     """Click a summary number: its invoices come up again. Open one to change its price, or take it out of the summary (it becomes 'not billed' again)."""
+    from . import billsum
     s = _summary_or_404(sid)
     cw, ca = rep_filter()
     rows = q(f"""SELECT i.*, c.name AS customer, b.name AS branch, b.code AS bcode FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id
@@ -2229,7 +2252,7 @@ def summary_view(sid):
     live = [r for r in rows if not r["void"]]
     sub_dates = sorted({r["submitted_on"] for r in live if r["submitted_on"]})
     return render_template("summary_view.html", s=s, rows=rows, total=sum(r["total"] or 0 for r in rows), stage_of=stage_of, gst_ok=gst_ok, gst=gst,
-                           n_live=len(live), n_sub=sum(1 for r in live if r["submitted_on"]), sub_dates=sub_dates, today=today(),
+                           n_live=len(live), n_sub=sum(1 for r in live if r["submitted_on"]), sub_dates=sub_dates, today=today(), single=bool(rows) and rows[0]["customer_id"] in billsum.single_customers(),
                            pay=_summary_paid({sid: [r for r in live]})[sid])
 
 
@@ -2245,6 +2268,8 @@ def _summary_paid(groups):
         for r in invs:
             merged.update(info[r["customer_id"]])
         out[sid_] = paid_status([r["id"] for r in invs], merged)
+        out[sid_]["n"] = len(invs)
+        out[sid_]["left"] = [r for r in invs if (merged.get(r["id"]) or {}).get("open")]
     return out
 
 
@@ -2917,6 +2942,8 @@ def payment_view(pid):
                     (SELECT SUM(i2.total) FROM bill_summary_invoices b2 JOIN invoices i2 ON i2.id = b2.invoice_id WHERE b2.summary_id = s.id AND i2.void = 0) AS t_all
                     FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
                     WHERE bi.invoice_id IN (SELECT id FROM invoices WHERE customer_id = ?)""", (p["customer_id"],))}
+    if q("SELECT bill_mode FROM customers WHERE id = ?", (p["customer_id"],), one=True)["bill_mode"] == "single":
+        sinfo = {}
     grouped, by_sum = [], {}
     for w in went:
         si = sinfo.get(w["inv"]["id"]) if w["inv"] else None

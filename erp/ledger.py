@@ -424,6 +424,8 @@ def _no_key(n):
 def unpaid_bills(customer_rows, as_of=None):
     """For the 'Unpaid bills' download: one group per customer with each bill still owed (part paid ones at what is left),
     its submission (summary) date and summary number, plus any opening balance or advance, so the total is the balance."""
+    from .billsum import single_customers
+    single = single_customers()          # their bills stay one line each
     groups = []
     for c in customer_rows:
         open_by_inv, opening_left, credit = open_items(c["id"])
@@ -439,7 +441,7 @@ def unpaid_bills(customer_rows, as_of=None):
             for i in q(f"SELECT id, number, date, total FROM invoices WHERE id IN ({marks}) ORDER BY date, number", ids):
                 owed = open_by_inv[i["id"]]
                 sn = sm.get(i["id"], "")
-                if sn and sn in by_sum:                    # the bills of one summary make one line
+                if sn and sn in by_sum and c["id"] not in single:                    # the bills of one summary make one line
                     g = by_sum[sn]
                     g["amount"] += owed
                     g["bills"].append(i["number"])

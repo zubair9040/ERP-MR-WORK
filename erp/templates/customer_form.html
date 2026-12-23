@@ -26,6 +26,10 @@
     <p class="muted wide" style="margin:-4px 0 0">NTN and STRN are printed in the buyer box of the sales tax (GST) invoice.</p>
     <label>Sales rep<select name="rep_id"><option value="">—</option>
       {% for r in reps %}<option value="{{ r.id }}" {{ 'selected' if v('rep_id')|string == r.id|string }}>{{ r.code }} · {{ r.name }}</option>{% endfor %}</select></label>
+    <label>Bills are sent<select name="bill_mode">
+      <option value="">On a summary, paid together</option>
+      <option value="single" {{ 'selected' if v('bill_mode') == 'single' }}>Separately: the summary is only a receiving page, each bill has its own undertaking and is paid by its own number</option></select></label>
+    <label>Next receiving no (only for separate bills)<input name="recv_next" type="number" min="1" value="{{ v('recv_next') or '' }}" placeholder="e.g. 705"></label>
     <label>Payments are usually applied<select name="payment_mode">
       <option value="fifo" {{ 'selected' if v('payment_mode', 'fifo') != 'billwise' }}>Oldest bills first (FIFO)</option>
       <option value="billwise" {{ 'selected' if v('payment_mode') == 'billwise' }}>Bill-wise (choose bills)</option></select></label>

@@ -3500,3 +3500,95 @@ def test_sales_by_month_date_and_branch_show_paid_and_unpaid(app):
             x("DELETE FROM customer_branches WHERE customer_id = ?", (cid,))
             x("DELETE FROM customers WHERE id = ?", (cid,))
             commit()
+
+
+def test_receiving_page_customer_keeps_every_bill_separate(app):
+    """JS Bank: one receiving page with its own number series, then each bill with its own undertaking and no sales tax invoice; bills are paid one by one."""
+    import io
+    from pypdf import PdfReader
+    from erp import billsum
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        gst_before = q("SELECT COUNT(*) AS n FROM gst_invoices", one=True)["n"]
+        cid = x("INSERT INTO customers (name, code, company_id, terms_days, created_at, bill_mode, recv_next) VALUES ('RECV Bank', 'RCV1', ?, 30, '', 'single', 90705)", (co,))
+        oth = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('GROUP Bank', 'GRP1', ?, 30, '')", (co,))
+        def bill(c_, n):
+            i = x("INSERT INTO invoices (number, date, due_date, customer_id, company_id, subtotal, tax, total, po_no, created_at) VALUES (?, '2026-06-05', '2026-06-05', ?, ?, 10000, 1800, 11800, ?, '')", (n, c_, co, f"PO-{n}"))
+            x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, 'P', 'PEN', 1, 10000, 10000, 'item', 1)", (i,))
+            return i
+        ids, others = [bill(cid, 990201 + k) for k in range(3)], [bill(oth, 990211 + k) for k in range(2)]
+        commit()
+    import re as re_
+    tok = re_.search(r'name="_csrf" value="([^"]+)"', admin.get("/customers/new").text).group(1)
+    post = lambda url, **d: admin.post(url, data={"_csrf": tok, **d})
+    try:
+        r = post("/invoices/print", what="separate", inv=[str(i) for i in ids])
+        assert r.mimetype == "application/pdf"
+        pages = [p.extract_text() for p in PdfReader(io.BytesIO(r.data)).pages]
+        assert len(pages) == 2 + 2 * 3
+        assert all("BILLS RECEIVING" in p and "90705" in p and "990201" in p and "990203" in p for p in pages[:2])
+        assert "UNDERTAKING" in pages[2] and "Invoice No. 990201" in pages[2] and "PO-990201" in pages[2] and "990202" not in pages[2]
+        assert "RECV Bank" in pages[2] and "Habib" not in pages[2] and "GST Inv" not in pages[2]
+        assert "INVOICE" in pages[3] and "UNDERTAKING" in pages[4] and "Invoice No. 990202" in pages[4]
+        assert not any("SALES TAX INVOICE" in p for p in pages)
+        post("/invoices/print", what="separate", inv=[str(i) for i in ids])                       # printed again: the same number
+        with app.app_context():
+            s = q("SELECT s.* FROM bill_summaries s JOIN bill_summary_invoices l ON l.summary_id = s.id WHERE l.invoice_id = ?", (ids[0],))
+            assert [r_["number"] for r_ in s] == [90705] and q("SELECT COUNT(*) AS n FROM gst_invoices", one=True)["n"] == gst_before
+            assert q("SELECT recv_next FROM customers WHERE id = ?", (cid,), one=True)["recv_next"] == 90706
+        assert post("/invoices/print", what="separate", inv=[str(i) for i in others]).status_code == 302      # a customer who pays by summary: refused
+        assert post("/invoices/print", what="separate", inv=[str(ids[0]), str(others[0])]).status_code == 302
+        # payment: each bill is offered alone, with its receiving number, and paying one leaves the others open
+        api = admin.get(f"/api/customer/{cid}").get_json()
+        assert api["payment_mode"] == "billwise" and all(i["summary"] is None and i["recv"] == 90705 for i in api["open_invoices"])
+        r = post("/payments/new", customer_id=cid, amount="118", date="2026-07-01", method="Bank", apply_mode="manual", alloc_invoice=[str(ids[1])], alloc_amount=["118"])
+        assert r.status_code == 302 and "990202" in admin.get(r.headers["Location"]).text
+        assert [i["number"] for i in admin.get(f"/api/customer/{cid}").get_json()["open_invoices"]] == [990201, 990203]
+        k = admin.get(f"/api/customer/{cid}/bills?n=990202,990203,123").get_json()
+        assert k["990202"]["paid"] and k["990202"]["summary"] == 90705 and not k["990203"]["paid"] and "123" not in k
+        page = admin.get("/summaries?paid=part&q=90705").text
+        assert "1 of 3 paid" in page
+        rep = admin.get("/reports/open-invoices?cust=RCV1").text
+        assert "990201" in rep and "990203" in rep and "Summary (" not in rep
+        with app.test_request_context():
+            from erp import notify
+            st = notify.statement_data(cid, "2026-01-01", "2026-12-31")
+            st = st["st"] if isinstance(st, dict) and "st" in st else (st[1] if isinstance(st, tuple) else st)
+            assert not any(l["type"] == "Summary" for l in st["lines"])
+            sid = q("SELECT id FROM bill_summaries WHERE number = 90705", one=True)["id"]
+        assert "Receiving page only" in admin.get(f"/summaries/{sid}").text
+        with app.app_context():
+            billsum.cancel_summary(sid)
+            assert billsum.next_receiving_no(cid) == 90705                                      # undone: the number is used again
+        assert "Next receiving no" in admin.get(f"/customers/{cid}/edit").text
+    finally:
+        with app.app_context():
+            for i in ids + others:
+                for t in ("payment_allocations", "bill_summary_invoices", "invoice_lines"):
+                    x(f"DELETE FROM {t} WHERE invoice_id = ?", (i,))
+            x("DELETE FROM bill_summaries WHERE number = 90705")
+            for c_ in (cid, oth):
+                x("DELETE FROM payments WHERE customer_id = ?", (c_,))
+                x("DELETE FROM invoices WHERE customer_id = ?", (c_,))
+                x("DELETE FROM customers WHERE id = ?", (c_,))
+            commit()
+
+
+def test_update_switches_js_bank_to_the_receiving_page_once(tmp_path):
+    import sqlite3
+    from erp import db
+    p = str(tmp_path / "js.db")
+    db.init_db(p)
+    con = sqlite3.connect(p)
+    con.executescript("DELETE FROM settings WHERE key = 'js_receiving_v1'; INSERT INTO customers (id, name) VALUES (901, 'Js Bank Ltd'), (902, 'Habib Bank');")
+    con.commit(); con.close()
+    db.init_db(p)
+    con = sqlite3.connect(p)
+    assert con.execute("SELECT bill_mode, recv_next FROM customers ORDER BY id DESC LIMIT 2").fetchall() == [("", None), ("single", 705)]
+    con.execute("UPDATE customers SET bill_mode = '' WHERE id = 901"); con.commit(); con.close()
+    db.init_db(p)                 # switched off by hand: stays off
+    con = sqlite3.connect(p)
+    assert con.execute("SELECT bill_mode FROM customers WHERE id = 901").fetchone()[0] == ""
+    con.close()

@@ -595,9 +595,11 @@ def _by_summary(rows):
         for m in q(f"""SELECT bi.invoice_id, s.id, s.number, s.date FROM bill_summary_invoices bi JOIN bill_summaries s ON s.id = bi.summary_id
                        WHERE bi.invoice_id IN ({','.join('?' * len(part))}) ORDER BY s.id""", part):
             on[m["invoice_id"]] = m                      # the latest summary wins
+    from .billsum import single_customers
+    single = single_customers()
     out, groups = [], {}
     for r in rows:
-        m = on.get(r.get("id"))
+        m = on.get(r.get("id")) if r["c"]["id"] not in single else None      # separate bills stay one line each
         if not m:
             out.append(r)
             continue
