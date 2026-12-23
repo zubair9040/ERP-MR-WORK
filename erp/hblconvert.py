@@ -68,7 +68,7 @@ def erp_item(cust, cost_code):
     cc = str(cost_code or "").strip()
     if not cc:
         return None
-    return (q("""SELECT it.id, it.code, it.name FROM customer_prices cp JOIN items it ON it.id = cp.item_id
+    return (q("""SELECT it.id, it.code, COALESCE(NULLIF(TRIM(cp.description), ''), it.name) AS name FROM customer_prices cp JOIN items it ON it.id = cp.item_id
                  WHERE cp.customer_id = ? AND UPPER(TRIM(cp.cost_code)) = UPPER(?) ORDER BY it.id LIMIT 1""", (cust, cc), one=True)
             or q("SELECT id, code, name FROM items WHERE UPPER(TRIM(hbl_code)) = UPPER(?) ORDER BY id LIMIT 1", (cc,), one=True)
             or q("SELECT id, code, name FROM items WHERE code = ? ORDER BY id LIMIT 1", (cc,), one=True))

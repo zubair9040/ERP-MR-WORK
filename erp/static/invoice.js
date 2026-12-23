@@ -3,7 +3,7 @@
   const grid = JSON.parse(document.getElementById('griddata').textContent);
   const inv = JSON.parse(document.getElementById('invdata').textContent);
   const byCode = {};
-  let ownItems = null, custDescs = {}, custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
+  let ownItems = null, custDescs = {}, custUnits = {}, custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
   const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();      // stray double / trailing spaces in an item code never stop it matching
   items.forEach(i => { byCode[norm(i.code)] = i; });
   const body = document.querySelector('#grid tbody');
@@ -54,7 +54,7 @@
   function findItem(v) {
     let it = byCode[v];
     if (it || !v) return it;
-    const hits = items.filter(x => norm(x.name) === v || norm(x.desc) === v);                                   // the name was typed instead of the code
+    const hits = items.filter(x => norm(x.name) === v || norm(x.desc) === v || norm(custDescs[x.id] || '') === v);                                   // the name was typed instead of the code
     if (hits.length === 1) return hits[0];
     const pre = items.filter(x => norm(x.code).startsWith(v) && (!ownItems || x.kind !== 'item' || ownItems.has(x.id)));      // a code that is only the start of one item
     return pre.length === 1 ? pre[0] : undefined;
@@ -72,7 +72,8 @@
       tr.querySelector('[name=description]').value = custDescs[it.id] || it.desc;       // this customer's own wording first
       const p = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price;
       tr.querySelector('[name=price]').value = p;
-      if (it.unit && !tr.querySelector('[name=unit]').value) tr.querySelector('[name=unit]').value = it.unit;
+      const um = custUnits[it.id] || it.unit;
+      if (um && !tr.querySelector('[name=unit]').value) tr.querySelector('[name=unit]').value = um;
       if (it.kind === 'subtotal') { tr.querySelector('[name=qty]').value = ''; tr.querySelector('[name=price]').value = ''; }
     }
     try { fillPoQty(tr); } catch (e) { /* the PO QTY helper must never stop the totals */ }
@@ -242,14 +243,14 @@
       if (ownItems && it.kind === 'item' && !ownItems.has(it.id)) return;      // a customer with its own item list (Bank Islami ...) sees only its own items
       const p = it.kind === 'item' ? (custPrices[it.id] || compPrices[it.id] || it.price) : it.price, o = document.createElement('option');
       o.value = norm(it.code);
-      o.textContent = it.name + (p && !/^0*\.?0*$/.test(String(p)) ? ' · price ' + p : '');
+      o.textContent = (custDescs[it.id] || it.name) + (p && !/^0*\.?0*$/.test(String(p)) ? ' · price ' + p : '');
       dl.appendChild(o);
     });
   }
   function loadCustomer() {
     if (!cust.value) return;
     fetch('/api/customer/' + cust.value + (inv.id ? '?exclude_invoice=' + inv.id : '')).then(r => r.json()).then(c => {
-      ownItems = (c.price_mode === 'customer' && c.own_items && c.own_items.length) ? new Set(c.own_items) : null; custDescs = c.descs || {}; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
+      ownItems = (c.price_mode === 'customer' && c.own_items && c.own_items.length) ? new Set(c.own_items) : null; custDescs = c.descs || {}; custUnits = c.units || {}; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
       setText('s_name', c.name);
       showLastDiscount(c.last_discount);
       setText('s_bal', fmt(num(c.balance)));

@@ -23,7 +23,7 @@
   </div>
   {% endif %}
   <div class="step">
-    <h4>{{ '' if it else '2. ' }}The item</h4>
+    <h4>{{ '' if it else '2. ' }}The item</h4>{% if it and cust_prices %}<p class="muted hint" style="margin:0 0 10px">These are the item's general texts, for customers who have no row of their own below. Changing them does not change any customer below.</p>{% endif %}
     <div class="form2">
       <label>Item code (typed on invoices)<input name="code" value="{{ v('code') }}" required style="text-transform:uppercase"></label>
       <label>Name<input name="name" value="{{ v('name') }}" required></label>
@@ -40,19 +40,15 @@
       <label class="for-disc">Discount percent (e.g. 5 for 5% off)<input name="percent" value="{{ request.form.percent if request.form else ('%g'|format(-it.percent) if it and it.percent else '') }}"></label>
     </div>
   </div>
-  {% if it %}<div class="step for-item"><h4>Customers' own prices <span class="muted" style="font-weight:400">(a customer's price is used on that customer's invoices only)</span></h4>
-      <table style="margin-top:6px"><tr><th>Customer</th><th>Cost code</th><th>Name on this customer's DC</th><th>Description on this customer's invoice</th><th>Brand (record only)</th><th class="n">Price</th><th>Remove</th></tr>
-      {% for r in cust_prices %}<tr><td>{{ r.name }}</td><td><input name="cu_cost_{{ r.customer_id }}" value="{{ r.cost_code }}" style="text-transform:uppercase;width:150px"></td>
-        <td><input name="cu_dc_{{ r.customer_id }}" value="{{ r.dc_name }}" placeholder="same as the item" style="min-width:170px"></td>
-        <td><input name="cu_desc_{{ r.customer_id }}" value="{{ r.description }}" placeholder="same as the item" style="min-width:170px"></td>
-        <td><input name="cu_brand_{{ r.customer_id }}" value="{{ r.brand }}" placeholder="same as the item" style="min-width:130px"></td>
-        <td><input name="cu_price_{{ r.customer_id }}" value="{{ r.price|rate_plain }}" inputmode="decimal" style="width:120px;text-align:right"></td>
-        <td><input type="checkbox" name="cu_del_{{ r.customer_id }}" style="width:auto"></td></tr>
-      {% else %}<tr><td colspan="7" class="muted">No customer has an own price for this item yet.</td></tr>{% endfor %}
-      <tr><td><input name="new_cust" list="custlist" placeholder="Add a customer: type its name" style="min-width:220px"></td><td><input name="new_cost" placeholder="Cost code" style="text-transform:uppercase;width:150px"></td>
-        <td><input name="new_dc" placeholder="Name on DC" style="min-width:170px"></td><td><input name="new_desc" placeholder="Description" style="min-width:170px"></td><td><input name="new_brand" placeholder="Brand" style="min-width:130px"></td>
-        <td><input name="new_price" inputmode="decimal" placeholder="Price" style="width:120px;text-align:right"></td><td></td></tr></table>
-      <datalist id="custlist">{% for n in cust_names %}<option value="{{ n }}">{% endfor %}</datalist></div>{% endif %}
+  {% if it %}<div class="step for-item"><h4>What prints for each customer <span class="muted" style="font-weight:400">(every customer is separate; open one to change it)</span></h4>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-top:8px">
+    {% for r in cust_prices %}<a href="{{ url_for('sales.item_customer', item_id=it.id, cid=r.customer_id) }}" style="display:block;border:1px solid var(--line,#cbd5e1);border-radius:10px;padding:12px 14px;color:inherit;text-decoration:none;overflow-wrap:anywhere">
+      <b style="font-size:15px">{{ r.name }}</b>{% if not r.checked %} <span class="tag open">Please check</span>{% endif %}
+      <div class="muted" style="font-size:12px;margin-top:8px">DC</div><div>{{ r.dc_name }}</div>
+      <div class="muted" style="font-size:12px;margin-top:6px">Invoice</div><div>{{ r.description }}</div>
+      <div style="margin-top:8px"><b>{{ r.price|rate if r.price else 'no own price' }}</b> <span style="float:right;color:var(--accent,#4f46e5);font-weight:600">Edit</span></div></a>
+    {% endfor %}
+    <a href="{{ url_for('sales.item_customer', item_id=it.id) }}" style="display:flex;align-items:center;justify-content:center;min-height:90px;border:1px dashed var(--line,#94a3b8);border-radius:10px;font-weight:600;text-decoration:none">+ Add another customer</a></div></div>{% endif %}
   <div class="step"><details {{ 'open' if it }}><summary>More options (optional): price per company, warehouse</summary>
     <div class="form2" style="margin-top:10px">
       {% if it %}<label>Belongs to company<select name="item_company"><option value="">All companies (shared)</option>{% for co_ in comps %}<option value="{{ co_.id }}" {{ 'selected' if (request.form.item_company if request.form else (it.company_id or '')) | string == co_.id | string }}>{{ co_.name }} only</option>{% endfor %}</select></label>{% endif %}

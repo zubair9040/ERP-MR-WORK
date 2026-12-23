@@ -73,6 +73,7 @@
   const ITEMS = {{ items|map(attribute='code')|list|tojson }}, DATA = {{ items|map(attribute='description')|list|tojson }},
         NAMES = {{ items|map(attribute='name')|list|tojson }}, UNITS = {{ items|map(attribute='unit')|list|tojson }}, PRICES = {{ items|map(attribute='price')|list|tojson }};
   const LINES = {{ lines|tojson }};
+  let own = {};            // how the chosen customer calls the items
   const body = document.querySelector('#qgrid tbody'), taxIn = document.getElementById('qtax');
   const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const num = v => { const n = parseFloat(String(v || '').replace(/,/g, '')); return isNaN(n) ? 0 : n; };
@@ -98,7 +99,7 @@
       '<td class="amt"></td><td class="c-x"><button type="button" class="del" title="Remove this line">✕</button></td>';
     const code = r.querySelector('[name=code]');
     code.addEventListener('change', () => { const k = ITEMS.findIndex(c => c && c.toUpperCase() === code.value.trim().toUpperCase()); if (k < 0) return;
-      r.querySelector('[name=description]').value = DATA[k] || NAMES[k]; r.querySelector('[name=unit]').value = UNITS[k] || ''; r.querySelector('[name=price]').value = (PRICES[k] / 100).toFixed(4).replace(/0{1,2}$/, '');
+      r.querySelector('[name=description]').value = (own[ITEMS[k].toUpperCase()] || {}).desc || DATA[k] || NAMES[k]; r.querySelector('[name=unit]').value = (own[ITEMS[k].toUpperCase()] || {}).unit || UNITS[k] || ''; r.querySelector('[name=price]').value = ((own[ITEMS[k].toUpperCase()] || {}).price ?? PRICES[k] / 100).toFixed(4).replace(/0{1,2}$/, '');
       if (!r.querySelector('[name=qty]').value) r.querySelector('[name=qty]').value = 1; totals(); });
     r.querySelector('.del').onclick = () => { r.remove(); if (!body.rows.length) add(); totals(); };
     r.querySelectorAll('input').forEach(i => {
@@ -119,7 +120,9 @@
   const CUST = {{ customers|map(attribute='name')|list|tojson }}, IDS = {{ customers|map(attribute='id')|list|tojson }};
   const ADDR = {{ customers|map(attribute='address')|list|tojson }};
   cn.addEventListener('input', () => { const k = CUST.indexOf(cn.value); ci.value = k >= 0 ? IDS[k] : '';
-    if (k >= 0) { const a = document.querySelector('[name=customer_address]'); if (!a.value) a.value = ADDR[k] || ''; } });
+    if (k >= 0) { const a = document.querySelector('[name=customer_address]'); if (!a.value) a.value = ADDR[k] || ''; } wording(); });
+  function wording() { own = {}; if (ci.value) fetch('/api/wording/' + ci.value).then(r => r.ok ? r.json() : {}).then(w => { own = w; }).catch(() => {}); }
+  wording();
 })();
 </script>
 {% endblock %}

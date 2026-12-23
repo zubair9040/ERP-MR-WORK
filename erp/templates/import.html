@@ -78,9 +78,9 @@
     {% for r in preview %}<tr><td><b>{{ r.number }}</b></td><td>{{ r.dc }}</td><td>{{ r.date or '(set by the form)' }}{% if kind == 'bipl_bills' and not r.date_from_dc %} <span class="tag open" title="No date on its DC in the sheet">no DC date</span>{% endif %}</td>{% if kind == 'bipl_bills' %}<td>{{ r.cc }} {{ r.branch }}<div class="muted" style="font-size:12px">{{ r.address }}</div></td>{% endif %}<td>{{ r.po }} {{ r.req }}</td><td class="n">{{ r.lines|length }}</td><td class="n">{{ '{:,.2f}'.format(r.total_incl) }}</td>
       <td>{% if r.number in unpaid_ids %}<span class="tag open">Unpaid</span>{% else %}<span class="tag paid">Paid</span>{% endif %}</td></tr>{% endfor %}
   {% elif kind == 'items' %}
-    <tr><th>Item code</th><th>Item</th><th>Description (printed)</th><th>Brand (record)</th><th>Cost code</th><th>Category</th><th>Customer</th><th>U/M</th><th class="n">Price</th></tr>
-    {% for r in preview %}<tr><td><b>{{ r.code }}</b></td><td>{{ r.name }}</td><td>{{ r.description if r.description is not none else '' }}</td><td class="muted">{{ r.brand if r.brand is not none else '' }}</td>
-      <td>{{ r.cost_code if r.cost_code is not none else '' }}</td><td>{{ r.category if r.category is not none else '' }}</td><td>{% if r.customer %}<b>{{ r.customer }}</b>{% else %}<span class="muted">all customers</span>{% endif %}</td><td>{{ r.unit }}</td>
+    <tr><th>Item code</th><th>Customer</th><th>Prints on DC</th><th>Prints on invoice</th><th>Brand (record)</th><th>Cost code</th><th>Category</th><th>U/M</th><th class="n">Price</th></tr>
+    {% for r in preview %}<tr><td><b>{{ r.code }}</b></td><td>{% if r.customer %}<b>{{ r.customer }}</b>{% elif opts.price_customer %}<b>the chosen customer</b>{% else %}<span class="muted">all customers</span>{% endif %}</td><td>{{ r.dc_name or r.description or r.name }}</td><td>{{ r.description or r.name }}</td><td class="muted">{{ r.brand if r.brand is not none else '' }}</td>
+      <td>{{ r.cost_code if r.cost_code is not none else '' }}</td><td>{{ r.category if r.category is not none else '' }}</td><td>{{ r.unit }}</td>
       <td class="n">{{ ('%g'|format(r.percent) ~ '%') if r.kind == 'discount' else r.price|rate }}</td></tr>{% endfor %}
   {% else %}
     <tr><th>Customer</th><th>Type</th><th>Date</th><th>Num</th><th>Due</th><th class="n">Open balance</th></tr>

@@ -11,6 +11,7 @@ from flask import Blueprint, flash, g, redirect, render_template, request, url_f
 from .auth import rep_filter
 from .companies import customer_company, get_company
 from .db import commit, q, settings, to_rate, x
+from .wording import overlay, text as own_text
 
 bp = Blueprint("poread", __name__, url_prefix="/po-read")
 
@@ -431,7 +432,7 @@ def _mine(customer_id):
 def match_items(descs, company_id, customer_id=None):
     """{desc: (item dict, 'exact' | 'close')} using the item name, description, DC name or code. Active items of this company come first; an inactive item
     or one of another company is still found (marked with item['flag']) so a price is never lost just because of that."""
-    items = q("SELECT id, code, name, description, dc_name, unit, price, active, company_id FROM items WHERE kind IN ('item','service')")
+    items = overlay(q("SELECT id, code, name, description, dc_name, unit, price, active, company_id FROM items WHERE kind IN ('item','service')"), customer_id)
     mine = _mine(customer_id)
     if mine:                         # this customer has its own item list: only those items are used (another customer's / company's items never show)
         items = [it for it in items if it["id"] in mine]
@@ -568,7 +569,7 @@ def build(parsed, customer_id, incl_tax):
     co = get_company(customer_company(customer_id))
     descs = {r["desc"] for r in parsed["rows"]}
     m = match_items(descs, co["id"] if co else None, customer_id)
-    every = q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')")
+    every = overlay(q("SELECT id, code, name, description, dc_name, unit, price, active FROM items WHERE kind IN ('item','service')"), customer_id)
     mine_ = _mine(customer_id)
     all_items = [it for it in every if it["id"] in mine_] if mine_ else every
     others = [it for it in every if it["id"] not in mine_] if mine_ else []
@@ -635,7 +636,7 @@ def _item_pick(cid, co):
     cp = {r["item_id"]: r["price"] for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ?", (cid,))} if price_mode(co) == "customer" else {}
     kp = {r["item_id"]: r["price"] for r in q("SELECT item_id, price FROM item_company_prices WHERE company_id = ?", (co["id"],))} if co else {}
     out = []
-    for it in q("SELECT id, code, name, description, unit, price FROM items WHERE active = 1 AND kind IN ('item','service') AND code != '' ORDER BY code"):
+    for it in overlay(q("SELECT id, code, name, description, unit, price FROM items WHERE active = 1 AND kind IN ('item','service') AND code != '' ORDER BY code"), cid):
         pr = cp.get(it["id"]) or kp.get(it["id"]) or it["price"] or 0
         out.append({"code": it["code"], "name": (it["description"] or it["name"] or "")[:90], "unit": it["unit"] or "", "price": round(pr / 100, 4) if pr else 0})
     return out
@@ -849,7 +850,7 @@ def make():
             if it and dsc and _clean(dsc):                            # remember: this customer's PO text = this item
                 x("INSERT INTO po_aliases (customer_id, text_key, item_id, updated_at) VALUES (?,?,?,datetime('now')) "
                   "ON CONFLICT(customer_id, text_key) DO UPDATE SET item_id = excluded.item_id, updated_at = excluded.updated_at", (cid, _clean(dsc), it["id"]))
-            lines.append({"item_id": it["id"] if it else None, "code": code if it else "", "description": ((it["description"] or it["name"]) if it else f.get(f"desc_{gi}_{li}", "").strip()),
+            lines.append({"item_id": it["id"] if it else None, "code": code if it else "", "description": (own_text(it, cid) if it else f.get(f"desc_{gi}_{li}", "").strip()),
                           "unit": f.get(f"unit_{gi}_{li}", "").strip(), "qty": qty, "rate": rate, "amount": round(qty * rate), "ctn_qty": ""})
         if not lines:
             continue

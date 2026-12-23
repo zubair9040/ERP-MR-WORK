@@ -7,6 +7,7 @@ from .auth import check_customer_access, is_rep, rep_filter
 from .companies import default_company_id, get_company, next_invoice_number
 from .db import commit, mul_rnd, now, pct_rnd, parse_date, q, settings, to_paisa, to_rate, rate_str, today, x
 from .perms import has
+from .wording import overlay
 
 bp = Blueprint("orders", __name__, url_prefix="/orders")
 
@@ -33,8 +34,9 @@ def _customers():
     return q(f"SELECT c.id, c.name, c.address FROM customers c WHERE c.active = 1 {where} ORDER BY c.name COLLATE NOCASE", args)
 
 
-def _items():
-    return q("SELECT id, code, name, description, unit, price FROM items WHERE active = 1 AND kind = 'item' ORDER BY code, name")
+def _items(cid=None):
+    """The items; with a customer, as THAT customer calls them and at its own price."""
+    return overlay(q("SELECT id, code, name, description, unit, price FROM items WHERE active = 1 AND kind = 'item' ORDER BY code, name"), cid, with_price=True)
 
 
 def _read_lines(f, items_by_code, can_price):
@@ -117,7 +119,7 @@ def new(oid=None):
             if not c:
                 raise ValueError("Choose the customer (shop) from the list.")
             check_customer_access(c)
-            lines = _read_lines(f, {i["code"].upper(): i for i in _items() if i["code"]}, has("orders.price"))
+            lines = _read_lines(f, {i["code"].upper(): i for i in _items(cid) if i["code"]}, has("orders.price"))
         except ValueError as e:
             flash(str(e), "err")
             return _form(order, [], f)

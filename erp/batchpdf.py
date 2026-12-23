@@ -18,6 +18,7 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, Table, TableStyle
 from xml.sax.saxutils import escape
 
+from . import docdata
 from .db import fmt, q, rnd
 
 W, H = A4
@@ -93,8 +94,10 @@ def collect(ids):
                  LEFT JOIN customer_branches b ON b.id = i.branch_id WHERE i.id IN ({marks}) ORDER BY i.date, i.number""", list(ids))
     out = []
     for r in rows:
-        lines = q("""SELECT l.*, COALESCE((SELECT cp.cost_code FROM customer_prices cp WHERE cp.customer_id = ? AND cp.item_id = l.item_id), it.hbl_code, '') AS hcode, COALESCE(NULLIF((SELECT cp2.dc_name FROM customer_prices cp2 WHERE cp2.customer_id = ? AND cp2.item_id = l.item_id), ''), NULLIF(it.dc_name, ''), (SELECT i2.dc_name FROM items i2 WHERE i2.dc_name != '' AND UPPER(TRIM(i2.code)) = UPPER(TRIM(l.code)) LIMIT 1), '') AS dcname FROM invoice_lines l LEFT JOIN items it ON it.id = l.item_id
-                     WHERE l.invoice_id = ? AND l.kind != 'subtotal' ORDER BY l.sort""", (r["customer_id"], r["customer_id"], r["id"]))
+        lines = q("""SELECT l.*, COALESCE((SELECT cp.cost_code FROM customer_prices cp WHERE cp.customer_id = ? AND cp.item_id = l.item_id), it.hbl_code, '') AS hcode FROM invoice_lines l LEFT JOIN items it ON it.id = l.item_id
+                     WHERE l.invoice_id = ? AND l.kind != 'subtotal' ORDER BY l.sort""", (r["customer_id"], r["id"]))
+        dcn = docdata.dc_names(lines, r["customer_id"])
+        lines = [dict(l, dcname=docdata.dc_text(dcn, l)) for l in lines]
         rate = r["tax_rate"] or 0
         addr = (r["deliver_to"] or "").strip() or r["hbl_loc"] or " ".join(v for v in (r["bname"], r["baddress"]) if v) or r["caddress"] or ""
         out.append({"inv": r, "btype": (r["branch_type"] or r["bbtype"] or ""), "lines": lines, "dc": r["hbl_dc"] or r["number"], "req": r["hbl_req"] or r["ref_no"] or "",

@@ -40,6 +40,7 @@
 (function () {
   const ITEMS = {{ items_json|tojson }}, EXISTING = {{ existing|tojson }}, CAN_PRICE = {{ 'true' if can_price else 'false' }};
   const byCode = Object.fromEntries(ITEMS.map(i => [i.code.toUpperCase(), i]));
+  let own = {};            // how the chosen customer calls the items
   const body = document.querySelector('#grid tbody');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const fmt = n => n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -58,8 +59,8 @@
     const code = tr.querySelector('[name=code]');
     function fill(keepPrice) {
       code.value = code.value.trim().toUpperCase(); const it = byCode[code.value];
-      tr.querySelector('[name=description]').value = it ? it.desc : ''; tr.querySelector('[name=unit]').value = it ? it.unit : '';
-      if (it && !keepPrice) tr.querySelector('[name=price]').value = it.price.toFixed(4).replace(/0{1,2}$/, '');
+      tr.querySelector('[name=description]').value = it ? ((own[code.value] || {}).desc || it.desc) : ''; tr.querySelector('[name=unit]').value = it ? ((own[code.value] || {}).unit || it.unit) : '';
+      if (it && !keepPrice) tr.querySelector('[name=price]').value = ((own[code.value] || {}).price ?? it.price).toFixed(4).replace(/0{1,2}$/, '');
       recalc();
     }
     code.addEventListener('change', () => fill(false));
@@ -76,6 +77,14 @@
   document.getElementById('addrow').onclick = () => { addRow().querySelector('[name=qty]').focus(); };
   EXISTING.forEach(l => addRow(l)); ensureBlank(); recalc();
   const cust = document.getElementById('customer'); if (!cust.value) cust.focus();
+  function wording(changed) {
+    if (!cust.value) return;
+    fetch('/api/wording/' + cust.value).then(r => r.ok ? r.json() : {}).then(w => { own = w;
+      body.querySelectorAll('tr').forEach(tr => { const c = tr.querySelector('[name=code]').value.trim().toUpperCase(), it = byCode[c]; if (!it) return;
+        tr.querySelector('[name=description]').value = (own[c] || {}).desc || it.desc; tr.querySelector('[name=unit]').value = (own[c] || {}).unit || it.unit;
+        if (changed) tr.querySelector('[name=price]').value = ((own[c] || {}).price ?? it.price).toFixed(4).replace(/0{1,2}$/, ''); }); recalc(); }).catch(() => {});
+  }
+  cust.addEventListener('change', () => wording(true)); wording(false);
   if (navigator.geolocation) navigator.geolocation.getCurrentPosition(p => { document.getElementById('lat').value = p.coords.latitude; document.getElementById('lng').value = p.coords.longitude; }, () => {}, {timeout: 8000});
 })();
 </script>

@@ -222,7 +222,7 @@ RULES = {
     "hbl.index": "invoices.edit", "hbl.set_customer": "invoices.edit", "hbl.set_numbers": "invoices.edit", "hbl.mark_delivered": "invoices.edit", "hbl.set_rule": "invoices.edit", "hbl.read_record": "invoices.edit", "hbl.load_branches": "customers.edit", "hbl.app_page": "invoices.edit",
     "hbl.api_lookup": "invoices.edit", "hbl.api_pos": "invoices.edit", "hbl.api_next": "invoices.edit", "hbl.api_po": "invoices.edit",
     "hbl.api_import": "invoices.edit", "hbl.api_bill": "invoices.edit", "hbl.items": "items.edit",
-    "sales.items": "items.view", "sales.items_set_group": "items.edit", "sales.item_form": "items.edit",
+    "sales.items": "items.view", "sales.items_set_group": "items.edit", "sales.item_form": "items.edit", "sales.item_customer": "items.edit", "sales.items_wording_ok": "items.edit", "sales.wording_api": ("invoices.view", "orders.create", "quotes.create"),
     "ops.credit_notes": "returns.view", "ops.credit_view": "returns.view", "ops.credit_pdf": "returns.view",
     "ops.credit_new": "returns.create", "ops.credit_edit": "returns.create", "ops.credit_void": "returns.void",
     "ops.suppliers": "purchases.view", "ops.supplier_view": "purchases.view",

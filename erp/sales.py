@@ -9,6 +9,7 @@ from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, r
                    send_file, url_for)
 
 from . import notify
+from . import wording
 from .auth import can, check_customer_access, co_in, current_companies, is_rep, rep_filter, roles
 from .db import commit, fmt, fmt_rate, next_number, pct_rnd, nice_date, now, parse_date, plain, q, settings, to_paisa, to_rate, rate_str, today, x
 from .ledger import apply_payments, balance, customers_with_balance, open_items, statement, summary_map
@@ -232,8 +233,8 @@ def customer_prices(cid):
                 if rate:
                     x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
                          ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cid, iid_, rate, now()))
-                else:
-                    x("DELETE FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, iid_))
+                else:                              # price cleared: the catalogue price is used again; the customer's own wording stays
+                    x("UPDATE customer_prices SET price = 0, updated_at = ? WHERE customer_id = ? AND item_id = ? AND price != 0", (now(), cid, iid_))
         code = request.form.get("new_code", "").strip().upper()
         if code:
             it = q("SELECT id FROM items WHERE code = ? COLLATE NOCASE AND kind = 'item'", (code,), one=True)
@@ -251,11 +252,11 @@ def customer_prices(cid):
         return redirect(url_for("sales.customer_prices", cid=cid))
     show = request.args.get("show", "")
     if show == "all":           # every item of the list, with this customer's price (blank = none): tick the unwanted / 0-price ones and delete
-        rows = q("""SELECT i.id, i.code, i.name, i.price AS catalogue, p.price, p.updated_at FROM items i
+        rows = q("""SELECT i.id, i.code, COALESCE(NULLIF(p.description, ''), i.name) AS name, i.price AS catalogue, p.price, p.updated_at FROM items i
                     LEFT JOIN customer_prices p ON p.item_id = i.id AND p.customer_id = ?
                     WHERE i.kind = 'item' AND i.active = 1 ORDER BY i.code, i.name""", (cid,))
     else:
-        rows = q("""SELECT i.id, i.code, i.name, i.price AS catalogue, p.price, p.updated_at FROM customer_prices p JOIN items i ON i.id = p.item_id
+        rows = q("""SELECT i.id, i.code, COALESCE(NULLIF(p.description, ''), i.name) AS name, i.price AS catalogue, p.price, p.updated_at FROM customer_prices p JOIN items i ON i.id = p.item_id
                     WHERE p.customer_id = ? ORDER BY i.code, i.name""", (cid,))
     return render_template("customer_prices.html", c=c, rows=rows, show=show)
 
@@ -406,7 +407,7 @@ def customer_api(cid):
     co = get_company(c["company_id"])
     from .companies import price_mode
     mode = price_mode(co)
-    prices = {str(r["item_id"]): rate_str(r["price"]) for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ?", (cid,))} if mode == "customer" else {}
+    prices = {str(r["item_id"]): rate_str(r["price"]) for r in q("SELECT item_id, price FROM customer_prices WHERE customer_id = ? AND price > 0", (cid,))} if mode == "customer" else {}      # a row without a price only holds the wording
     comp_prices = {str(r["item_id"]): rate_str(r["price"]) for r in q("SELECT item_id, price FROM item_company_prices WHERE company_id = ?", (co["id"],))} if co else {}
     last = q("SELECT id, number, date FROM invoices WHERE customer_id = ? AND void = 0 AND id != ? AND EXISTS "
              "(SELECT 1 FROM invoice_lines l WHERE l.invoice_id = invoices.id AND l.percent IS NOT NULL) ORDER BY date DESC, number DESC LIMIT 1",
@@ -415,8 +416,9 @@ def customer_api(cid):
     if last:
         pcts = [r["percent"] for r in q("SELECT percent FROM invoice_lines WHERE invoice_id = ? AND percent IS NOT NULL ORDER BY sort", (last["id"],))]
         last_discount = {"number": last["number"], "date": nice_date(last["date"]), "percents": pcts}
-    descs = {str(r["item_id"]): r["description"] for r in q("SELECT item_id, description FROM customer_prices WHERE customer_id = ? AND TRIM(COALESCE(description, '')) != ''", (cid,))}
-    return jsonify(own_items=[r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ?", (cid,))], descs=descs, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
+    mine = wording.own(cid)
+    descs, units = ({str(k): r[col] for k, r in mine.items() if (r[col] or "").strip()} for col in ("description", "unit"))
+    return jsonify(own_items=list(mine), descs=descs, units=units, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
                              "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"]), "hide": hidden_fields(co)} if co else None),
                    id=c["id"], name=c["name"], payment_mode=c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
@@ -431,6 +433,16 @@ def customer_api(cid):
                            for r in recent])
 
 
+@bp.route("/api/wording/<int:cid>")
+def wording_api(cid):
+    """{ITEM CODE: how this customer calls it, and its own price (null = the normal price)} for the order and quotation screens."""
+    get_customer(cid)
+    prices = wording.own_prices(cid)
+    return jsonify({(r["code"] or "").upper(): {"desc": r["description"], "unit": r["unit"] or "", "price": prices[r["id"]] / 100 if r["id"] in prices else None} for r in
+                    q("""SELECT i.id, i.code, cp.description, cp.unit FROM customer_prices cp JOIN items i ON i.id = cp.item_id
+                         WHERE cp.customer_id = ? AND TRIM(COALESCE(cp.description, '')) != ''""", (cid,))})
+
+
 # ---- items -------------------------------------------------------------------------------
 @bp.route("/items")
 def items():
@@ -441,7 +453,6 @@ def items():
     co_f = a.get("company", type=int)
     where, args = [], {}
     if s:
-        where.append("(i.name LIKE :s OR i.code LIKE :s OR i.description LIKE :s OR i.brand LIKE :s OR i.hbl_code LIKE :s)")
         args["s"] = f"%{s}%"
     cats_sel = [c_ for c_ in a.getlist("category") if c_]
     if cats_sel:
@@ -454,14 +465,18 @@ def items():
     ow, oa = item_scope("i.company_id")                  # an item added to one company stays in that company
     iw += ow
     args.update(oa)
-    show_cat = a.get("only_own") != "1"            # normal prices are always listed (so the 0-price ones are easy to find and delete); tick "Only customers' own prices" to hide them
+    sw = " AND (i.name LIKE :s OR i.code LIKE :s OR i.description LIKE :s OR i.dc_name LIKE :s OR i.brand LIKE :s OR i.hbl_code LIKE :s)" if s else ""
+    csw = " AND (i.code LIKE :s OR cp.description LIKE :s OR cp.dc_name LIKE :s OR cp.brand LIKE :s OR cp.cost_code LIKE :s)" if s else ""      # a customer's row is found by ITS wording
+    todo = a.get("todo") == "1"                          # only the rows whose wording a person still has to look at
+    show_cat = a.get("only_own") != "1" and not todo            # normal prices are always listed (so the 0-price ones are easy to find and delete); tick "Only customers' own prices" to hide them
     rows = []
     if show_cat:
         # an item that only exists for a customer's own price (normal price 0, someone has a price for it) is not listed as a "normal price for all customers"
         zero = " AND NOT (i.kind = 'item' AND i.price = 0 AND EXISTS (SELECT 1 FROM customer_prices z WHERE z.item_id = i.id))"
         if a.get("hide0") == "1":
             zero += " AND (i.price > 0 OR i.kind != 'item')"
-        for r in q(f"SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price, i.hbl_code AS shown_cost FROM items i WHERE 1 = 1 {iw}{zero} ORDER BY i.code LIMIT 3000", args):
+        for r in q(f"""SELECT i.*, NULL AS cust_id, '' AS cust_name, i.price AS shown_price, i.hbl_code AS shown_cost, 1 AS checked,
+                       COALESCE(NULLIF(i.description, ''), i.name) AS p_inv, COALESCE(NULLIF(i.dc_name, ''), NULLIF(i.description, ''), i.name) AS p_dc, i.unit AS p_unit FROM items i WHERE 1 = 1 {iw}{sw}{zero} ORDER BY i.code LIMIT 3000""", args):
             rows.append(dict(r))
     cw, ca = rep_filter()
     cond, cargs = "", {**args, **ca}
@@ -471,8 +486,9 @@ def items():
     if co_f:
         cond += " AND c.company_id = :cof"
         cargs["cof"] = co_f
-    for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, cp.price AS shown_price, COALESCE(cp.cost_code, '') AS shown_cost FROM customer_prices cp JOIN items i ON i.id = cp.item_id
-                   JOIN customers c ON c.id = cp.customer_id WHERE 1 = 1 {iw} {cw} {cond} ORDER BY i.code, c.name COLLATE NOCASE LIMIT 3000""", cargs):
+    for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, cp.price AS shown_price, COALESCE(cp.cost_code, '') AS shown_cost, cp.checked,
+                          cp.description AS p_inv, cp.dc_name AS p_dc, cp.unit AS p_unit FROM customer_prices cp JOIN items i ON i.id = cp.item_id
+                   JOIN customers c ON c.id = cp.customer_id WHERE 1 = 1 {iw}{csw} {"AND cp.checked = 0" if todo else ""} {cw} {cond} ORDER BY i.code, c.name COLLATE NOCASE LIMIT 3000""", cargs):
         rows.append(dict(r))
     rows.sort(key=lambda r: (r["kind"] != "item", (r["code"] or "").upper(), (r["cust_name"] or "").upper()))
     if a.get("sort") == "category":
@@ -480,8 +496,92 @@ def items():
     names = [r["name"] for r in q(f"SELECT DISTINCT c.name FROM customers c WHERE c.active = 1 {cw.replace(' c.', ' c.')} ORDER BY c.name COLLATE NOCASE LIMIT 1500", ca)]
     return render_template("items.html", rows=rows[:3000], kinds=ITEM_KINDS, co_f=co_f, comps=companies(), cust_txt=cust_txt, cust_names=names, show_cat=show_cat,
                            cats=ITEM_CATEGORIES, cats_sel=cats_sel, truncated=len(rows) > 3000,
-                           filtered=bool(s or cats_sel or cust_txt or a.get("inactive") or a.get("sort") or co_f or a.get("only_own") or a.get("hide0")),
+                           filtered=bool(s or cats_sel or cust_txt or a.get("inactive") or a.get("sort") or co_f or a.get("only_own") or a.get("hide0") or todo), n_todo=_n_todo(),
                            n_inactive=q("SELECT COUNT(*) AS n FROM items WHERE active = 0", one=True)["n"])
+
+
+def _n_todo(cid=None):
+    """How many customer rows still wait for a person to check their wording (in the companies you see; or of one customer)."""
+    cw, ca = rep_filter()
+    ow, oa = item_scope("i.company_id")
+    return q(f"""SELECT COUNT(*) AS n FROM customer_prices cp JOIN items i ON i.id = cp.item_id JOIN customers c ON c.id = cp.customer_id
+                 WHERE cp.checked = 0 AND i.active = 1 {ow} {cw}""" + (" AND c.id = :onlyc" if cid else ""), {**ca, **oa, **({"onlyc": cid} if cid else {})}, one=True)["n"]
+
+
+@bp.route("/items/wording-ok", methods=["POST"])
+def items_wording_ok():
+    """The ticked customer rows were looked at: their wording is right."""
+    n = 0
+    for v in request.form.getlist("cp"):
+        c_, _, i_ = v.partition("-")
+        if c_.isdigit() and i_.isdigit():
+            x("UPDATE customer_prices SET checked = 1 WHERE customer_id = ? AND item_id = ?", (int(c_), int(i_)))
+            n += 1
+    commit()
+    flash(f"{n} row(s) marked OK." if n else "Tick the customers' rows first.", "ok" if n else "err")
+    back = request.form.get("back", "")
+    return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.items"))
+
+
+@bp.route("/items/<int:item_id>/customer", methods=["GET", "POST"])
+@bp.route("/items/<int:item_id>/customer/<int:cid>", methods=["GET", "POST"])
+def item_customer(item_id, cid=None):
+    """One item code for ONE customer: what prints on its DC and on its invoice, its price, unit, cost code and brand. Nothing of another customer is changed here."""
+    it = q("SELECT * FROM items WHERE id = ? AND kind IN ('item','service')", (item_id,), one=True) or abort(404)
+    f = request.form
+    c = get_customer(cid) if cid else None
+    row = q("SELECT * FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, item_id), one=True) if cid else None
+    if cid and not row:
+        abort(404)
+    cw, ca = rep_filter()
+    others = q(f"""SELECT c.id, c.name, cp.checked FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id WHERE cp.item_id = :it {cw} ORDER BY c.name COLLATE NOCASE""", {**ca, "it": item_id})
+    names = [r["name"] for r in q(f"SELECT c.name FROM customers c WHERE c.active = 1 {cw} ORDER BY c.name COLLATE NOCASE LIMIT 2000", ca)] if not cid else []
+
+    def page(err=None):
+        if err:
+            flash(err, "err")
+        vals = {k: f.get(k, "") for k in ("dc_name", "description", "price", "unit", "cost_code", "brand", "customer")} if request.method == "POST" else {
+            "dc_name": row["dc_name"] if row else "", "description": row["description"] if row else "", "price": (rate_str(row["price"]) if row["price"] else "") if row else "",
+            "unit": row["unit"] if row else it["unit"], "cost_code": row["cost_code"] if row else "", "brand": row["brand"] if row else "", "customer": ""}
+        return render_template("item_customer.html", it=it, c=c, row=row, v=vals, others=others, names=names, todo=_n_todo())
+    if request.method == "GET":
+        return page()
+    if row and f.get("do") == "remove":
+        x("DELETE FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, item_id))
+        commit()
+        flash(f"{it['code']} was removed from {c['name']}'s list. Old bills are not changed.", "ok")
+        return redirect(url_for("sales.items"))
+    if not c:
+        nm = " ".join(f.get("customer", "").split())
+        c = q(f"SELECT c.* FROM customers c WHERE LOWER(TRIM(c.name)) = LOWER(:nm) {cw} ORDER BY c.active DESC LIMIT 1", {**ca, "nm": nm}, one=True) if nm else None
+        if not c:
+            return page("Pick the customer from the list.")
+        if any(o["id"] == c["id"] for o in others):
+            nm, c = c["name"], None
+            return page(f"{nm} already has this item. Open its own row to change it.")
+    dc, desc = " ".join(f.get("dc_name", "").split()), " ".join(f.get("description", "").split())
+    if not dc or not desc:
+        nm = c["name"]
+        c = c if cid else None
+        return page(f"Fill both boxes for {nm}: what prints on the DC and what prints on the invoice.")
+    try:
+        rate = to_rate(f.get("price")) if f.get("price", "").strip() else 0
+    except ValueError:
+        c = c if cid else None
+        return page("The price is not a valid number.")
+    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand, unit, checked) VALUES (?,?,?,?,?,?,?,?,?,1)
+         ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at, cost_code = excluded.cost_code, dc_name = excluded.dc_name,
+           description = excluded.description, brand = excluded.brand, unit = excluded.unit, checked = 1""",
+      (c["id"], item_id, rate, now(), f.get("cost_code", "").strip().upper(), dc, desc, f.get("brand", "").strip(), f.get("unit", "").strip()))
+    commit()
+    flash(f"{it['code']} saved for {c['name']} only.", "ok")
+    if f.get("do") == "next":
+        n = q(f"""SELECT cp.item_id, cp.customer_id FROM customer_prices cp JOIN items i ON i.id = cp.item_id JOIN customers c ON c.id = cp.customer_id
+                  WHERE cp.checked = 0 AND i.active = 1 {cw} ORDER BY c.id != :thisc, i.code LIMIT 1""", {**ca, "thisc": c["id"]}, one=True)
+        if n:
+            return redirect(url_for("sales.item_customer", item_id=n["item_id"], cid=n["customer_id"]))
+        flash("Every row is checked.", "ok")
+    return redirect(url_for("sales.item_customer", item_id=item_id, cid=c["id"]))
 
 
 def item_scope(col):
@@ -692,8 +792,9 @@ def item_form(item_id=None):
             x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand) VALUES (?,?,?,?,?,?,?,?)
                  ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, cost_code = excluded.cost_code, dc_name = excluded.dc_name,
                    description = excluded.description, brand = excluded.brand, updated_at = excluded.updated_at""",
-              (cust["id"], dup["id"], vals[4], now(), (f.get("hbl_code") or "").strip().upper(), " ".join((f.get("dc_name") or "").split()),
-               (f.get("description") or "").strip(), (f.get("brand") or "").strip()))
+              (cust["id"], dup["id"], vals[4], now(), (f.get("hbl_code") or "").strip().upper(), " ".join((f.get("dc_name") or f.get("description") or vals[1]).split()),
+               (f.get("description") or vals[1]).strip(), (f.get("brand") or "").strip()))
+            x("UPDATE customer_prices SET unit = CASE WHEN ? != '' THEN ? ELSE unit END, checked = 1 WHERE customer_id = ? AND item_id = ?", (vals[3], vals[3], cust["id"], dup["id"]))
             commit()
             flash(f"Item code {vals[0]} already existed, so it was kept and {cust['name']} now has its own price for it. Other customers are not changed.", "ok")
             return redirect(url_for("sales.items"))
@@ -714,13 +815,12 @@ def item_form(item_id=None):
                  opening_cost, barcode, location, pcs_per_ctn, grp) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals[:4] + (0 if cust_only else vals[4],) + vals[5:])
             if cust_only:                                  # the typed price + cost code belong to this customer only
                 x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand) VALUES (?,?,?,?,?,?,?,?)""",
-                  (cust["id"], new_id, vals[4], now(), (f.get("hbl_code") or "").strip().upper(), " ".join((f.get("dc_name") or "").split()),
-                   (f.get("description") or "").strip(), (f.get("brand") or "").strip()))
+                  (cust["id"], new_id, vals[4], now(), (f.get("hbl_code") or "").strip().upper(), " ".join((f.get("dc_name") or f.get("description") or vals[1]).split()),
+                   (f.get("description") or vals[1]).strip(), (f.get("brand") or "").strip()))
             x("UPDATE items SET hbl_code = ?, category = ?, brand = ? WHERE id = ?", ("" if cust_only else f.get("hbl_code", "").strip().upper(), f.get("category") if f.get("category") in ITEM_CATEGORIES else "",
                                                                                    f.get("brand", "").strip(), new_id))
             x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (_item_company(f), f.get("dc_name", "").strip(), new_id))
         iid_now = item_id or new_id
-        _save_item_customer_prices(iid_now, f, kind)
         for co_ in companies():                        # this item's price for each company (blank = the normal price above)
             raw = (f.get(f"cp_{co_['id']}") or "").strip()
             try:
@@ -740,45 +840,8 @@ def item_form(item_id=None):
                            **_item_form_extra(item_id))
 
 
-def _save_item_customer_prices(item_id, f, kind):
-    """The 'Customers' own prices' table of the item form: change a customer's price / cost code, remove it, or add a customer (typed name) with a price."""
-    if kind not in ("item", "service"):
-        return
-    for r in q("SELECT customer_id FROM customer_prices WHERE item_id = ?", (item_id,)):
-        cid = r["customer_id"]
-        if f.get(f"cu_del_{cid}"):
-            x("DELETE FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, item_id))
-            continue
-        if f"cu_price_{cid}" not in f:
-            continue
-        raw = (f.get(f"cu_price_{cid}") or "").strip()
-        try:
-            rate = to_rate(raw) if raw else 0
-        except ValueError:
-            continue
-        x("UPDATE customer_prices SET price = ?, cost_code = ?, dc_name = ?, description = ?, brand = ?, updated_at = ? WHERE customer_id = ? AND item_id = ?",
-          (rate, (f.get(f"cu_cost_{cid}") or "").strip().upper(), " ".join((f.get(f"cu_dc_{cid}") or "").split()), (f.get(f"cu_desc_{cid}") or "").strip(),
-           (f.get(f"cu_brand_{cid}") or "").strip(), now(), cid, item_id))
-    name = " ".join((f.get("new_cust") or "").split())
-    if name:
-        cu = q("SELECT id FROM customers WHERE LOWER(TRIM(name)) = LOWER(?) ORDER BY active DESC LIMIT 1", (name,), one=True)
-        if not cu:
-            flash(f"Customer '{name}' was not found, so its own price was not added.", "err")
-            return
-        try:
-            rate = to_rate(f.get("new_price")) if (f.get("new_price") or "").strip() else 0
-        except ValueError:
-            rate = 0
-        x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand) VALUES (?,?,?,?,?,?,?,?)
-             ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, cost_code = excluded.cost_code, dc_name = excluded.dc_name,
-               description = excluded.description, brand = excluded.brand, updated_at = excluded.updated_at""",
-          (cu["id"], item_id, rate, now(), (f.get("new_cost") or "").strip().upper(), " ".join((f.get("new_dc") or "").split()), (f.get("new_desc") or "").strip(),
-           (f.get("new_brand") or "").strip()))
-
-
 def _item_form_extra(item_id):
-    rows = q("""SELECT cp.customer_id, cp.price, COALESCE(cp.cost_code, '') AS cost_code, COALESCE(cp.dc_name, '') AS dc_name,
-                COALESCE(cp.description, '') AS description, COALESCE(cp.brand, '') AS brand, c.name FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
+    rows = q("""SELECT cp.customer_id, cp.price, cp.dc_name, cp.description, cp.checked, c.name FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
                 WHERE cp.item_id = ? ORDER BY c.name COLLATE NOCASE""", (item_id,)) if item_id else []
     return {"cust_prices": rows, "cust_names": [r["name"] for r in q("SELECT name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE LIMIT 2000")]}
 
@@ -1250,9 +1313,9 @@ def invoice_form(iid=None):
         elif price_mode(co) == "customer":       # each customer's own prices are learned from their invoices
             for l in lines:
                 if l["item_id"] and l["kind"] == "item" and l["rate"] and l["percent"] is None:
-                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
+                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, description, unit) VALUES (?,?,?,?,?,?)
                          ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""",
-                      (cid, l["item_id"], l["rate"], now()))
+                      (cid, l["item_id"], l["rate"], now(), l["description"], l["unit"]))      # a new row keeps the text of this bill as the customer's own wording
         commit()
         saved = q("SELECT number FROM invoices WHERE id = ?", (iid,), one=True)["number"]
         dup = duplicate_of(iid)
@@ -1621,7 +1684,7 @@ def invoice_import_lines():
     return jsonify(rows=out, unknown=unknown[:20])
 
 
-ITEM_SHEET_HEAD = ["Item code", "Item", "DC name (printed on the DC)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive", "Description (printed on invoices)"]
+ITEM_SHEET_HEAD = ["Item code", "Item", "DC name (printed on the DC)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive"]
 
 
 def _items_workbook(rows, cust_rows):
@@ -1642,24 +1705,24 @@ def _items_workbook(rows, cust_rows):
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
 
     def line(it, cust, price, cost=None, own=None):
-        """own = the customer's own (DC name, description, brand): a customer's row carries ONLY its own wording (blank = it uses the item's), so loading it again never copies the item's wording onto the customer."""
-        dc, desc, brand = own if own is not None else ((it["dc_name"] if "dc_name" in it.keys() else "") or "", it["description"] or "", it["brand"] or "")
-        return [it["code"], it["name"], dc, brand, (it["hbl_code"] if cost is None else cost) or "", it["category"] or "", it["grp"] or "", it["unit"] or "", cust,
-                round((price or 0) / 100, 4), desc]
+        """own = the customer's own (invoice text, DC name, brand, unit): the Item column is what prints on the invoice, the DC name column what prints on the DC."""
+        name, dc, brand, unit = own or (it["name"], (it["dc_name"] if "dc_name" in it.keys() else "") or "", it["brand"] or "", it["unit"] or "")
+        return [it["code"], name, dc, brand, (it["hbl_code"] if cost is None else cost) or "", it["category"] or "", it["grp"] or "", unit, cust, round((price or 0) / 100, 4)]
     for it in rows:
         ws.append(line(it, "", it["price"]))
     for it, cust, price, *more in cust_rows:                 # a customer's own row carries THAT customer's cost code and wording
-        ws.append(line(it, cust, price, more[0] if more else None, more[1] if len(more) > 1 else ("", "", "")))
-    for col, w in zip("ABCDEFGHIJK", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20, 40)):
+        ws.append(line(it, cust, price, more[0] if more else None, more[1] if len(more) > 1 else None))
+    for col, w in zip("ABCDEFGHIJ", (14, 34, 34, 28, 16, 18, 16, 8, 30, 20)):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "A3"
-    ws.auto_filter.ref = f"A2:K{ws.max_row}"
+    ws.auto_filter.ref = f"A2:J{ws.max_row}"
     note = wb.create_sheet("How to use")
     for t in ("One row per item and price. A row with the Customer cell EMPTY is the item's normal price. A row with a customer name is THAT customer's own price for the item.",
               "The same item can appear many times, once for every customer who has a different price. When you choose a customer on an invoice only that customer's price is used.",
               "Change anything, then load the file with Items > Import from Excel and tick 'Update records that already exist'. The customer name must match a customer in the system.",
               "'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals.",
               "The invoice prints the Item name. The DC prints the DC name next to it (empty = the item name is printed). Brand is only for your record and is never printed.",
+              "On a row with a customer name, the Item and DC name are THAT customer's own wording: the same item code can have a different Item and DC name for every customer.",
               "Cost code = the code printed as EXP CODE on HBL memos (leave empty if there is none). Category: Stationery item, Hygiene product, Note binding or Paper.",
               "Never change the Item code of a row you want to update. Columns you delete from the file are simply not changed."):
         note.append([t])
@@ -1698,7 +1761,7 @@ def items_export():
     want = ticked_items | {i_ for _, i_ in ticked_cp}
     rows = [r for r in q("SELECT * FROM items WHERE kind IN ('item', 'service') AND active = 1 ORDER BY code") if request.method == "GET" or r["id"] in want]
     by_id = {r["id"]: r for r in rows}
-    cust = [(by_id[r["item_id"]], r["cname"], r["price"], r["cost"] or "", (r["dcn"] or "", r["descr"] or "", r["brand"] or "")) for r in q(f"""SELECT cp.item_id, cp.customer_id, cp.price, cp.cost_code AS cost, cp.dc_name AS dcn, cp.description AS descr, cp.brand AS brand, c.name AS cname FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
+    cust = [(by_id[r["item_id"]], r["cname"], r["price"], r["cost"] or "", (r["descr"] or "", r["dcn"] or "", r["brand"] or "", r["un"] or "")) for r in q(f"""SELECT cp.item_id, cp.customer_id, cp.price, cp.cost_code AS cost, cp.dc_name AS dcn, cp.description AS descr, cp.brand AS brand, cp.unit AS un, c.name AS cname FROM customer_prices cp JOIN customers c ON c.id = cp.customer_id
                                                                           WHERE 1 = 1 {cw} ORDER BY c.name COLLATE NOCASE""", ca)
             if r["item_id"] in by_id and (request.method == "GET" or r["item_id"] in ticked_items or (r["customer_id"], r["item_id"]) in ticked_cp)]
     if request.method == "POST":

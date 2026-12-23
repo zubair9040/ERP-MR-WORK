@@ -80,15 +80,19 @@ def _code(l):
 
 
 def dc_names(lines, customer_id=None):
-    """{item id: the name to print on the delivery challan} for the items that have one (blank = the invoice description is printed).
-    The customer's own name for the item (Items > Customers' own prices) comes first, under the key "CP:<item id>"."""
+    """The names to print on the delivery challan, by item. Used for lines that do not carry the name they were made with (bills older than that rule):
+    the customer's own name for the item ("CP:<item id>" / "CPC:<code>") first, then the item's general DC name (item id / "C:<code>")."""
     out = {}
+    lines = [l for l in lines if not _saved_dc(l)]
     ids = sorted({l["item_id"] for l in lines if _iid(l)})
-    if ids and customer_id:
-        out.update({"CP:%s" % r["item_id"]: r["dc_name"] for r in q(f"SELECT item_id, dc_name FROM customer_prices WHERE customer_id = ? AND TRIM(COALESCE(dc_name, '')) != '' AND item_id IN ({','.join('?' * len(ids))})", [customer_id] + ids)})
+    codes = {" ".join(_code(l).upper().split()) for l in lines if _code(l).strip()}      # items deleted and imported again get new ids: the code still finds them
+    marks = ",".join("?" * len(ids))
+    if customer_id and (ids or codes):
+        for r in q("SELECT cp.item_id, cp.dc_name, i.code FROM customer_prices cp JOIN items i ON i.id = cp.item_id WHERE cp.customer_id = ? AND TRIM(COALESCE(cp.dc_name, '')) != ''", (customer_id,)):
+            out[f"CP:{r['item_id']}"] = r["dc_name"]
+            out["CPC:" + " ".join((r["code"] or "").upper().split())] = r["dc_name"]
     if ids:
-        out.update({r["id"]: r["dc_name"] for r in q(f"SELECT id, dc_name FROM items WHERE id IN ({','.join('?' * len(ids))}) AND dc_name != ''", ids)})
-    codes = sorted({" ".join((_code(l)).upper().split()) for l in lines if _code(l).strip()})      # items deleted and imported again get new ids: the code still finds them
+        out.update({r["id"]: r["dc_name"] for r in q(f"SELECT id, dc_name FROM items WHERE id IN ({marks}) AND dc_name != ''", ids)})
     if codes:
         for r in q("SELECT code, dc_name FROM items WHERE dc_name != '' AND code != ''"):
             k = " ".join(r["code"].upper().split())
@@ -97,9 +101,16 @@ def dc_names(lines, customer_id=None):
     return out
 
 
+def _saved_dc(l):
+    """The DC name kept on the line itself when the bill was made."""
+    return ((l["dc_name"] if "dc_name" in (l.keys() if hasattr(l, "keys") else l) else "") or "").strip()
+
+
 def dc_text(dcn, l):
-    """The name printed on the delivery challan for one invoice line: the item's DC name (by item, else by item code), else the invoice text."""
-    return dcn.get("CP:%s" % _iid(l)) or dcn.get(_iid(l)) or dcn.get("C:" + " ".join(_code(l).upper().split())) or (l["description"] if "description" in (l.keys() if hasattr(l, "keys") else l) else "") or ""
+    """The name printed on the delivery challan for one invoice line: the name the DC was made with, else the customer's own name, else the item's, else the invoice text."""
+    code = " ".join(_code(l).upper().split())
+    return (_saved_dc(l) or dcn.get(f"CP:{_iid(l)}") or (code and dcn.get("CPC:" + code)) or dcn.get(_iid(l)) or (code and dcn.get("C:" + code))
+            or (l["description"] if "description" in (l.keys() if hasattr(l, "keys") else l) else "") or "")
 
 
 def _get(row, key):

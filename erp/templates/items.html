@@ -20,6 +20,7 @@
   <label class="check" title="Normal prices are always listed. Tick this to show only the customers' own prices."><input type="checkbox" name="only_own" value="1" {{ 'checked' if request.args.only_own }}> Only customers' own prices</label>
   <label class="check" title="Hide the normal-price rows whose price is 0 (the customers' own prices stay)"><input type="checkbox" name="hide0" value="1" {{ 'checked' if request.args.hide0 }}> Hide 0-price normal rows</label>
   <label class="check"><input type="checkbox" name="inactive" value="1" {{ 'checked' if request.args.inactive }}> Include inactive</label>
+  <label class="check" title="The empty wording boxes were filled for you. Rows marked 'Please check' may still hold another customer's wording."><input type="checkbox" name="todo" value="1" {{ 'checked' if request.args.todo }}> <b>Only rows still to check ({{ n_todo }})</b></label>
   <button class="btn grey">Filter</button>
   {% if filtered %}<a class="btn light clearf" href="{{ url_for('sales.items') }}">✕ Clear filter</a>{% endif %}</form>
 <form method="post" action="{{ url_for('sales.items_set_category') }}" id="grpform">{{ csrf_field() }}<input type="hidden" name="back" value="{{ request.full_path }}">
@@ -32,19 +33,21 @@
   <select name="mode" style="width:110px"><option value="percent">percent %</option><option value="amount">Rs amount</option></select>
   <button class="btn small light" formaction="{{ url_for('sales.items_change_price') }}" onclick="return confirm('Change the price of the ticked items?')">Change price</button>
   <button class="btn small light" formaction="{{ url_for('sales.items_activate') }}">Make ticked active</button>
+  <button class="btn small light" formaction="{{ url_for('sales.items_wording_ok') }}" title="You looked at the ticked customers' rows and their wording is right">Mark wording OK</button>
   <button class="btn small light" formaction="{{ url_for('sales.items_export') }}" title="Only the ticked items go into the Excel file">{{ icon('excel', 14) }} Export ticked to Excel</button>
   <button class="btn small" style="background:#c0392b;color:#fff" formaction="{{ url_for('sales.items_delete') }}" onclick="return confirm('Delete the ticked items? Items already used on bills are made inactive instead.')">Delete ticked</button></div>{% endif %}
 {% if can('items.edit') and n_inactive %}<div class="card" style="padding:10px 14px;margin-bottom:10px;border-left:4px solid #e0a800">
   <b>{{ n_inactive }} item(s) are inactive</b> (hidden from invoices).
   <button class="btn small" formaction="{{ url_for('sales.items_activate') }}" name="scope" value="all" onclick="return confirm('Make ALL {{ n_inactive }} inactive items active again?')">Make ALL inactive items active</button></div>{% endif %}
-<div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Name</th><th>Company</th><th>Cost code</th><th>Customer</th><th>Category</th><th>Description</th><th>Type</th><th>U/M</th><th class="n">Price</th><th></th></tr>
-{% for it in rows %}<tr>{% if can('items.edit') %}<td><input type="checkbox" name="{{ 'cp' if it.cust_id else 'iid' }}" value="{{ (it.cust_id ~ '-' ~ it.id) if it.cust_id else it.id }}" class="tick" title="{{ 'Removes only ' ~ it.cust_name ~ '\'s own price' if it.cust_id else 'The item itself' }}"></td>{% endif %}<td><b>{{ it.code }}</b></td><td>{{ it.name }}{% if not it.active %} <span class="tag">inactive</span>{% endif %}</td><td>{% if it.company_id %}{{ co_tag(it.company_id) }}{% else %}<span class="muted">All</span>{% endif %}</td>
-  <td class="muted">{{ it.shown_cost or '' }}</td>
-  <td>{% if it.cust_id %}<a class="cat-pill" href="{{ url_for('sales.customer_prices', cid=it.cust_id) }}" title="{{ it.cust_name }}'s own price: open their price list">{{ it.cust_name }}</a>{% else %}<span class="muted">All customers (normal price)</span>{% endif %}</td>
-  <td>{% if it.category %}<a class="cat-pill" href="?category={{ it.category|urlencode }}">{{ it.category }}</a>{% endif %}</td>
-  <td>{{ it.description }}</td><td class="muted">{{ kinds.get(it.kind, it.kind) }}</td><td>{{ it.unit }}</td>
+<div class="tablewrap"><table><tr>{% if can('items.edit') %}<th style="width:30px"><input type="checkbox" id="tickall" title="Tick all"></th>{% endif %}<th>Item code</th><th>Customer</th><th>Prints on DC</th><th>Prints on invoice</th><th>Cost code</th><th>U/M</th><th class="n">Price</th><th>Wording</th><th></th></tr>
+{% for it in rows %}<tr{% if not loop.first and rows[loop.index0 - 1].id != it.id %} style="border-top:2px solid var(--line,#cbd5e1)"{% endif %}>{% if can('items.edit') %}<td><input type="checkbox" name="{{ 'cp' if it.cust_id else 'iid' }}" value="{{ (it.cust_id ~ '-' ~ it.id) if it.cust_id else it.id }}" class="tick" title="{{ 'Only ' ~ it.cust_name ~ '\'s row' if it.cust_id else 'The item itself' }}"></td>{% endif %}
+  <td><b>{{ it.code or it.name }}</b>{% if not it.active %} <span class="tag">inactive</span>{% endif %}{% if it.kind != 'item' %} <span class="muted">{{ kinds.get(it.kind, it.kind) }}</span>{% endif %}
+    <div style="font-size:12px">{% if it.company_id %}{{ co_tag(it.company_id) }} {% endif %}{% if it.category %}<a class="cat-pill" href="?category={{ it.category|urlencode }}">{{ it.category }}</a>{% endif %}</div></td>
+  <td>{% if it.cust_id %}<b>{{ it.cust_name }}</b>{% else %}<span class="muted">All customers (normal price)</span>{% endif %}</td>
+  <td>{{ it.p_dc }}</td><td>{{ it.p_inv }}</td><td class="muted">{{ it.shown_cost or '—' }}</td><td>{{ it.p_unit }}</td>
   <td class="n">{% if it.kind == 'discount' %}{{ '%g'|format(it.percent) }}%{% elif it.kind == 'subtotal' %}{% else %}<b>{{ it.shown_price|rate }}</b>{% endif %}</td>
-  <td class="n">{% if it.cust_id %}{% if can('customers.edit') %}<a href="{{ url_for('sales.customer_prices', cid=it.cust_id) }}">Edit price</a>{% endif %}{% endif %}{% if can('items.edit') %} <a href="{{ url_for('sales.item_form', item_id=it.id) }}">Edit item</a>{% endif %}</td></tr>
+  <td>{% if it.cust_id %}{% if it.checked %}<span class="tag paid">OK</span>{% else %}<span class="tag open" style="white-space:nowrap">Please check</span>{% endif %}{% endif %}</td>
+  <td class="n">{% if can('items.edit') %}<a href="{{ url_for('sales.item_customer', item_id=it.id, cid=it.cust_id) if it.cust_id else url_for('sales.item_form', item_id=it.id) }}">Edit</a>{% endif %}</td></tr>
 {% else %}<tr><td colspan="12" class="muted">No items found.</td></tr>{% endfor %}</table></div></form>
 {% if can('items.edit') %}<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Delete a whole list of items</summary>
   <form method="post" action="{{ url_for('sales.items_delete') }}" class="rowform" style="margin-top:8px" onsubmit="return confirm('Delete this whole list of items? This cannot be undone.')">{{ csrf_field() }}
@@ -52,7 +55,7 @@
     <input name="confirm" placeholder="type DELETE" style="width:130px"><button class="btn small" style="background:#c0392b;color:#fff">Delete them</button>
     <span class="muted" style="font-size:12.5px">Items already used on a bill are not removed (they are made inactive, so old bills stay correct).</span></form></details>{% endif %}
 {% if truncated %}<p class="muted">Only the first 3,000 rows are shown. Choose a customer or category to narrow the list.</p>{% endif %}
-<p class="muted">Each customer who has their own price for an item has their own row with their name. On an invoice, choosing a customer fills in <b>that customer's</b> price (and never another customer's); items they have no own price for use the normal price. Categories: Stationery item, Hygiene product, Note binding, Paper. Tick items and use "Set category" to set many at once.</p></div>
+<p class="muted">Every customer has its own row, even when the item code is the same: its own DC text, invoice text, cost code, unit and price. Editing a row changes only that customer. "All customers" rows are used only for customers who have no row of their own for the item. Stock is counted once per item code.</p></div>
 <script>
 (function () {
   const bar = document.getElementById('grpbar'); if (!bar) return;

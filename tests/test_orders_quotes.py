@@ -929,7 +929,7 @@ def test_item_category_set_filter_and_import(app):
     with app.app_context():
         assert q("SELECT category FROM items WHERE id = ?", (it["id"],), one=True)["category"] == "Hygiene product"
     page = admin.get("/items?category=Hygiene+product").text
-    assert it["code"] in page and "<th>Category</th>" in page and "<th>Cost code</th>" in page
+    assert it["code"] in page and "category=Hygiene%20product" in page and "<th>Cost code</th>" in page
     assert it["code"] not in admin.get("/items?category=Paper").text
     from erp.db import commit, x
     with app.app_context():
@@ -1894,10 +1894,12 @@ def test_item_form_shows_description_and_customer_prices_and_keeps_them(app):
         commit()
     try:
         page = c.get(f"/items/{iid}/edit").text
-        assert 'name="description"' in page and "Printed spec" in page and f'name="cu_price_{cust["id"]}"' in page and "CC1" in page
+        assert 'name="description"' in page and "Printed spec" in page and f"/items/{iid}/customer/{cust['id']}" in page
+        assert "CC1" in c.get(f"/items/{iid}/customer/{cust['id']}").text
         t = _tok(c, f"/items/{iid}/edit")
-        r = c.post(f"/items/{iid}/edit", data={"_csrf": t, "kind": "item", "code": "ZZED1", "name": "Zed one", "description": "Printed spec", "price": "10", "active": "on",
-                                                f"cu_price_{cust['id']}": "12.5", f"cu_cost_{cust['id']}": "cc9"})
+        r = c.post(f"/items/{iid}/edit", data={"_csrf": t, "kind": "item", "code": "ZZED1", "name": "Zed one", "description": "Printed spec", "price": "10", "active": "on"})
+        assert r.status_code == 302
+        r = c.post(f"/items/{iid}/customer/{cust['id']}", data={"_csrf": t, "dc_name": "Zed DC", "description": "Zed bill", "price": "12.5", "cost_code": "cc9", "unit": "Pkt"})
         assert r.status_code == 302
         with app.app_context():
             assert q("SELECT description FROM items WHERE id = ?", (iid,), one=True)["description"] == "Printed spec"
@@ -3217,36 +3219,194 @@ def test_same_item_code_prints_each_customers_own_dc_name_and_invoice_descriptio
             assert docdata.dc_text(docdata.dc_names(lines, a), lines[0]) == "Meezan DC wording"
             assert docdata.dc_text(docdata.dc_names(lines, b), lines[0]) == "BIPL DC wording"
             assert docdata.dc_text(docdata.dc_names(lines, c), lines[0]) == "General DC"            # no own wording: the item's general name
-        assert b"PCSHINY" in admin.get("/api/customer/%d" % a).data or True
         assert admin.get("/api/customer/%d" % a).get_json()["descs"][str(it)] == "Meezan invoice wording"
         assert admin.get("/api/customer/%d" % b).get_json()["descs"][str(it)] == "BIPL invoice wording"
         assert not admin.get("/api/customer/%d" % c).get_json()["descs"]
         page = admin.get("/items/%d/edit" % it).text
-        assert "Meezan DC wording" in page and "BIPL invoice wording" in page and "MZ" in page
+        assert "Meezan DC wording" in page and "BIPL invoice wording" in page
     finally:
         with app.app_context():
             x("DELETE FROM customer_prices WHERE item_id = ?", (it,)); x("DELETE FROM items WHERE id = ?", (it,))
             x("DELETE FROM customers WHERE id IN (?, ?, ?)", (a, b, c)); commit()
 
 
-def test_item_form_saves_a_customers_own_dc_name_description_and_brand(app):
-    from werkzeug.datastructures import MultiDict
-    from erp import sales
+class _Own:
+    """One item code sold to three banks (A, B, C); everything is removed again at the end."""
+    def __init__(self, app, code):
+        self.app, self.code = app, code
+
+    def __enter__(self):
+        from erp.db import commit, x
+        with self.app.app_context():
+            co = q("SELECT id FROM companies WHERE gst_registered = 1 ORDER BY id LIMIT 1", one=True)["id"]
+            self.co = co
+            self.c = [x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES (?, ?, ?, 30, '')", (f"{self.code} Bank {k}", f"{self.code}{k}", co)) for k in "ABC"]
+            self.it = x("INSERT INTO items (code, name, description, unit, price, kind, dc_name) VALUES (?, 'Shared name', 'Shared text', 'Pcs', 1000, 'item', 'Shared DC')", (self.code,))
+            commit()
+        return self
+
+    def row(self, k):
+        with self.app.app_context():
+            return q("SELECT * FROM customer_prices WHERE item_id = ? AND customer_id = ?", (self.it, self.c["ABC".index(k)]), one=True)
+
+    def __exit__(self, *a):
+        from erp.db import commit, x
+        with self.app.app_context():
+            m = ",".join(map(str, self.c))
+            for t, col, src in (("invoice_lines", "invoice_id", "invoices"), ("order_lines", "order_id", "orders"), ("quote_lines", "quote_id", "quotes")):
+                x(f"DELETE FROM {t} WHERE {col} IN (SELECT id FROM {src} WHERE customer_id IN ({m}))")
+                x(f"DELETE FROM {src} WHERE customer_id IN ({m})")
+            x(f"DELETE FROM po_aliases WHERE customer_id IN ({m})")
+            x(f"DELETE FROM customer_prices WHERE customer_id IN ({m})")
+            x("DELETE FROM items WHERE id = ?", (self.it,))
+            x(f"DELETE FROM customers WHERE id IN ({m})")
+            commit()
+
+
+def test_import_gives_every_bank_exactly_the_wording_of_its_own_row_in_the_file(app):
+    import io
+    import openpyxl
+    from erp import importer
+    admin = _client(app, "admin", "admin12345")
+    with _Own(app, "OWIMP") as o:
+        head = ["Item code", "Item", "DC name (printed on the DC)", "Brand (record only)", "Cost code", "Category", "Group", "Unit", "Customer", "Rates GST exclusive"]
+        rows = [["Company: X"], head,
+                [o.code, "Casio 12 Digit, JS20", "CALCULATOR 12 Digit", "Casio", "", "", "", "Pcs", f"{o.code} Bank A", 644.0678],
+                [o.code, "Calculator desk type", "CALCULATOR LARGE", "", "", "", "", "Each", f"{o.code} Bank B", 864.41],
+                [o.code, "Calculator big", "", "", "SE09911111", "", "", "Pcs", f"{o.code} Bank C", 700],
+                [o.code, "Calculator big", "", "", "SE09922222", "", "", "Pcs", f"{o.code} Bank C", 900]]
+        with app.app_context():
+            st = importer.do_import("items", importer.parse_items(rows), {})
+            from erp.db import commit
+            commit()
+            it = q("SELECT name, description, dc_name FROM items WHERE id = ?", (o.it,), one=True)
+        assert tuple(it) == ("Shared name", "Shared text", "Shared DC")                        # nothing shared was touched
+        a, b, c = o.row("A"), o.row("B"), o.row("C")
+        assert (a["description"], a["dc_name"], a["unit"], a["checked"]) == ("Casio 12 Digit, JS20", "CALCULATOR 12 Digit", "Pcs", 1) and abs(a["price"] - 64406.78) < .01
+        assert (b["description"], b["dc_name"], b["unit"]) == ("Calculator desk type", "CALCULATOR LARGE", "Each")
+        assert (c["description"], c["dc_name"], c["cost_code"]) == ("Calculator big", "Calculator big", "SE09911111")      # empty DC name = the Item name
+        assert any("SE09922222" in n for n in st["notes"])                                     # the second row of the same code and customer is reported, not lost silently
+        ws = openpyxl.load_workbook(io.BytesIO(admin.get("/items/export").data)).worksheets[0]
+        out = {r[8]: r for r in ws.iter_rows(min_row=3, values_only=True) if r[0] == o.code and r[8]}
+        assert out[f"{o.code} Bank A"][1:3] == ("Casio 12 Digit, JS20", "CALCULATOR 12 Digit") and out[f"{o.code} Bank B"][1:3] == ("Calculator desk type", "CALCULATOR LARGE")
+        with app.app_context():            # a list loaded for ONE chosen customer (no Customer column) is that customer's too
+            r2 = [["Item code", "Item", "DC name", "Rates GST exclusive"], [o.code, "B new bill text", "B new DC", 5]]
+            importer.do_import("items", importer.parse_items(r2), {"price_customer": o.c[1]})
+            commit()
+        assert o.row("B")["description"] == "B new bill text" and o.row("A")["description"] == "Casio 12 Digit, JS20"
+
+
+def test_editing_one_customers_row_changes_only_that_customer_and_both_boxes_are_needed(app):
     from erp.db import commit, x
-    with app.app_context():
-        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
-        a = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('SV Bank', 'SVB1', ?, 30, '')", (co,))
-        it = x("INSERT INTO items (code, name, description, unit, price, kind) VALUES ('SVITEM', 'Sv', '', 'EACH', 10, 'item')")
+    admin = _client(app, "admin", "admin12345")
+    with _Own(app, "OWEDT") as o:
+        with app.app_context():
+            for c in o.c[:2]:
+                x("INSERT INTO customer_prices (customer_id, item_id, price) VALUES (?, ?, 500)", (c, o.it))
+            commit()
+        a, b = o.row("A"), o.row("B")
+        assert a["dc_name"] == "Shared DC" and a["description"] == "Shared text" and a["checked"] == 1       # filled at once: no box is ever empty
+        assert b["checked"] == 0                                                                             # the code already belongs to another bank: a person should look
+        assert "Please check" in admin.get("/items?todo=1&q=OWEDT").text
+        url = f"/items/{o.it}/customer/{o.c[0]}"
+        t = _tok(admin, url)
+        r = admin.post(url, data={"_csrf": t, "dc_name": "A only DC", "description": "", "price": "7"})
+        assert r.status_code == 200 and "Fill both boxes" in r.text and o.row("A")["dc_name"] == "Shared DC"
+        admin.post(url, data={"_csrf": t, "dc_name": "A only DC", "description": "A only bill", "price": "7", "unit": "Box"})
+        assert (o.row("A")["dc_name"], o.row("A")["description"], o.row("A")["unit"]) == ("A only DC", "A only bill", "Box") and dict(o.row("B")) == dict(b)
+        with app.app_context():
+            x("UPDATE items SET name = 'Zz', description = 'Zz', dc_name = 'Zz' WHERE id = ?", (o.it,))
+            commit()
+        assert o.row("A")["dc_name"] == "A only DC" and o.row("B")["dc_name"] == "Shared DC"                 # the item's general text no longer reaches a customer
+        # add a customer; the same one twice is refused; mark a row OK; a cleared price keeps the wording
+        new = f"/items/{o.it}/customer"
+        admin.post(new, data={"_csrf": t, "customer": "owedt bank c", "dc_name": "C DC", "description": "C bill", "price": ""})
+        assert o.row("C")["dc_name"] == "C DC"
+        assert "already has this item" in admin.post(new, data={"_csrf": t, "customer": "OWEDT Bank C", "dc_name": "x", "description": "y"}).text and o.row("C")["dc_name"] == "C DC"
+        admin.post("/items/wording-ok", data={"_csrf": t, "cp": f"{o.c[1]}-{o.it}", "back": "/items"})
+        assert o.row("B")["checked"] == 1
+        admin.post(f"/customers/{o.c[1]}/prices", data={"_csrf": t, f"p_{o.it}": ""})
+        assert o.row("B")["price"] == 0 and o.row("B")["dc_name"] == "Shared DC"
+        api = admin.get(f"/api/customer/{o.c[1]}").get_json()
+        assert str(o.it) not in api["prices"] and o.it in api["own_items"]
+        page = admin.get("/items?q=A+only+bill").text
+        assert "A only DC" in page and "C bill" not in page                                                  # a row is found by its own wording
+        admin.post(url, data={"_csrf": t, "do": "remove"})
+        assert o.row("A") is None and o.row("C") is not None
+
+
+def test_po_orders_quotes_and_hbl_use_the_customers_own_wording(app):
+    from erp import hblconvert, poread
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with _Own(app, "OWUSE") as o:
+        with app.app_context():
+            x("INSERT INTO customer_prices (customer_id, item_id, price, dc_name, description, unit, cost_code) VALUES (?, ?, 500, 'A DC', 'Alpha calculator bill', 'Box', 'SE09933333')", (o.c[0], o.it))
+            x("INSERT INTO customer_prices (customer_id, item_id, price, dc_name, description, unit) VALUES (?, ?, 600, 'B DC', 'Beta calculator bill', 'Pcs')", (o.c[1], o.it))
+            commit()
+            assert hblconvert.erp_item(o.c[0], "SE09933333")["name"] == "Alpha calculator bill"
+            assert poread.match_items({"Beta calculator bill"}, o.co, o.c[1])["Beta calculator bill"][0]["id"] == o.it       # a PO line in the bank's own words is recognised
+        t = _tok(admin, "/items")
+        assert admin.get(f"/api/wording/{o.c[0]}").get_json()[o.code] == {"desc": "Alpha calculator bill", "unit": "Box", "price": 5.0}
+        for c in o.c[:2]:
+            admin.post("/orders/new", data={"_csrf": t, "customer_id": c, "code": o.code, "qty": "2", "price": "", "ctn_qty": ""})
+            admin.post("/quotations/new", data={"_csrf": t, "customer_id": c, "customer_name": "x", "code": o.code, "description": "", "unit": "", "qty": "1", "price": ""})
+            admin.post(_po_make(app), data={"_csrf": t, "customer_id": c, "ngroups": 1, "nlines_0": 1, "on_0_0": "1", "code_0_0": o.code, "qty_0_0": "1",
+                                                                         "price_0_0": "5", "unit_0_0": "Pcs", "desc_0_0": "whatever the PO says", "po_no_0": f"OW{c}", "req_0": ""})
+        with app.app_context():
+            for c, want, dc, rate in ((o.c[0], "Alpha calculator bill", "A DC", 500), (o.c[1], "Beta calculator bill", "B DC", 600)):
+                assert [(r["description"], r["rate"]) for r in q("SELECT l.description, l.rate FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.customer_id = ?", (c,))] == [(want, rate)]
+                assert [(r["description"], r["rate"]) for r in q("SELECT l.description, l.rate FROM quote_lines l JOIN quotes o ON o.id = l.quote_id WHERE o.customer_id = ?", (c,))] == [(want, rate)]
+                assert [(r["description"], r["dc_name"]) for r in q("SELECT l.description, l.dc_name FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE i.customer_id = ?", (c,))] == [(want, dc)]
+
+
+def _po_make(app):
+    return next(r.rule for r in app.url_map.iter_rules() if r.endpoint == "poread.make")
+
+
+def test_a_dc_keeps_the_name_it_was_made_with_and_older_dcs_use_the_customers_own_name(app):
+    import pymupdf
+    from erp import batchpdf, docdata
+    from erp.companies import co_images, co_settings
+    from erp.db import commit, x
+    with _Own(app, "OWDC") as o, app.app_context():
+        x("INSERT INTO customer_prices (customer_id, item_id, price, dc_name, description) VALUES (?, ?, 500, 'FIRST DC NAME', 'bill')", (o.c[0], o.it))
+        inv = x("INSERT INTO invoices (number, date, due_date, customer_id, total, subtotal, company_id, created_at) VALUES (990071, '2026-12-01', '2026-12-01', ?, 10, 10, ?, '')", (o.c[0], o.co))
+        x("INSERT INTO invoice_lines (invoice_id, item_id, code, description, qty, rate, amount, kind, sort) VALUES (?, ?, 'OWDC', 'bill', 1, 10, 10, 'item', 1)", (inv, o.it))
+        x("UPDATE customer_prices SET dc_name = 'SECOND DC NAME' WHERE customer_id = ?", (o.c[0],))
         commit()
-        try:
-            with app.test_request_context("/", method="POST"):
-                sales._save_item_customer_prices(it, MultiDict({"new_cust": "SV Bank", "new_price": "5", "new_dc": "DC  A", "new_desc": "Desc A", "new_brand": "Br A"}), "item")
-                commit()
-                r = q("SELECT dc_name, description, brand FROM customer_prices WHERE customer_id = ? AND item_id = ?", (a, it), one=True)
-                assert (r["dc_name"], r["description"], r["brand"]) == ("DC A", "Desc A", "Br A")
-                sales._save_item_customer_prices(it, MultiDict({f"cu_price_{a}": "5", f"cu_dc_{a}": "DC B", f"cu_desc_{a}": "", f"cu_brand_{a}": "Br B"}), "item")
-                commit()
-                r = q("SELECT dc_name, description, brand FROM customer_prices WHERE customer_id = ? AND item_id = ?", (a, it), one=True)
-                assert (r["dc_name"], r["description"], r["brand"]) == ("DC B", "", "Br B")
-        finally:
-            x("DELETE FROM customer_prices WHERE item_id = ?", (it,)); x("DELETE FROM items WHERE id = ?", (it,)); x("DELETE FROM customers WHERE id = ?", (a,)); commit()
+
+        def printed():
+            pdf = batchpdf.build(batchpdf.collect([inv]), "dcs", co_settings(o.co), co_images(o.co))
+            return "".join(p.get_text() for p in pymupdf.open(stream=pdf, filetype="pdf"))
+        lines = q("SELECT * FROM invoice_lines WHERE invoice_id = ?", (inv,))
+        assert "FIRST DC NAME" in printed() and docdata.dc_text(docdata.dc_names(lines, o.c[0]), lines[0]) == "FIRST DC NAME"
+        x("UPDATE invoice_lines SET dc_name = '', item_id = NULL WHERE invoice_id = ?", (inv,))              # a bill made before this rule, whose item was deleted and loaded again
+        commit()
+        lines = q("SELECT * FROM invoice_lines WHERE invoice_id = ?", (inv,))
+        assert "SECOND DC NAME" in printed() and docdata.dc_text(docdata.dc_names(lines, o.c[0]), lines[0]) == "SECOND DC NAME"
+
+
+def test_update_fills_empty_boxes_once_from_each_customers_last_bill(app, tmp_path):
+    import sqlite3
+    from erp import db
+    p = str(tmp_path / "old.db")
+    db.init_db(p)
+    con = sqlite3.connect(p)
+    con.executescript("""DROP TRIGGER cp_own_wording; DROP TRIGGER il_dc_name; DELETE FROM settings WHERE key = 'cp_own_wording_v1';
+      INSERT INTO customers (id, name) VALUES (901, 'A'), (902, 'B'), (903, 'C');
+      INSERT INTO items (id, code, name, description, dc_name, unit, kind) VALUES (901, 'M', 'Shared', '', 'Meezan DC', 'Pcs', 'item'), (902, 'S', 'Single', '', 'Single DC', 'Box', 'item');
+      INSERT INTO customer_prices (customer_id, item_id, price, dc_name, description) VALUES (901, 901, 1, '', ''), (902, 901, 1, 'B own', ''), (903, 901, 1, 'C own', 'C bill'), (901, 902, 1, '', '');
+      INSERT INTO invoices (id, number, date, customer_id, void) VALUES (901, 1, '2026-01-01', 902, 0), (902, 2, '2026-05-01', 902, 0), (903, 3, '2026-06-01', 902, 1);
+      INSERT INTO invoice_lines (invoice_id, item_id, description, kind) VALUES (901, 901, 'B old bill', 'item'), (902, 901, 'B last bill   SE00000123', 'item'), (903, 901, 'voided', 'item');""")
+    con.commit()
+    con.close()
+    db.init_db(p)
+    db.init_db(p)                 # a second start changes nothing
+    con = sqlite3.connect(p)
+    got = {(r[0], r[1]): r[2:] for r in con.execute("SELECT customer_id, item_id, dc_name, description, unit, checked FROM customer_prices")}
+    con.close()
+    assert got[(901, 901)] == ("Meezan DC", "Shared", "Pcs", 0)               # a guess from the shared text: please check
+    assert got[(902, 901)] == ("B own", "B last bill", "Pcs", 1)              # what B was really billed
+    assert got[(903, 901)] == ("C own", "C bill", "Pcs", 1)
+    assert got[(901, 902)] == ("Single DC", "Single", "Box", 1)               # only one customer uses the item: its text is this customer's

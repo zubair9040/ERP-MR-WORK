@@ -221,7 +221,7 @@ def parse_items_excl(rows):
                 comp_cols[co_["id"]] = k
     cats = {"stationery item": "Stationery item", "stationery": "Stationery item", "hygiene product": "Hygiene product", "hygiene": "Hygiene product",
             "note binding": "Note binding", "paper": "Paper"}
-    out, seen = [], set()
+    out, seen = [], {}
     for row in rows[h + 1:]:
         name = " ".join(str(cell(row, c_item) or "").split())
         code = cell(row, c_code)
@@ -230,10 +230,13 @@ def parse_items_excl(rows):
         code = (str(int(code)) if isinstance(code, float) and code == int(code) else str(code)).strip().upper()
         code = " ".join(code.split())
         cust = str(cell(row, c_cust) or "").strip() if c_cust is not None else ""
-        if (code, cust.upper()) in seen:
-            continue
-        seen.add((code, cust.upper()))
         v = cell(row, c_price)
+        first = seen.get((code, cust.upper()))
+        if first:                                     # the same code again for the same customer: one row per item and customer can be kept, so the others are reported, not lost silently
+            cc = str(cell(row, c_cost) or "").strip().upper() if c_cost is not None else ""
+            if cc != (first["cost_code"] or "") or (isinstance(v, (int, float)) and to_rate(f"{float(v):.4f}") != first["price"]):
+                first.setdefault("twice", []).append(f"{cc or 'no cost code'} at {v}")
+            continue
         item = {"code": code, "name": name, "kind": "item", "percent": 0, "price": to_rate(f"{float(v):.4f}") if isinstance(v, (int, float)) else 0,
                 "description": None, "brand": None, "cost_code": None, "category": None, "grp": None, "unit": "", "company_prices": {}, "customer": cust}
         if c_desc is not None:
@@ -254,6 +257,7 @@ def parse_items_excl(rows):
             pv = cell(row, k)
             if isinstance(pv, (int, float)) and pv:
                 item["company_prices"][cid_] = to_rate(f"{float(pv):.4f}")
+        seen[(code, cust.upper())] = item
         out.append(item)
     return out
 
@@ -662,10 +666,13 @@ def do_import(kind, rows, opts):
             stats["added"] += 1
     elif kind == "items":
         co_id, cu_id = opts.get("company_id"), opts.get("price_customer")
+        twice = []
         for r in rows:
             existing = q("SELECT id FROM items WHERE code = ?", (r["code"],), one=True)
-            if r.get("customer"):                       # a row with a customer name = THIS customer's own price for the item (the item's normal price is not touched)
-                cu = q("SELECT id FROM customers WHERE name = ? COLLATE NOCASE ORDER BY active DESC LIMIT 1", (r["customer"],), one=True)
+            if r.get("twice"):
+                twice.append(f"{r['code']}" + (f" / {r['customer']}" if r.get("customer") else "") + f" (also {', '.join(r['twice'])})")
+            if r.get("customer") or (cu_id and r["kind"] in ("item", "service")):      # a row with a customer name (or a list loaded for one customer) = THIS customer's own wording and price; nothing shared is touched
+                cu = q("SELECT id FROM customers WHERE id = ?", (cu_id,), one=True) if not r.get("customer") else q("SELECT id FROM customers WHERE name = ? COLLATE NOCASE ORDER BY active DESC LIMIT 1", (r["customer"],), one=True)
                 if not cu:
                     stats["skipped"] += 1
                     if len(stats["notes"]) < 6:
@@ -681,16 +688,19 @@ def do_import(kind, rows, opts):
                 else:
                     # the DC name / description / brand of a customer's row belong to THAT customer (another bank can have other wording for the same code)
                     _fill_item(item_id, {k: v for k, v in r.items() if k not in ("dc_name", "description", "brand")}, bool(opts.get("update")), shared=False)
-                own = (" ".join((r.get("dc_name") or "").split()), (r.get("description") or "").strip(), (r.get("brand") or "").strip())
-                if r["price"] or r.get("cost_code") or any(own):
-                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand) VALUES (?,?,?,?,?,?,?,?)
-                         ON CONFLICT(customer_id, item_id) DO UPDATE SET price = CASE WHEN excluded.price != 0 THEN excluded.price ELSE customer_prices.price END,
-                           updated_at = excluded.updated_at, cost_code = CASE WHEN excluded.cost_code != '' THEN excluded.cost_code ELSE customer_prices.cost_code END,
-                           dc_name = CASE WHEN excluded.dc_name != '' THEN excluded.dc_name ELSE customer_prices.dc_name END,
-                           description = CASE WHEN excluded.description != '' THEN excluded.description ELSE customer_prices.description END,
-                           brand = CASE WHEN excluded.brand != '' THEN excluded.brand ELSE customer_prices.brand END""",
-                      (cu["id"], item_id, r["price"] or 0, now(), r.get("cost_code") or "", *own))
-                    stats["updated"] += 1 if existing else 0
+                # the sheet's Item column is what prints on this customer's invoice, its DC name column what prints on the DC (empty = the Item name), exactly as in the file
+                desc = (r.get("description") or "").strip() or ("" if r.get("description") is not None and existing else r["name"])
+                dc = " ".join((r.get("dc_name") or "").split()) or (desc if r.get("dc_name") is not None else "")
+                x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand, unit, checked) VALUES (?,?,?,?,?,?,?,?,?,1)
+                     ON CONFLICT(customer_id, item_id) DO UPDATE SET price = CASE WHEN excluded.price != 0 THEN excluded.price ELSE customer_prices.price END,
+                       updated_at = excluded.updated_at, cost_code = CASE WHEN excluded.cost_code != '' THEN excluded.cost_code ELSE customer_prices.cost_code END,
+                       dc_name = CASE WHEN excluded.dc_name != '' THEN excluded.dc_name ELSE customer_prices.dc_name END,
+                       description = CASE WHEN excluded.description != '' THEN excluded.description ELSE customer_prices.description END,
+                       brand = CASE WHEN excluded.brand != '' THEN excluded.brand ELSE customer_prices.brand END,
+                       unit = CASE WHEN excluded.unit != '' THEN excluded.unit ELSE customer_prices.unit END,
+                       checked = CASE WHEN excluded.dc_name != '' AND excluded.description != '' THEN 1 ELSE customer_prices.checked END""",
+                  (cu["id"], item_id, r["price"] or 0, now(), r.get("cost_code") or "", dc, desc, (r.get("brand") or "").strip(), r["unit"] or ""))
+                stats["updated"] += 1 if existing else 0
                 continue
             if r["kind"] == "subtotal" and q("SELECT 1 FROM items WHERE kind = 'subtotal'"):
                 stats["skipped"] += 1
@@ -725,10 +735,9 @@ def do_import(kind, rows, opts):
                     x("""INSERT INTO item_company_prices (item_id, company_id, price, updated_at) VALUES (?,?,?,?)
                          ON CONFLICT(item_id, company_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (item_id, co_id, r["price"], now()))
                     stats["updated"] += 1 if existing else 0
-                if cu_id:
-                    x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at) VALUES (?,?,?,?)
-                         ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (cu_id, item_id, r["price"], now()))
-                    stats["updated"] += 1 if existing and not co_id else 0
+        if twice:
+            stats["notes"].append(f"{len(twice)} item code(s) are in the file more than once for the same customer with another cost code or price; only the first row was used: "
+                                  + "; ".join(twice[:20]) + (" ..." if len(twice) > 20 else "") + ". Give each one its own item code to keep them all.")
     elif kind in ("old_bills", "bipl_bills"):
         bipl = kind == "bipl_bills"                    # the Bank Islami working sheet: every bill is unpaid, not yet billed; the summary is made in the ERP afterwards
         from .companies import customer_company, next_invoice_number

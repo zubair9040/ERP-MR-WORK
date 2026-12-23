@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ it.code or it.name }}{{ ' for ' ~ c.name if c else ': add a customer' }}{% endblock %}
+{% block content %}
+<style>
+  .icu{max-width:1080px}.icu .who{background:#eff6ff;color:#0f172a;border:2px solid #2563eb;border-radius:10px;padding:12px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:8px 20px;flex-wrap:wrap}
+  .icu .who b{font-size:18px;overflow-wrap:anywhere}.icu .cols{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:20px}
+  .icu .g{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}.icu .w{grid-column:1/-1}.icu label input{width:100%;box-sizing:border-box}.icu .bx input{border:2px solid #2563eb}
+  .icu .oth a{display:block;padding:9px 12px;border:1px solid var(--line,#e2e5f0);border-radius:8px;margin-bottom:7px;font-weight:600;text-decoration:none}
+  @media (max-width:800px){.icu .cols,.icu .g{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="card icu">
+  <div class="who"><div>Item code &nbsp;<b>{{ it.code or it.name }}</b>{% if c %} &nbsp;for&nbsp; <b>{{ c.name }}</b>{% endif %}{% if row and not row.checked %} &nbsp;<span class="tag open">Please check</span>{% endif %}</div>
+    <div style="font-size:13.5px">Only this customer is changed when you save</div></div>
+  <div class="cols"><form method="post" id="icuform">{{ csrf_field() }}
+    <div class="g">
+      {% if not c %}<label class="w"><b>Customer</b><input name="customer" value="{{ v.customer }}" list="cnames" required placeholder="Type the customer's name" autocomplete="off"></label>
+      <datalist id="cnames">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>{% endif %}
+      <label class="w bx"><b>1. Prints on the DC</b><input name="dc_name" value="{{ v.dc_name }}" required></label>
+      <label class="w bx"><b>2. Prints on the invoice</b><input name="description" value="{{ v.description }}" required></label>
+      <label>Price for this customer (GST exclusive)<input name="price" value="{{ v.price }}" inputmode="decimal"></label>
+      <label>U/M (Box, Doz, Pcs…)<input name="unit" value="{{ v.unit }}"></label>
+      <label>Cost code<input name="cost_code" value="{{ v.cost_code }}" style="text-transform:uppercase"></label>
+      <label>Brand (record only, never printed)<input name="brand" value="{{ v.brand }}"></label>
+    </div>
+    <p style="margin:16px 0 0"><button class="btn" name="do" value="save">Save for {{ c.name if c else 'this customer' }} only</button>
+      {% if row and todo %}<button class="btn light" name="do" value="next">Save and open the next one to check ({{ todo }} left)</button>{% endif %}
+      <a href="{{ url_for('sales.items') }}">Cancel</a></p></form>
+  <div class="oth"><p style="margin:0 0 8px"><b>Same code, other customers</b></p>
+    {% for o in others if not c or o.id != c.id %}<a href="{{ url_for('sales.item_customer', item_id=it.id, cid=o.id) }}">{{ o.name }}{% if not o.checked %} <span class="tag open">check</span>{% endif %}</a>{% else %}<p class="muted">No other customer has this item code.</p>{% endfor %}
+    {% if c %}<a href="{{ url_for('sales.item_customer', item_id=it.id) }}" style="border-style:dashed">+ Add another customer</a>{% endif %}
+    <a href="{{ url_for('sales.item_form', item_id=it.id) }}">Item code, category and stock settings</a>
+    {% if row %}<form method="post" onsubmit="return confirm('Remove this item from {{ c.name|e }}? Old bills are not changed.')">{{ csrf_field() }}<button class="btn small light" name="do" value="remove">Remove from this customer</button></form>{% endif %}
+  </div></div>
+</div>
+{% endblock %}

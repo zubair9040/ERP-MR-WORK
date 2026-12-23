@@ -5,6 +5,7 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 
 from .companies import companies, default_company_id, get_company, pdf_settings
 from .db import commit, fmt, mul_rnd, now, pct_rnd, parse_date, q, settings, to_paisa, to_rate, rate_str, today, x
+from .wording import overlay
 
 bp = Blueprint("quotes", __name__, url_prefix="/quotations")
 
@@ -15,12 +16,13 @@ def _next_number():
     return (q("SELECT MAX(number) AS m FROM quotes", one=True)["m"] or 0) + 1
 
 
-def _items():
-    return q("SELECT id, code, name, description, unit, price FROM items WHERE active = 1 AND kind = 'item' ORDER BY code, name")
+def _items(cid=None):
+    """The items; with a customer, as THAT customer calls them and at its own price."""
+    return overlay(q("SELECT id, code, name, description, unit, price FROM items WHERE active = 1 AND kind = 'item' ORDER BY code, name"), cid, with_price=True)
 
 
 def _read_lines(f):
-    items = {i["id"]: i for i in _items()}
+    items = {i["id"]: i for i in _items(f.get("customer_id", type=int))}
     cols = [f.getlist(k) for k in ("code", "description", "unit", "qty", "price")]
     lines = []
     for n in range(max((len(c) for c in cols), default=0)):
