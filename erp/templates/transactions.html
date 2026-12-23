@@ -4,8 +4,11 @@
 <div class="card">
 <form class="filters">
   <label class="grow-s">Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Customer, invoice no, PO, REQ, DC, summary, cheque, amount…"></label>
-  <details class="msel"><summary>Type{% if sel_types %} <b>({{ sel_types|length }})</b>{% endif %}</summary><div class="msel-box">
-    {% for k in allowed %}<label class="check"><input type="checkbox" name="type" value="{{ k }}" {{ 'checked' if k in sel_types }}> {{ types[k] }}s</label>{% endfor %}</div></details>
+  <label>Customer<select name="customer" style="max-width:240px"><option value="">All customers</option>{% for c in custs %}<option value="{{ c.id }}" {{ 'selected' if request.args.customer == c.id|string }}>{{ c.name }}</option>{% endfor %}</select></label>
+  <label>Type<select name="type" id="txtype"><option value="">All types</option>{% for k in allowed %}<option value="{{ k }}" {{ 'selected' if sel_types == [k] }}>{{ types[k] }}s</option>{% endfor %}</select></label>
+  {% if 'invoice' in allowed %}<label data-for="invoice">Bills<select name="paid"><option value="">Paid and unpaid</option>{% for k, t in paid_opts.items() %}<option value="{{ k }}" {{ 'selected' if request.args.paid == k }}>{{ t }}</option>{% endfor %}</select></label>{% endif %}
+  {% if 'payment' in allowed %}<label data-for="payment">Payment method<select name="method"><option value="">All methods</option>{% for m in methods %}<option {{ 'selected' if request.args.method == m }}>{{ m }}</option>{% endfor %}</select></label>{% endif %}
+  <label>Period<select id="txperiod"><option value="">Any / own dates</option><option value="today">Today</option><option value="month">This month</option><option value="lastmonth">Last month</option><option value="year">This year</option><option value="lastyear">Last year</option></select></label>
   <label>From<input type="date" name="from" value="{{ request.args.get('from', '') }}"></label>
   <label>To<input type="date" name="to" value="{{ request.args.to or '' }}"></label>
   <label>Exact amount<input name="amount" value="{{ request.args.amount or '' }}" inputmode="decimal" style="width:110px"></label>
@@ -18,7 +21,7 @@
   {% set qs = request.query_string.decode() %}<a class="btn light" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>
   <a class="btn light" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>
 </form>
-<div class="tx-sum">{% for k in allowed %}<span><small>{{ types[k] }}s</small><b>{{ tot[k]|money }}</b></span>{% endfor %}<span><small>Shown</small><b>{{ rows|length }}</b></span></div>
+<div class="tx-sum">{% for k in allowed %}<span><small>{{ types[k] }}s</small><b>{{ tot[k]|money }}</b></span>{% endfor %}{% if left is not none %}<span><small>Still to pay</small><b>{{ left|money }}</b></span>{% endif %}<span><small>Found</small><b>{{ '{:,}'.format(count) }}</b></span></div>
 <div class="tablewrap"><table>
 <tr><th>Date</th><th>Type</th><th>No.</th><th>Customer</th><th>Reference / PO / cheque</th><th class="n">Amount</th><th></th></tr>
 {% for r in rows %}{% set url = url_for('sales.invoice_view', iid=r.id) if r.t == 'invoice' else (url_for('sales.payment_view', pid=r.id) if r.t == 'payment' else url_for('ops.credit_view', did=r.id)) %}
@@ -28,6 +31,20 @@
   <td>{% if r.void %}<span class="tag">void</span>{% elif void_pending(r.t, r.id) %}<span class="tag open">void requested</span>{% endif %}</td></tr>
 {% else %}<tr><td colspan="7" class="muted">Nothing matches.</td></tr>{% endfor %}
 </table></div>
-{% if rows|length >= 1000 %}<p class="muted">Showing the first 1,000. Narrow the dates to see more.</p>{% endif %}
+{% if count > rows|length %}<p class="muted">Showing the first {{ '{:,}'.format(rows|length) }} of {{ '{:,}'.format(count) }}. The totals above and the Excel have all of them.</p>{% endif %}
 </div>
+<script>
+(function () {
+  const f = document.querySelector('form.filters'), type = f.querySelector('#txtype'), per = f.querySelector('#txperiod'), a = f.elements.from, b = f.elements.to;
+  // the bills filter is for invoices, the method for payments: hide the one that does not fit the chosen type
+  const fit = () => f.querySelectorAll('[data-for]').forEach(l => { const no = type.value && type.value !== l.dataset.for; l.style.display = no ? 'none' : ''; if (no) l.querySelector('select').value = ''; });
+  type.addEventListener('change', fit); fit();
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const n = new Date(), y = n.getFullYear(), m = n.getMonth();
+  const P = { today: [n, n], month: [new Date(y, m, 1), new Date(y, m + 1, 0)], lastmonth: [new Date(y, m - 1, 1), new Date(y, m, 0)], year: [new Date(y, 0, 1), new Date(y, 11, 31)], lastyear: [new Date(y - 1, 0, 1), new Date(y - 1, 11, 31)] };
+  per.addEventListener('change', () => { const v = P[per.value]; a.value = v ? iso(v[0]) : ''; b.value = v ? iso(v[1]) : ''; });
+  const match = () => { per.value = Object.keys(P).find(k => iso(P[k][0]) === a.value && iso(P[k][1]) === b.value) || ''; };
+  a.addEventListener('change', match); b.addEventListener('change', match); match();
+})();
+</script>
 {% endblock %}

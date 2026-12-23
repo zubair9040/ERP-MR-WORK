@@ -3700,3 +3700,45 @@ def test_editing_an_old_bill_keeps_the_branch_of_its_items(app):
     with app.app_context():
         l = q("SELECT qty, branch_id FROM invoice_lines WHERE invoice_id = ?", (i,), one=True)
         assert l["qty"] == 3 and l["branch_id"] == b
+
+
+def test_transactions_filters_by_customer_type_bill_status_and_method(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        a = x("INSERT INTO customers (name, company_id) VALUES ('Tx One', ?)", (co,))
+        b = x("INSERT INTO customers (name, company_id) VALUES ('Tx Two', ?)", (co,))
+        ids = [x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES (?, '2025-03-01', ?, ?, ?, ?)", (n, c, co, t, t))
+               for n, c, t in ((990001, a, 10000), (990002, a, 20000), (990003, a, 40000), (990004, b, 70000))]
+        for n, amt, how, iid in ((990101, 10000, "Bank", ids[0]), (990102, 5000, "Cash", ids[1])):
+            p = x("INSERT INTO payments (number, date, customer_id, company_id, amount, method, reference, apply_mode) VALUES (?, '2025-03-05', ?, ?, ?, ?, '', 'manual')", (n, a, co, amt, how))
+            x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?, ?, ?)", (p, iid, amt))
+        x("WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < 1200) INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) SELECT 991000 + i, '2025-04-01', ?, ?, 100, 100 FROM k", (b, co))
+        commit()
+
+    def nums(**k):
+        html = admin.get("/transactions", query_string=k).text
+        return sorted(int(n) for n in re.findall(r"<b>(9900\d\d|9901\d\d)</b></a>", html)), html
+    assert nums(customer=a)[0] == [990001, 990002, 990003, 990101, 990102]
+    assert nums(customer=a, type="payment")[0] == [990101, 990102]
+    assert nums(customer=a, type="invoice")[0] == [990001, 990002, 990003]
+    found, html = nums(customer=a, paid="unpaid")
+    assert found == [990002, 990003] and "Still to pay</small><b>550.00" in html                 # 200 - 50 + 400
+    assert nums(customer=a, paid="part")[0] == [990002] and nums(customer=a, paid="paid")[0] == [990001]
+    assert nums(customer=a, method="Cash")[0] == [990102]
+    assert nums(customer=a, type="payment", paid="unpaid")[0] == [990101, 990102]                # the bills filter does not touch payments
+    assert nums(customer=a, type="invoice", method="Cash")[0] == [990001, 990002, 990003]
+    _, html = nums(customer=b)
+    assert "<b>1,900.00</b>" in html and "<b>1,201</b>" in html                                   # more than 1,000 rows: the totals still count them all
+    wb = openpyxl_rows(admin.get("/transactions", query_string={"customer": b, "export": "xlsx"}).data)
+    assert len([r for r in wb if r[0] == "Invoice"]) == 1201
+    assert admin.get("/transactions", query_string={"customer": a, "export": "pdf"}).data[:4] == b"%PDF"
+    assert "msel.js" in html
+
+
+def openpyxl_rows(data):
+    import io
+
+    import openpyxl
+    return list(openpyxl.load_workbook(io.BytesIO(data)).active.iter_rows(values_only=True))

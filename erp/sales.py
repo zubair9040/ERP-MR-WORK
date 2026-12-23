@@ -1,5 +1,6 @@
 """Customers, items, invoices and payments."""
 import datetime
+import json
 import io
 import re
 import os
@@ -2673,12 +2674,25 @@ def old_hbl_payments(a, limit=300):
 TX_TYPES = {"invoice": "Invoice", "payment": "Payment", "credit": "Sales return"}
 
 
-def _tx_rows(a, limit=1000):
-    """Invoices, payments and returns in one list, with one set of filters (the 'All transactions' screen)."""
+TX_PAID = {"unpaid": "Unpaid (with part paid)", "part": "Part paid only", "paid": "Paid"}
+
+
+def _tx_query(a, allowed=None):
+    """(sql, args) of the invoices, payments and returns that match one set of filters (the 'All transactions' screen)."""
     where, args = rep_filter()
     parts = []
     types = [t for t in a.getlist("type") if t in TX_TYPES] or list(TX_TYPES)
+    # "unpaid" is about bills and a method is about payments: choosing one leaves the other kinds out (unless only those are asked for)
+    paid = a.get("paid") if a.get("paid") in TX_PAID and "invoice" in types else ""
+    method = (a.get("method") or "").strip() if "payment" in types else ""
+    if paid or method:
+        types = [t for t in types if (t == "invoice" and paid) or (t == "payment" and method)]
+    if allowed is not None:
+        types = [t for t in types if t in allowed]
     common = where
+    if a.get("customer", type=int):
+        common += " AND c.id = :cust"
+        args["cust"] = a.get("customer", type=int)
     if parse_date(a.get("from")):
         args["from"] = a["from"]
     if parse_date(a.get("to")):
@@ -2696,8 +2710,21 @@ def _tx_rows(a, limit=1000):
         parts.append(f"""SELECT 'credit' AS t, n.id, n.number, n.date, c.id AS cid, c.name AS customer, c.code AS ccode, n.total AS amount, n.void,
                          COALESCE(n.invoice_ref, '') AS ref, '' AS method, n.created_at, COALESCE(n.invoice_ref, '') || ' ' || COALESCE(n.notes, '') AS hay
                          FROM credit_notes n JOIN customers c ON c.id = n.customer_id WHERE 1 = 1 {common} {dt('n.date')}""")
-    sql = " UNION ALL ".join(parts)
+    if not parts:
+        parts.append("SELECT '' AS t, 0 AS id, '' AS number, '' AS date, 0 AS cid, '' AS customer, '' AS ccode, 0 AS amount, 0 AS void, '' AS ref, '' AS method, '' AS created_at, '' AS hay WHERE 0")
     outer = []
+    if method:
+        args["method"] = method
+        outer.append("(t != 'payment' OR method = :method)")
+    if paid:
+        ids = []
+        for c in q(f"SELECT c.id FROM customers c WHERE 1 = 1 {common}", {k: v for k, v in args.items() if k not in ("from", "to", "method")}):
+            for iid, o in open_items(c["id"])[0].items():
+                if o > 0 or paid == "paid":
+                    ids.append([iid, o])
+        args["bills"] = json.dumps(ids)
+        test = {"unpaid": "o > 0", "part": "o > 0 AND o < i2.total", "paid": "o <= 0"}[paid]
+        outer.append(f"""(t != 'invoice' OR id IN (SELECT i2.id FROM (SELECT json_extract(value, '$[0]') AS b, json_extract(value, '$[1]') AS o FROM json_each(:bills)) JOIN invoices i2 ON i2.id = b WHERE {test}))""")
     s_ = (a.get("q") or "").strip()
     if s_:
         args["qs"], args["qn"] = f"%{s_}%", s_
@@ -2719,25 +2746,45 @@ def _tx_rows(a, limit=1000):
         outer.append("void = 1")
     elif a.get("status") != "all":
         outer.append("void = 0")
+    return f"SELECT * FROM ({' UNION ALL '.join(parts)}) WHERE 1 = 1 {(' AND ' + ' AND '.join(outer)) if outer else ''}", args
+
+
+def _tx_rows(a, limit=1000, allowed=None, query=None):
+    sql, args = query or _tx_query(a, allowed)
     order = {"date_asc": "date, number", "amount_desc": "amount DESC", "amount_asc": "amount", "customer": "customer COLLATE NOCASE, date DESC"
              }.get(a.get("sort"), "date DESC, created_at DESC")
-    return q(f"SELECT * FROM ({sql}) WHERE 1 = 1 {(' AND ' + ' AND '.join(outer)) if outer else ''} ORDER BY {order} LIMIT {int(limit)}", args)
+    return q(f"{sql} ORDER BY {order} LIMIT {int(limit)}", args)
 
 
 @bp.route("/transactions")
 def transactions():
     a = request.args
     allowed = [t for t in TX_TYPES if can({"invoice": "invoices.view", "payment": "payments.view", "credit": "returns.view"}[t])]
-    rows = [r for r in _tx_rows(a) if r["t"] in allowed]
+    custs = scoped_customer_list(False)
+    query = _tx_query(a, allowed)
+    # the totals count every row that matches, not only the ones on the page
+    sums = {r["t"]: r for r in q(f"SELECT t, COUNT(*) AS n, SUM(CASE WHEN void = 0 THEN amount ELSE 0 END) AS s FROM ({query[0]}) GROUP BY t", query[1])}
+    tot = {k: (sums[k]["s"] if k in sums else 0) or 0 for k in TX_TYPES}
+    count = sum(r["n"] for r in sums.values())
+    left = None
+    if a.get("paid") in ("unpaid", "part") and "bills" in query[1]:          # a part paid bill counts with what is still to pay
+        open_ = dict(json.loads(query[1]["bills"]))
+        left = sum(open_.get(r["id"], 0) for r in q(f"SELECT id FROM ({query[0]}) WHERE t = 'invoice' AND void = 0", query[1]))
     if a.get("export") in ("xlsx", "pdf"):
+        limit = 3000 if a["export"] == "pdf" else 200000
+        rows = _tx_rows(a, limit, query=query)
         data = [[TX_TYPES[r["t"]], r["number"], nice_date(r["date"]), r["customer"], r["ref"], r["method"],
                  0 if r["void"] else (r["amount"] if r["t"] == "invoice" else -r["amount"]), "VOID" if r["void"] else ""] for r in rows]
+        name = next((c["name"] for c in custs if c["id"] == a.get("customer", type=int)), "")
+        dates = " to ".join(nice_date(a[k]) for k in ("from", "to") if parse_date(a.get(k)))
+        note = ", ".join(v for v in (name, dates, TX_PAID.get(a.get("paid"), ""), a.get("method", ""), f"first {limit:,} of {count:,} rows, use Excel for all" if count > limit else "") if v)
         return table_response(a["export"], "All transactions", ["Type", "No.", "Date", "Customer", "Reference", "Method", "Amount", ""],
-                              data, {6}, None)
-    tot = {t: sum(r["amount"] for r in rows if r["t"] == t and not r["void"]) for t in TX_TYPES}
-    filtered = any(a.get(k) for k in ("q", "amount", "min", "max", "from", "to", "status", "sort")) or bool(a.getlist("type"))
-    return render_template("transactions.html", rows=rows, types=TX_TYPES, allowed=allowed, tot=tot, filtered=filtered,
-                           sel_types=a.getlist("type"))
+                              data, {6}, ["Total", "", "", "", "", "", sum(d[6] for d in data), ""] if len(sums) == 1 else None, note)
+    rows = _tx_rows(a, query=query)
+    filtered = any(a.get(k) for k in ("q", "customer", "paid", "method", "amount", "min", "max", "from", "to", "status", "sort")) or bool([t for t in a.getlist("type") if t])
+    return render_template("transactions.html", rows=rows, types=TX_TYPES, allowed=allowed, tot=tot, count=count, left=left, filtered=filtered, custs=custs, paid_opts=TX_PAID,
+                           methods=[r["method"] for r in q("SELECT DISTINCT method FROM payments WHERE COALESCE(method, '') != '' ORDER BY method")],
+                           sel_types=[t for t in a.getlist("type") if t in TX_TYPES])
 
 
 @bp.route("/search")
