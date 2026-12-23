@@ -689,7 +689,7 @@ def do_import(kind, rows, opts):
                     # the DC name / description / brand of a customer's row belong to THAT customer (another bank can have other wording for the same code)
                     _fill_item(item_id, {k: v for k, v in r.items() if k not in ("dc_name", "description", "brand")}, bool(opts.get("update")), shared=False)
                 # the sheet's Item column is what prints on this customer's invoice, its DC name column what prints on the DC (empty = the Item name), exactly as in the file
-                desc = (r.get("description") or "").strip() or ("" if r.get("description") is not None and existing else r["name"])
+                desc = (r.get("description") or "").strip() or r["name"]          # an empty Description cell = the Item text of this row, never the text of another customer
                 dc = " ".join((r.get("dc_name") or "").split()) or (desc if r.get("dc_name") is not None else "")
                 x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand, unit, checked) VALUES (?,?,?,?,?,?,?,?,?,1)
                      ON CONFLICT(customer_id, item_id) DO UPDATE SET price = CASE WHEN excluded.price != 0 THEN excluded.price ELSE customer_prices.price END,

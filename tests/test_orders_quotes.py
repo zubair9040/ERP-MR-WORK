@@ -3296,6 +3296,19 @@ def test_import_gives_every_bank_exactly_the_wording_of_its_own_row_in_the_file(
         assert o.row("B")["description"] == "B new bill text" and o.row("A")["description"] == "Casio 12 Digit, JS20"
 
 
+def test_import_with_an_empty_description_column_keeps_the_banks_own_item_text(app):
+    from erp import importer
+    from erp.db import commit
+    with _Own(app, "OWEMP") as o:
+        head = ["Item code", "Item", "DC name (printed on the DC)", "Unit", "Customer", "Rates GST exclusive", "Description (printed on invoices)"]
+        with app.app_context():
+            importer.do_import("items", importer.parse_items([head, [o.code, "Punch Machine", "Punch Machine", "Pcs", f"{o.code} Bank A", 288, None]]), {})
+            importer.do_import("items", importer.parse_items([head, [o.code.lower(), "PUNCHING MACHINE 912", "PUNCHING MACHINE NORMAL", "Each", f"{o.code} Bank B", 285, None]]), {})
+            commit()
+        assert (o.row("A")["description"], o.row("A")["dc_name"], o.row("A")["checked"]) == ("Punch Machine", "Punch Machine", 1)
+        assert (o.row("B")["description"], o.row("B")["dc_name"], o.row("B")["checked"]) == ("PUNCHING MACHINE 912", "PUNCHING MACHINE NORMAL", 1)
+
+
 def test_editing_one_customers_row_changes_only_that_customer_and_both_boxes_are_needed(app):
     from erp.db import commit, x
     admin = _client(app, "admin", "admin12345")
