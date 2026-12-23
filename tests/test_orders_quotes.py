@@ -3457,3 +3457,46 @@ def test_update_fills_empty_boxes_once_from_each_customers_last_bill(app, tmp_pa
     assert got[(902, 901)] == ("B own", "B last bill", "Pcs", 1)              # what B was really billed
     assert got[(903, 901)] == ("C own", "C bill", "Pcs", 1)
     assert got[(901, 902)] == ("Single DC", "Single", "Box", 1)               # only one customer uses the item: its text is this customer's
+
+
+def test_sales_by_month_date_and_branch_show_paid_and_unpaid(app):
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        co = q("SELECT id FROM companies ORDER BY id LIMIT 1", one=True)["id"]
+        cid = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('MONTHLY Bank', 'MTH1', ?, 30, '')", (co,))
+        br = x("INSERT INTO customer_branches (customer_id, name, code) VALUES (?, 'Quetta Main', '9777')", (cid,))
+        ids = [x("INSERT INTO invoices (number, date, due_date, customer_id, company_id, branch_id, subtotal, tax, total, void, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')",
+                 (n, d, d, cid, co, b, net, net * 18 // 100, net * 118 // 100, v))
+               for n, d, b, net, v in ((990101, "2031-01-05", br, 100000, 0), (990102, "2031-01-20", br, 200000, 0), (990103, "2031-02-03", None, 400000, 0), (990104, "2031-02-03", br, 900000, 1))]
+        for i in ids:
+            x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, 'MTHPEN', 'MTH PEN', 2, 1, 5000, 'item', 1)", (i,))
+        pay = x("INSERT INTO payments (number, date, customer_id, company_id, amount, apply_mode, created_at) VALUES (990101, '2031-02-10', ?, ?, 118000, 'manual', '')", (cid, co))
+        x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?, ?, 118000)", (pay, ids[1]))      # only half of the second January bill
+        commit()
+    rows = lambda by, more="": [r for r in csv_.reader(admin.get(f"/reports/sales?by={by}&from=2031-01-01&to=2031-12-31&cust=MTH1&csv=1{more}").text.splitlines())]
+    import csv as csv_
+    try:
+        m = rows("month")
+        assert m[0] == ["Month", "Invoices", "Without GST", "With GST", "Paid", "Unpaid"]
+        assert m[1] == ["February 2031", "1", "4000.0", "4720.0", "0.0", "4720.0"]                      # newest first, the void bill left out
+        assert m[2] == ["January 2031", "2", "3000.0", "3540.0", "1180.0", "2360.0"]
+        assert m[3] == ["Total", "3", "7000.0", "8260.0", "1180.0", "7080.0"]
+        assert len(rows("day")) == 5
+        b = {r[0]: r[1:] for r in rows("branch")}
+        assert b["9777 Quetta Main"] == ["2", "3000.0", "3540.0", "1180.0", "2360.0"] and b["(no branch)"][0] == "1"
+        it = rows("month", "&item=MTHPEN")                                                              # with an item filter: that item, month by month
+        assert it[1][0] == "February 2031" and it[2][:4] == ["January 2031", "4", "2", "1"] and it[2][-1] == "100.0"
+        assert "Sales by month" in admin.get("/reports/").text
+        for ex in ("xlsx", "pdf"):
+            assert admin.get(f"/reports/sales?by=month&from=2031-01-01&to=2031-12-31&cust=MTH1&export={ex}").status_code == 200
+    finally:
+        with app.app_context():
+            x("DELETE FROM payment_allocations WHERE payment_id = ?", (pay,))
+            x("DELETE FROM payments WHERE id = ?", (pay,))
+            for i in ids:
+                x("DELETE FROM invoice_lines WHERE invoice_id = ?", (i,))
+                x("DELETE FROM invoices WHERE id = ?", (i,))
+            x("DELETE FROM customer_branches WHERE customer_id = ?", (cid,))
+            x("DELETE FROM customers WHERE id = ?", (cid,))
+            commit()

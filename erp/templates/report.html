@@ -12,7 +12,7 @@
     <label>To<input type="date" name="to" value="{{ request.args.to or today }}"></label>
     {% endif %}
     {% if 'by' in filters %}
-    <label>Group by<select name="by">{% for v, t in [('rep', 'Sales rep'), ('customer', 'Customer'), ('item', 'Item'), ('group', 'Item group')] %}
+    <label>Group by<select name="by">{% for v, t in [('month', 'Month'), ('day', 'Date'), ('branch', 'Branch'), ('rep', 'Sales rep'), ('customer', 'Customer'), ('item', 'Item'), ('group', 'Item group')] %}
       <option value="{{ v }}" {{ 'selected' if (request.args.by or 'rep') == v }}>{{ t }}</option>{% endfor %}</select></label>
     {% endif %}
     {% if 'dby' in filters %}

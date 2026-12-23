@@ -14,6 +14,7 @@
     <p><a href="{{ url_for('sales.duplicates') }}">Possible duplicates (same invoice twice, bill on two summaries)</a> · <a href="{{ url_for('sales.pending_pos') }}">Pending POs</a></p>
   </div>
   <div class="card"><h3>{{ icon('trend', 16) }} Sales</h3>
+    <p><b>Month-wise sale:</b> <a href="{{ url_for('reports.sales', by='month', **{'from': today[:4] ~ '-01-01'}) }}">Sales by month</a> · <a href="{{ url_for('reports.sales', by='day') }}">by date</a> · <a href="{{ url_for('reports.sales', by='branch', **{'from': today[:4] ~ '-01-01'}) }}">by branch</a></p>
     <p><a href="{{ url_for('reports.sales', by='customer') }}">Sales by customer summary</a> · <a href="{{ url_for('reports.sales_detail', by='customer') }}">detail</a></p>
     <p><a href="{{ url_for('reports.sales', by='item') }}">Sales by item summary</a> · <a href="{{ url_for('reports.sales_detail', by='item') }}">detail</a></p>
     <p><a href="{{ url_for('reports.sales', by='rep') }}">Sales by rep summary</a> · <a href="{{ url_for('reports.sales_detail', by='rep') }}">detail</a></p>

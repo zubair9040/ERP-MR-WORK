@@ -181,6 +181,37 @@ def _item_rows(where, args, iw):
     return sorted(out, key=lambda r: -r["amt"])
 
 
+BRANCH_SQL = "COALESCE(NULLIF(TRIM(COALESCE(NULLIF(i.branch_code, ''), cb.code, '') || ' ' || COALESCE(cb.name, i.deliver_to, '')), ''), '(no branch)')"
+TIME_BY = {"month": ("Month", "SUBSTR(i.date, 1, 7)"), "day": ("Date", "i.date"), "branch": ("Branch", BRANCH_SQL)}
+
+
+def _by_name(by, v):
+    """2026-12 -> December 2026, 2026-12-23 -> the normal date; branches as they are."""
+    if by == "month":
+        return date.fromisoformat(v + "-01").strftime("%B %Y")
+    return nice_date(v) if by == "day" else v
+
+
+def _sales_by_time(by, where, args, flt):
+    """Month-wise, date-wise or branch-wise sale: bills, amount without and with GST, and how much of it is paid / still unpaid today."""
+    head, key = TIME_BY[by]
+    rows = q(f"""SELECT {key} AS k, i.id, i.customer_id AS cust, i.subtotal - i.discount AS net, i.total FROM invoices i JOIN customers c ON c.id = i.customer_id
+                 LEFT JOIN customer_branches cb ON cb.id = i.branch_id WHERE i.void = 0 AND i.date BETWEEN :a AND :b {where}""", args)
+    open_ = {}
+    for cid in {r["cust"] for r in rows}:
+        open_.update(open_items(cid)[0])
+    agg = {}
+    for r in rows:
+        a = agg.setdefault(r["k"], [0, 0, 0, 0, 0])
+        left = open_.get(r["id"], 0)
+        for n, v in enumerate((1, r["net"], r["total"], r["total"] - left, left)):
+            a[n] += v or 0
+    keys = sorted(agg, key=lambda k: -agg[k][2]) if by == "branch" else sorted(agg, reverse=True)
+    data = [[_by_name(by, k)] + agg[k] for k in keys]
+    return _table(f"Sales by {head.lower()}", [head, "Invoices", "Without GST", "With GST", "Paid", "Unpaid"], data, {2, 3, 4, 5},
+                  ["Total"] + [sum(d[n] for d in data) for n in range(1, 6)], flt, "Paid and unpaid are as of today, for the bills made in these dates.")
+
+
 @bp.route("/sales")
 def sales():
     start, end = _period()
@@ -190,20 +221,24 @@ def sales():
     iw, ia = _item_where()
     args.update(ia)
     flt = ["dates", "by"] + CUST_F + ITEM_F
+    if by in TIME_BY and not iw:
+        return _sales_by_time(by, where, args, flt)
     if by in ("item", "group") or iw:
         # from the invoice lines, so item / group filters work for every grouping
         key = {"item": "COALESCE(NULLIF(it.code, ''), NULLIF(l.code, ''), it.name, l.description)", "group": "COALESCE(NULLIF(it.grp, ''), '(no group)')",
-               "rep": "COALESCE(r.code || ' · ' || r.name, '(no rep)')", "customer": "c.name"}.get(by, "c.name")
+               "rep": "COALESCE(r.code || ' · ' || r.name, '(no rep)')", "customer": "c.name", **{k: v[1] for k, v in TIME_BY.items()}}.get(by, "c.name")
         if by == "item":
             rows = _item_rows(where, args, iw)
         else:
             rows = q(f"""SELECT {key} AS name, MAX(COALESCE(it.name, l.description)) AS descr, SUM(CASE WHEN l.kind = 'item' THEN COALESCE(l.qty, 0) ELSE 0 END) AS qty,
                                 SUM(l.amount) AS amt, COUNT(DISTINCT i.id) AS n, COUNT(DISTINCT i.customer_id) AS nc, '' AS cost
                          FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id
-                         LEFT JOIN items it ON it.id = l.item_id LEFT JOIN reps r ON r.id = i.rep_id
+                         LEFT JOIN items it ON it.id = l.item_id LEFT JOIN reps r ON r.id = i.rep_id LEFT JOIN customer_branches cb ON cb.id = i.branch_id
                          WHERE i.void = 0 AND l.kind != 'subtotal' AND i.date BETWEEN :a AND :b {where} {iw}
-                         GROUP BY {key} ORDER BY amt DESC""", args)
-        head = {"item": "Item", "group": "Item group", "rep": "Rep", "customer": "Customer"}.get(by, "Customer")
+                         GROUP BY {key} ORDER BY {"1 DESC" if by in ("month", "day") else "amt DESC"}""", args)
+            if by in TIME_BY:
+                rows = [dict(r, name=_by_name(by, r["name"])) for r in rows]
+        head = {"item": "Item", "group": "Item group", "rep": "Rep", "customer": "Customer", **{k: v[0] for k, v in TIME_BY.items()}}.get(by, "Customer")
         it_ = by == "item"
         cols = [head] + (["Description", "Cost code"] if it_ else []) + ["Qty"] + (["U/M"] if it_ else []) + ["Invoices", "Customers"] + (["Rate (before tax)"] if it_ else []) + ["Amount (before tax)"]
         data = [[r["name"]] + ([r["descr"] or "", r["cost"] or ""] if it_ else []) +
