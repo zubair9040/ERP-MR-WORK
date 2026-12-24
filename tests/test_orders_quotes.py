@@ -1557,8 +1557,7 @@ def test_mr2_summary_start_and_slip_code(app):
             n = billsum.next_summary_no(c["id"])
             if "MR2" in (c["code"] + c["name"]).upper().replace(" ", ""):
                 assert n >= 5000
-        assert batchpdf._first_line("Branch X\nRoad 1") == "Branch X"
-        assert batchpdf._first_line("Only address") == ""
+        assert batchpdf._branch_label({"bname": None, "cname": "A Bank", "deliver_to": "Branch X\nRoad 1"}) == "Branch X"
 
 
 def test_islami_po_table_continues_on_next_page():
@@ -2062,6 +2061,22 @@ def test_summary_shows_branch_name_when_the_branch_record_only_has_the_customer_
     assert batchpdf._branch_label({**r, "bname": "Gilgit Branch"}) == "Gilgit Branch"
     assert batchpdf._branch_label({**r, "bname": "", "deliver_to": "Only one line"}) == "Only one line"
     assert batchpdf._branch_label({**r, "deliver_to": "Akbar Chowk Branch"}) == "Akbar Chowk Branch"
+
+
+def test_summary_takes_the_branch_name_out_of_a_long_one_line_address():
+    from erp import batchpdf
+    def label(text):
+        return batchpdf._branch_label({"bname": None, "cname": "Test Bank Ltd", "deliver_to": text})
+    assert label("Canal Road.Faisalabad P-64-B, Canal Road, Civil Lines, Faisalabad Faisalabad") == "Canal Road.Faisalabad"
+    assert label("Factory Area.Rahim Yar Khan plot # 5, Shahbaz Road, Factory Area, Rahim Yar Khan") == "Factory Area.Rahim Yar Khan"
+    assert label("5999-IBG Green Town Branch Lahore Khewat No. 1352, Khatooni No. 1671, Mouza Green Town Lahore") == "5999-IBG Green Town Branch Lahore"
+    assert label("5998-IBG Garden City Phase 8 Rawalpindi Plot # 3, Overseas Sector 5, Garden City, Rawalpindi") == "5998-IBG Garden City Phase 8 Rawalpindi"
+    assert label("Officer- IT procurement Unit 13th Floor, Trade Centre, Shahrah-e-Liaquat, Karachi") == "Officer- IT procurement"
+    assert label("[Dhoraji Branch Karachi] ( Shops No. 01 & 02, Plot No. 15/177, Block No. 7 & 8, Karachi )") == "Dhoraji Branch Karachi"
+    assert label("MANAGER CPC, TEST BANK LTD.  68TH PARIS ROAD SIALKOT NEXT TO THE POST OFFICE") == "MANAGER CPC, 68TH PARIS ROAD SIALKOT NEXT TO THE POST OFFICE"
+    assert label("TEST BANK LTD\nMILL ROAD BRANCH\nMULTAN") == "MILL ROAD BRANCH MULTAN"          # the first line is only the bank's own name
+    assert label("Test Bank Head Office") == "Test Bank Head Office"                                # a short line stays as typed
+    assert label("Test Bank Ltd") == "" and label("") == "" and label(None) == ""                   # nothing there: the page falls back to the customer's name
 
 
 def test_new_item_for_a_customer_keeps_price_for_that_customer_and_reuses_same_code(app):

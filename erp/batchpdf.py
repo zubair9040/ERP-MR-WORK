@@ -3,6 +3,7 @@ SUMMARY (one row per invoice) and ITEM SUMMARY. Works for any customer, not only
 import io
 import json
 import os
+import re
 from collections import OrderedDict
 from datetime import date as _date
 
@@ -63,24 +64,69 @@ def _dmy(iso):
         return str(iso or "")
 
 
-def _first_line(t):
-    """First line of a multi-line Deliver-to (the branch name when it was filled from the branch)."""
-    ls = [l.strip() for l in (t or "").splitlines() if l.strip()]
-    return ls[0] if len(ls) > 1 else ""
+def _squash(t):
+    return " ".join(str(t or "").split())
+
+
+# where the address starts after a branch name written on one line with it: "Minerva Road.Faisalabad P-64-B, Minerva Road, Faisalabad"
+_ADDR = re.compile(r"""[\s,(\["]+(?:
+      (?:plot|khasr?a|khasara|khas?hra|khewat|khev\S*|khat+a|khatoo?ni|khatuni|shops?|house|survey|property|mou?za|mauza|muhalla|mohalla|situated|located|opp(?:osite)?|near|adjoining|tehsil|ward|main\s+ground)\b
+    | (?:unit|stop|flat|office|sq|chak|deh\s+chak|street|eoi)\s*(?:no\b|\#)
+    | (?:ground|\d+\s*(?:st|nd|rd|th))\s+floor\b
+    | \#
+    | [a-z]{0,2}[-/]?\d+[a-z]?(?:\s*[-/&]\s*[a-z0-9]+)*(?=[\s,)]|$)
+    )""", re.I | re.X)
+_LOOSE = re.compile(r"[\s,.;:#&(\[\"\-]+$|\s+(?:block|no|sector|street|chak|deh|unit|commercial|at|the|and|of|b\.?\s?a\.?\s+building)$", re.I)
+
+
+def branch_from_line(text, cname=""):
+    """The branch / department name out of a Deliver-to that holds the name AND the address on one line, as bank POs give it. '' only when there is nothing but the customer's name."""
+    one = _squash(text).strip(' "')
+    if one.lower() == _squash(cname).lower():
+        return ""
+    if len(one) <= 50:                                # just the name: as it was typed
+        return one
+    m = re.match(r"\[([^\]]{4,60})\]", one)
+    if m:
+        return m.group(1).strip()
+    own = re.sub(r"\s*(?:ltd|limited|pvt|\(.*)\.?\s*$", "", _squash(cname), flags=re.I)
+    if own:                                           # "Manager CPC, Bank Alfalah Ltd. Paris Road" -> the customer's own name says nothing on its own summary
+        bare = re.sub(rf"\b{re.escape(own)}\b(?:\s+(?:ltd|limited)\b)?\.?(?!\s+(?:islamic|premier))", " ", one, flags=re.I)
+        one = re.sub(r"\s+([,.])", r"\1", _squash(bare)).lstrip(" ,.-")
+    # "<branch>.<city> <address> <city>": the city (one to three words) is said again at the very end
+    words = one.rstrip(" .,").split()
+    for m in re.finditer(r"(?<=\w)\.(?=[A-Za-z]{3})", one[:60]):
+        for k in (3, 2, 1):
+            city = " ".join(words[-k:])
+            if len(city) > 2 and re.match(re.escape(city) + r"(?![A-Za-z])", one[m.end():], re.I) and len(one) > m.end() + 2 * len(city):
+                return one[:m.end() + len(city)]
+    for m in _ADDR.finditer(one):
+        head = one[:m.start()]
+        if re.search(r"\b(?:phase|ph|block|sector|askari)$", head, re.I) and re.match(r"\s*[-#]?\d", m.group()):
+            continue                                  # "DHA Phase 8" is part of the name
+        if len(re.findall(r"[A-Za-z]", re.sub(r"\bIBG\b", "", head))) >= 3:
+            one = head
+            break
+    if len(one) > 60:
+        one = one[:61].rsplit(" ", 1)[0]
+    while _LOOSE.search(one):
+        one = _LOOSE.sub("", one)
+    return one
 
 
 def _branch_label(r):
     """The branch / department name for the summary: the branch record's name, but when that is only the customer's own name ('Bank Islami Ltd' on every branch)
-    the first line of the invoice's Deliver-to (the real branch name) is better."""
+    the name in the invoice's Deliver-to is better: its first line, or the start of it when name and address are on one line. The customer's name only when there is nothing else."""
+    cname = _squash(r["cname"]).lower()
     bname = (r["bname"] or "").strip()
-    first = _first_line(r["deliver_to"])
-    one = " ".join((r["deliver_to"] or "").split())
-    if not first and one and len(one) <= 50:         # a Deliver-to that is just the branch name on one line
-        first = one
-    cname = " ".join((r["cname"] or "").lower().split())
-    if bname and " ".join(bname.lower().split()) != cname:
+    if bname and _squash(bname).lower() != cname:
         return bname
-    return first or bname
+    lines = [l for l in (_squash(l) for l in (r["deliver_to"] or "").splitlines()) if l]
+    if len(lines) > 1 and lines[0].lower() == cname:             # the bank's name alone on the first line: the branch comes after it
+        lines = lines[1:]
+    elif len(lines) > 1 and len(lines[0]) <= 60:
+        return lines[0]
+    return branch_from_line(" ".join(lines), r["cname"]) or bname
 
 
 # ---- collecting the data ------------------------------------------------------------------------------
@@ -594,6 +640,8 @@ def summary_pages(doc, items, title_no=""):
     bold = set()
     g = [sum(d["inv"]["subtotal"] for d in items), sum(d["inv"]["tax"] for d in items), sum(d["inv"]["total"] for d in items), sum(d["nontax"] for d in items)]
     widths = [4, 6, 6.5, 8, 7, 10, 24, 9, 9, 8.5, 9.5]
+    if all(len(str(r[5])) <= 7 for r in rows):        # short PO numbers: their spare room goes to the branch name, fewer names need two lines
+        widths[5], widths[6] = 6.5, 27.5
     head = ["SR.\nNO.", "BR. /\nCOST\nCODE", "DC NO.", "INVOICE\nNO.", "RQ. NO.", "P.O NO.", "BRANCH NAME / DEPARTMENT", "EXEMPTED\nAMOUNT", "AMOUNT\nWITHOUT\nGST", "GST\nAMOUNT", "NET\nAMOUNT"]
     aligns = ["c", "c", "c", "c", "c", "c", "l", "c", "c", "c", "c"]
     hh, rh = _row_heights(doc, widths, head, rows, ["c"] * len(widths), fonts=(6.5, 8))
