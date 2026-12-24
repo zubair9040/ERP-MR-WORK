@@ -788,7 +788,7 @@ def test_hbl_2025_2026_file_loads_summaries_bills_items_and_payments_and_leaves_
         _wipe_year(c)
 
 
-def test_hbl_2025_2026_file_replaces_a_one_line_summary_but_not_one_with_a_payment(app):
+def test_hbl_2025_2026_file_replaces_a_one_line_summary(app):
     import re
     cust = _setup(app)
     admin = _client(app)
@@ -810,6 +810,47 @@ def test_hbl_2025_2026_file_replaces_a_one_line_summary_but_not_one_with_a_payme
         assert q("SELECT COUNT(*) AS n FROM invoices WHERE number IN (1901, 1902, 1903) AND company_id = ?", (c,), one=True)["n"] == 3
     with app.app_context():
         _wipe_year(c)
+
+
+def test_payment_of_a_one_line_summary_moves_to_its_real_bills(app):
+    """Two one-line summaries on one payment: 7103 was paid 50.00 too much, 7102 30.00 too little -> the 30.00 is used there, 20.00 stays as credit. 7101 is 1.00 short and stays so."""
+    import re
+    cust = _setup(app)
+    admin = _client(app)
+    t = _csrf(admin)
+    with app.app_context():
+        c = q("SELECT company_id FROM customers WHERE id = ?", (cust,), one=True)["company_id"]
+        _wipe_year(c)
+        stubs = {}
+        for sno, number, total in ((7101, 5901, 176900), (7102, 5902, 20600), (7103, 5903, 40400)):
+            stubs[sno] = x("""INSERT INTO invoices (number, date, due_date, customer_id, total, notes, company_id, created_at)
+                              VALUES (?, '2026-04-02', '2026-04-02', ?, ?, 'Imported (balance brought forward)', ?, '')""", (number, cust, total, c))
+            x("INSERT INTO invoice_lines (invoice_id, code, description, qty, rate, amount, kind, sort) VALUES (?, '', ?, NULL, ?, ?, 'item', 1)", (stubs[sno], f"HBL summary {sno}, 1 bills", total, total))
+        pays = []
+        for number, amount, snos in ((980001, 61000, (7102, 7103)), (980002, 176900, (7101,))):
+            pid = x("INSERT INTO payments (number, date, customer_id, amount, method, reference, apply_mode, company_id) VALUES (?, '2026-05-01', ?, ?, 'Bank', 'T', 'manual', ?)", (number, cust, amount, c))
+            pays.append(pid)
+            for s in snos:
+                x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) SELECT ?, id, total FROM invoices WHERE id = ?", (pid, stubs[s]))
+        commit()
+    page = _year_post(admin, t, "preview", _year_xlsx(True))
+    assert "its payment moves to these bills" in page and "50.00 more than the bills" in page and "30.00 less than the bills" in page
+    token = re.search(r'name="token" value="([^"]+)"', page).group(1)
+    done = _year_post(admin, t, "apply", token=token)
+    assert "Summary 7103: 30.00 of its payment is more than its bills and now pays summary 7102" in done
+    assert "Summary 7101: 1.00 of its bills stays unpaid." in done
+    assert "Payment 980001 of 2026-05-01: 20.00 is more than its bills and stays as credit." in done
+    with app.app_context():
+        got = {(r["pay"], r["bill"]): r["amount"] for r in q("""SELECT p.number AS pay, i.number AS bill, SUM(a.amount) AS amount FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+               JOIN invoices i ON i.id = a.invoice_id WHERE p.id IN (?, ?) GROUP BY 1, 2""", pays)}
+        assert got == {(980001, 1902): 23600, (980001, 1903): 35400, (980002, 1901): 176900}          # 1902 and 1903 fully paid, 1901 paid but for 1.00
+        assert not q("SELECT 1 FROM invoices WHERE company_id = ? AND number IN (5901, 5902, 5903)", (c,), one=True)
+        assert not q("SELECT 1 FROM payments WHERE company_id = ? AND reference LIKE 'HBL summary 710%'", (c,), one=True)          # no second payment
+        assert [(p["amount"], p["wht"] or 0) for p in q("SELECT * FROM payments WHERE id IN (?, ?) ORDER BY number", pays)] == [(61000, 0), (176900, 0)]
+        _wipe_year(c)
+        x(f"DELETE FROM payment_allocations WHERE payment_id IN ({pays[0]}, {pays[1]})")
+        x("DELETE FROM payments WHERE id IN (?, ?)", pays)
+        commit()
 
 
 def test_item_lines_with_the_cost_code_glued_to_the_name_are_split():

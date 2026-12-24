@@ -508,23 +508,66 @@ def plan_year(cid, sums, items, meta):
             row["missing"] = len(bills)
         elif row["stub"]:
             row["status"] = "stub"
-            if q("SELECT 1 FROM payment_allocations WHERE invoice_id = ? LIMIT 1", (row["stub"]["id"],), one=True):
-                row["problem"] = f"its one-line invoice {row['stub']['number']} already has a payment on it; left alone"
+            row["stub"]["paid"] = q("SELECT COALESCE(SUM(a.amount), 0) AS n FROM payment_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.invoice_id = ? AND p.void = 0",
+                                    (row["stub"]["id"],), one=True)["n"]
+            if row["stub"]["paid"] and skipped:
+                row["problem"] = f"its one-line invoice {row['stub']['number']} has a payment on it and {skipped} of its bills are already in the ERP; left alone"
         if not row["bills"] and row["status"] != "exists":
             row["status"] = "skip"
         rows.append(row)
     return rows
 
 
+def _spread(money, bills):
+    """Puts the payments of a one-line summary on its real bills, in bill order. money {payment id: paisas}, bills [[invoice id, open]]; both are used up in place."""
+    for b in bills:
+        for pid in money:
+            amt = min(money[pid], b[1])
+            if amt > 0:
+                x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?,?,?)", (pid, b[0], amt))
+                money[pid] -= amt
+                b[1] -= amt
+
+
+def _settle(moved, notes):
+    """What is over on one replaced summary pays what is short on another one of the SAME payment. No payment amount is changed; whatever is still short or over is told."""
+    for money, bills, sno in moved:
+        for other, short, sno2 in moved:
+            same = {pid: money[pid] for pid in money if pid in other and money[pid] > 0} if other is not money else {}
+            before = sum(same.values())
+            if before:
+                _spread(same, short)
+                money.update(same)
+                used = before - sum(same.values())
+                if used:
+                    notes.append(f"Summary {sno}: {used / 100:,.2f} of its payment is more than its bills and now pays summary {sno2}, which was short on the same payment.")
+    over = {}
+    for money, bills, sno in moved:
+        short = sum(b[1] for b in bills)
+        if short:
+            notes.append(f"Summary {sno}: {short / 100:,.2f} of its bills stays unpaid.")
+        for pid, left in money.items():
+            over[pid] = over.get(pid, 0) + left
+    for pid, left in over.items():
+        if left:
+            p = q("SELECT number, date FROM payments WHERE id = ?", (pid,), one=True)
+            notes.append(f"Payment {p['number']} of {p['date']}: {left / 100:,.2f} is more than its bills and stays as credit.")
+
+
 def apply_year(cid, cust, rows, items, user=None, progress=None):
     """Loads the planned rows: every new bill with its items under its summary, marked delivered / billed / submitted (on the real date); a paid summary
-    gets one bank payment on the day HBL paid. A one-line import of the same summary is removed first. Returns (summaries, invoices, notes, highest dc, highest invoice no)."""
+    gets one bank payment on the day HBL paid. A one-line import of the same summary is removed first; a payment on it moves to the real bills. Returns (summaries, invoices, notes, highest dc, highest invoice no)."""
     user = user or g.user["id"]
     rep = q("SELECT rep_id FROM customers WHERE id = ?", (cust,), one=True)["rep_id"]
     ns, made, notes, dc_max, inv_max = 0, 0, [], 0, 0
     todo = [r for r in rows if r["status"] in ("new", "stub") and not r["problem"] and r["bills"]]
+    moved = []
     for row in todo:
+        money = {}
         if row["stub"]:
+            for a in q("SELECT a.payment_id, a.amount FROM payment_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.invoice_id = ? AND p.void = 0 ORDER BY p.date, p.id", (row["stub"]["id"],)):
+                money[a["payment_id"]] = money.get(a["payment_id"], 0) + a["amount"]
+            x("DELETE FROM payment_allocations WHERE invoice_id = ?", (row["stub"]["id"],))
             x("DELETE FROM invoice_lines WHERE invoice_id = ?", (row["stub"]["id"],))
             x("DELETE FROM invoices WHERE id = ?", (row["stub"]["id"],))
         sid = x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (cid, row["sno"], row["date"], user, now()))
@@ -541,7 +584,11 @@ def apply_year(cid, cust, rows, items, user=None, progress=None):
             new_ids.append((iid, total))
             made += 1
             dc_max, inv_max = max(dc_max, b["dc"]), max(inv_max, b["binv"] or 0)
-        if row["paid"] and new_ids:
+        if money:                         # already paid in the ERP: the same payment, now on the real bills
+            bills = [[i, t] for i, t in new_ids]
+            _spread(money, bills)
+            moved.append((money, bills, row["sno"]))
+        elif row["paid"] and new_ids:
             amt = sum(t for _, t in new_ids)
             pid = x("""INSERT INTO payments (number, date, customer_id, amount, method, reference, notes, apply_mode, created_by, created_at, company_id)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
@@ -553,5 +600,6 @@ def apply_year(cid, cust, rows, items, user=None, progress=None):
         commit()                          # one summary at a time: the others keep working and a stop half way loses nothing already loaded
         if progress:
             progress(ns, len(todo))
+    _settle(moved, notes)
     commit()
     return ns, made, notes, dc_max, inv_max

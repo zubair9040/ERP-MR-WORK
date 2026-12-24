@@ -3,7 +3,7 @@
 {% block content %}
 <div class="card" style="max-width:820px">
   <h3>Load the HBL 2025-2026 file</h3>
-  <p class="muted">The checked Excel file with every summary, its bills and their items. A bill already in the ERP (same DC or invoice number) is <b>left exactly as it is</b>. A summary already made in the ERP is not touched. A one-line "HBL summary N" import is replaced by its real bills. Bills come in marked delivered, billed and <b>submitted</b> (on the real date); a summary HBL has paid gets <b>one bank payment</b> on the day HBL paid. A backup is taken before loading.</p>
+  <p class="muted">The checked Excel file with every summary, its bills and their items. A bill already in the ERP (same DC or invoice number) is <b>left exactly as it is</b>. A summary already made in the ERP is not touched. A one-line "HBL summary N" import is replaced by its real bills; a payment already on it moves to those bills, with its amount unchanged. Bills come in marked delivered, billed and <b>submitted</b> (on the real date); a summary HBL has paid gets <b>one bank payment</b> on the day HBL paid. A backup is taken before loading.</p>
   {% if st and st.state == 'running' %}
   <div class="card" style="background:#eff6ff;border-color:#bfdbfe"><b id="jstep">{{ st.step }}</b>
     <p class="muted" style="margin:6px 0 0">This runs in the background. You can leave this page open; it refreshes when it is ready. A big file takes a few minutes.</p></div>
@@ -40,8 +40,8 @@
 </div>
 <div class="tablewrap"><table><tr><th>Summary</th><th>Date</th><th>PO</th><th class="n">Bills</th><th class="n">With items</th><th class="n">Amount</th><th>Submitted</th><th>Paid</th><th>What happens</th></tr>
 {% for r in plan %}<tr><td>{{ r.sno }}</td><td>{{ r.date|d }}</td><td>{{ r.pos|join(', ') }}</td><td class="n">{{ r.dcs }}</td><td class="n">{{ r.with_items }}</td><td class="n">{{ r.net|money }}</td>
-<td>{{ r.submitted|d if r.submitted }}</td><td>{% if r.paid %}{{ r.paid_on|d if r.paid_on }}{% else %}<span class="tag open">Unpaid</span>{% endif %}</td>
-<td>{% if r.problem %}<span class="tag over">{{ r.problem }}</span>{% elif r.status == 'stub' %}Replaces the one-line import {{ r.stub.number }} ({{ r.stub.total|money }}){% elif r.status == 'exists' %}Already in the ERP{% elif r.status == 'skip' %}All its bills are already there{% else %}New{% endif %}{% if r.skipped and r.status in ('new','stub') %} · {{ r.skipped }} bills already there, skipped{% endif %}</td></tr>{% endfor %}</table></div>
+<td>{{ r.submitted|d if r.submitted }}</td><td>{% if r.stub and r.stub.paid and not r.problem %}{{ r.stub.paid|money }}{% elif r.paid %}{{ r.paid_on|d if r.paid_on }}{% else %}<span class="tag open">Unpaid</span>{% endif %}</td>
+<td>{% if r.problem %}<span class="tag over">{{ r.problem }}</span>{% elif r.status == 'stub' %}Replaces the one-line import {{ r.stub.number }} ({{ r.stub.total|money }}){% if r.stub.paid %}; its payment moves to these bills{% if r.stub.paid > r.net %} ({{ (r.stub.paid - r.net)|money }} more than the bills){% elif r.net > r.stub.paid %} ({{ (r.net - r.stub.paid)|money }} less than the bills){% endif %}{% endif %}{% elif r.status == 'exists' %}Already in the ERP{% elif r.status == 'skip' %}All its bills are already there{% else %}New{% endif %}{% if r.skipped and r.status in ('new','stub') %} · {{ r.skipped }} bills already there, skipped{% endif %}</td></tr>{% endfor %}</table></div>
 </form>
 {% endif %}
 {% endblock %}

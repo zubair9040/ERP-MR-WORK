@@ -607,12 +607,12 @@ def _year_worker(app, kind, job, token, company_id, cust_id, user_id):
             rows = hblconvert.plan_year(company_id, sums, items, meta)
             if kind == "preview":
                 show = [{k: r[k] for k in ("sno", "date", "pos", "dcs", "skipped", "with_items", "net", "submitted", "paid_on", "paid", "problem", "status")} |
-                        {"stub": ({"number": r["stub"]["number"], "total": r["stub"]["total"]} if r["stub"] else None)} for r in rows]
+                        {"stub": ({"number": r["stub"]["number"], "total": r["stub"]["total"], "paid": r["stub"].get("paid", 0)} if r["stub"] else None)} for r in rows]
                 tot = {}
                 for key in ("new", "stub", "exists", "skip"):
                     part = [r for r in show if r["status"] == key]
                     tot[key] = {"n": len(part), "bills": sum(r["dcs"] for r in part), "skipped": sum(r["skipped"] for r in part), "net": sum(r["net"] for r in part),
-                                "paid": sum(r["net"] for r in part if r["paid"] and not r["problem"]), "problems": sum(1 for r in part if r["problem"])}
+                                "paid": sum((r["stub"]["paid"] if r["stub"] and r["stub"].get("paid") else r["net"] if r["paid"] else 0) for r in part if not r["problem"]), "problems": sum(1 for r in part if r["problem"])}
                 _job_set(jpath, state="done", plan=show, tot=tot, left=meta.get("_left", []))
                 return
             from .backup import make_backup
@@ -629,7 +629,7 @@ def _year_worker(app, kind, job, token, company_id, cust_id, user_id):
             commit()
             if os.path.exists(xpath):
                 os.remove(xpath)
-            _job_set(jpath, state="done", message=f"Loaded {ns} summaries ({made:,} bills with their items)." + (" " + " ".join(notes[:4]) if notes else ""))
+            _job_set(jpath, state="done", message=f"Loaded {ns} summaries ({made:,} bills with their items)." + (" " + " ".join(notes[:12]) if notes else ""))
         except Exception as e:            # shown on the page; nothing half-done is hidden: a load commits summary by summary
             _job_set(jpath, state="error", message=f"{type(e).__name__}: {e}")
 
