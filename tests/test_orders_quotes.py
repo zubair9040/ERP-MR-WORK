@@ -2079,6 +2079,32 @@ def test_summary_takes_the_branch_name_out_of_a_long_one_line_address():
     assert label("Test Bank Ltd") == "" and label("") == "" and label(None) == ""                   # nothing there: the page falls back to the customer's name
 
 
+def test_address_slip_shows_the_box_files_only_for_bank_alfalah(app):
+    import pymupdf
+    from erp import batchpdf
+    from erp.companies import co_images, co_settings
+    from erp.db import commit, x
+    with app.app_context():
+        inv = q("SELECT i.id, i.customer_id, i.company_id, c.name FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.void = 0 LIMIT 1", one=True)
+        lids = [x("INSERT INTO invoice_lines (invoice_id, code, description, unit, qty, rate, amount, kind, sort) VALUES (?, ?, ?, 'Each', ?, 0, 0, 'item', 99)", (inv["id"], c, d, n))
+                for c, d, n in (("T1", "LIVER FILE KORONA BOX FILE", 20), ("T2", "Box-File large", 3), ("T3", "BUSINESS CARD BOX", 7))]
+
+        def slip():
+            return pymupdf.open(stream=batchpdf.build(batchpdf.collect([inv["id"]]), "slips", co_settings(inv["company_id"]), co_images(inv["company_id"])))[0].get_text()
+        try:
+            assert "BOX FILE" not in slip()                                      # another customer: as before
+            x("UPDATE customers SET name = 'Bank Al-Falah Ltd' WHERE id = ?", (inv["customer_id"],))
+            t = slip()
+            assert "BOX FILE" in t and "23" in t.split() and "REGION / CITY" in t
+            x("DELETE FROM invoice_lines WHERE id IN (?, ?)", lids[:2])
+            assert "BOX FILE" not in slip()                                      # a bill without box files: as before
+        finally:
+            x("UPDATE customers SET name = ? WHERE id = ?", (inv["name"], inv["customer_id"]))
+            for i in lids:
+                x("DELETE FROM invoice_lines WHERE id = ?", (i,))
+            commit()
+
+
 def test_new_item_for_a_customer_keeps_price_for_that_customer_and_reuses_same_code(app):
     from erp.db import x, commit
     c = _client(app, "admin", "admin12345")

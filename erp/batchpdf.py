@@ -15,6 +15,7 @@ from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.graphics import renderPDF
 from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, Table, TableStyle
 from xml.sax.saxutils import escape
@@ -773,6 +774,13 @@ def undertaking_page(doc, items, summary_no, gst_label, to=("Habib Bank Limited,
     doc.pages += 1
 
 
+def slip_box_files(d):
+    """How many box files the bill has, for the Bank Alfalah address slip (0 = nothing is printed; other customers never)."""
+    if "alfalah" not in re.sub(r"[^a-z]", "", (d["inv"]["cname"] or "").lower()):
+        return 0
+    return sum(l["qty"] or 0 for l in d["lines"] if re.search(r"\bbox\s*-?\s*files?\b", l["description"] or "", re.I))
+
+
 def slip_page(doc, d):
     """Address slip, A5 landscape: the 'original' slip of the HBL pack, in the company colour."""
     c, s, inv = doc.c, doc.s, d["inv"]
@@ -802,7 +810,16 @@ def slip_page(doc, d):
     doc.text(x0 + 4, y + 3, "NAME / DEPARTMENT:", "Helvetica-Bold", 12, color=doc.accent)
     doc.text(x0 + 12, y + 10, d["person"], "Helvetica-Bold", 13, "l", True)
     doc.text(x0 + 4, y + 20, "CONTACT:", "Helvetica-Bold", 12, color=doc.accent)
-    doc.text(x0 + 12, y + 27, d["phone"], "Helvetica-Bold", 13, "l", True)
+    box = slip_box_files(d)
+    size = 13
+    while box and size > 7 and stringWidth(str(d["phone"]), "Helvetica-Bold", size) > (left_w - 54) * mm:      # a long number must not run into the box
+        size -= 0.5
+    doc.text(x0 + 12, y + 27, d["phone"], "Helvetica-Bold", size, "l", True)
+    if box:
+        bx, by = x0 + left_w - 38, y + 27
+        doc.rect(bx, by, 34, 24, fill=doc.tint, stroke=doc.accent, width=1.6, radius=2)
+        doc.text(bx + 17, by + 2.5, "BOX FILE", "Helvetica-Bold", 11, "c", color=doc.accent)
+        doc.text(bx + 17, by + 9, f"{box:g}", "Helvetica-Bold", 28 if box < 10000 else 20, "c")
     c.setStrokeColor(doc.accent)
     c.setLineWidth(1.0)
     c.line((x0 + left_w) * mm, doc.y(y), (x0 + left_w) * mm, doc.y(y0 + bh - 9))
