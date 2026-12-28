@@ -1,6 +1,10 @@
 """Builds PDFs and sends them to customers on WhatsApp (Meta WhatsApp Business Cloud API)."""
 import os
 import re
+import socket
+import threading
+import time
+from urllib.request import getproxies
 
 import requests
 from flask import current_app, g
@@ -8,6 +12,30 @@ from flask import current_app, g
 from . import pdfs
 from .db import commit, fmt, nice_date, now, q, settings, x
 from .ledger import balance, customer_aging, open_items, open_statement, statement
+
+
+NO_INTERNET = "there is no internet right now. Everything is saved in the ERP; send it again when the internet is back."
+_offline_until = {}          # host -> until when it is taken as not reachable, so sending to many customers does not wait for each one
+
+
+def _reachable(host, port, wait=4):
+    """Quick look whether the internet is there, before a send that would otherwise hang (a router without internet answers nothing: about 10 seconds a message)."""
+    if _offline_until.get(host, 0) > time.monotonic():
+        return False
+    ok = []
+
+    def look():
+        try:
+            socket.create_connection((host, port), wait).close()
+            ok.append(1)
+        except OSError:
+            pass
+    t = threading.Thread(target=look, daemon=True)      # looking up the name has no time limit of its own
+    t.start()
+    t.join(wait)
+    if not ok:
+        _offline_until[host] = time.monotonic() + 30
+    return bool(ok)
 
 
 def normalize(raw, country_code=None):
@@ -228,6 +256,8 @@ def _send_document(to, template, pdf_path, body_params, fmt=None):
     pnid, token = s.get("wa_phone_number_id", "").strip(), s.get("wa_access_token", "").strip()
     if not (pnid and token):
         raise WhatsAppError("WhatsApp isn't set up yet. Add the phone number ID and access token in Settings.")
+    if not getproxies().get("https") and not _reachable("graph.facebook.com", 443):
+        raise WhatsAppError(NO_INTERNET)
     base = f"https://graph.facebook.com/{s.get('wa_api_version') or 'v21.0'}/{pnid}"
     headers = {"Authorization": f"Bearer {token}"}
     as_image = bool(pdf_path) and (fmt or s.get("wa_send_as")) == "image"  # fmt = what the person chose on the spot; blank = the Settings default
@@ -374,6 +404,8 @@ def _send_mail(to_list, subject, body, pdf_paths, s):
         with open(p, "rb") as fh:
             msg.add_attachment(fh.read(), maintype="application", subtype="zip" if p.lower().endswith(".zip") else "pdf", filename=os.path.basename(p))
     host, port = s.get("smtp_host") or "smtp.gmail.com", int(s.get("smtp_port") or 587)
+    if not _reachable(host, port):
+        raise EmailError(f"{NO_INTERNET} ({host} did not answer)")
     try:
         if port == 465:
             server = smtplib.SMTP_SSL(host, port, timeout=40)

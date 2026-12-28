@@ -1,3 +1,4 @@
+import pytest
 import json
 import os
 
@@ -87,3 +88,31 @@ def test_choice_on_the_spot_beats_the_setting_and_statements_stay_pdf(app, tmp_p
     with app.app_context():
         set_setting("wa_dry_run", "1")
         commit()
+
+
+def test_no_internet_is_told_quickly_and_not_waited_for_again(app, monkeypatch):
+    """A router without internet: the look-up hangs. One short wait, then every other message of the same minute is refused at once, in plain words."""
+    import time
+    from erp import notify
+    from erp.db import set_setting, settings
+    calls = []
+    monkeypatch.setattr(notify, "_offline_until", {})
+    monkeypatch.setattr(notify, "getproxies", lambda: {})
+    monkeypatch.setattr(notify.socket, "create_connection", lambda *a, **k: (calls.append(a), time.sleep(3))[0])
+    real = notify._reachable
+    monkeypatch.setattr(notify, "_reachable", lambda h, p: real(h, p, wait=0.2))
+    with app.app_context():
+        old = {k: settings().get(k, "") for k in ("wa_dry_run", "wa_phone_number_id", "wa_access_token", "email_dry_run", "smtp_user", "smtp_password")}
+        try:
+            for k, v in {"wa_dry_run": "0", "wa_phone_number_id": "1", "wa_access_token": "x", "email_dry_run": "0", "smtp_user": "a@b.co", "smtp_password": "x"}.items():
+                set_setting(k, v)
+            t = time.monotonic()
+            for _ in range(20):
+                with pytest.raises(notify.WhatsAppError, match="no internet right now. Everything is saved"):
+                    notify._send_document("923001112233", "t", None, ["a"])
+                with pytest.raises(notify.EmailError, match="no internet right now"):
+                    notify._send_mail(["c@d.co"], "s", "b", [], settings())
+            assert time.monotonic() - t < 1.5 and len(calls) == 2          # one look per address, not one per message
+        finally:
+            for k, v in old.items():
+                set_setting(k, v)
