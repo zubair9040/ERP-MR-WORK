@@ -32,6 +32,16 @@ Your data is not touched by an update. Old program copies are kept in `docker/er
 - The ERP already makes a database backup every day in `docker/erp/data/backups` (kept 30 days).
 - Also set **Hyper Backup** (DSM) to copy the folder `docker/erp` to a USB drive or a cloud account every night. A NAS disk failure or fire must not take your books with it.
 
+## Any router, and no internet
+
+The ERP runs on the NAS. The PCs and the NAS only need the **same router (switched on)**; the internet can be off.
+
+1. **Use the server's name, not its number.** Another router gives the NAS another number, the name stays. The name is in DSM -> Control Panel -> Network -> General -> Server Name (the same name as in the Excel path `\\SERVERNAME\...`). Open `http://SERVERNAME:8000`. On phones try `http://SERVERNAME.local:8000`.
+2. **Firewall (only if it is on):** DSM -> Control Panel -> Security -> Firewall -> Edit Rules -> Create: ports Custom, Destination port, TCP, `8000,442`; source Specific IP -> Subnet `192.168.0.0`, mask `255.255.0.0`; action Allow; above any Deny rule. This covers every router whose addresses start with 192.168.
+3. **Start without internet:** the ERP keeps its Python parts in `docker/erp/data/python_parts` (about 120 MB). They are saved at the first start with internet; after that it can start without it, also when the container is made new.
+
+Without internet only WhatsApp, email and courier tracking do not work: the bill is saved and the ERP says it was not sent.
+
 ## Phones and outside the office
 
 - In the office: phones on the same Wi-Fi can open the same `http://NAS-IP:8000` link.
