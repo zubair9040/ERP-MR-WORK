@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Summary numbers from Excel{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('sales.summaries') }}">← Summaries</a></p>
+<div class="card">
+  <h3>Summary numbers from Excel</h3>
+  <p class="muted">For bills that are already in the ERP but are not on their old summary yet. The Excel file needs the headings <b>INVOICE NO</b>, <b>SUMMARY NO</b> and <b>SUBMITTED ON</b>, one bill on each line.
+    The bills go on that summary and are marked submitted on that date. Items, amounts and payments do not change.</p>
+  <form method="post" enctype="multipart/form-data" class="filters">{{ csrf_field() }}
+    <label>Customer<select name="customer" required><option value="">Choose…</option>{% for c in custs %}<option value="{{ c.id }}" {{ 'selected' if c.id == cust }}>{{ c.name }}</option>{% endfor %}</select></label>
+    <label>Excel file<input type="file" name="file" accept=".xlsx" required></label>
+    <button class="btn grey">Check first</button>
+  </form>
+</div>
+{% if plan %}
+{% if plan.bad %}<div class="note"><b>{{ plan.bad|length }} bill{{ '' if plan.bad|length == 1 else 's' }} will be left out:</b><ul style="margin:6px 0 0">{% for n, why in plan.bad[:40] %}<li>{{ n }} {{ why }}</li>{% endfor %}</ul></div>{% endif %}
+{% if plan.there %}<p class="muted">{{ plan.there }} bills are already on their summary: nothing to do.</p>{% endif %}
+{% if plan.groups %}
+<div class="tablewrap"><table>
+<tr><th>Summary no</th><th>Submitted on</th><th class="n">Bills</th><th class="n">Total</th><th>Invoice numbers</th><th></th></tr>
+{% for s in plan.groups %}<tr><td><b>{{ s.number }}</b></td><td style="white-space:nowrap">{{ s.date|d }}</td><td class="n">{{ s.bills|length }}</td><td class="n">{{ s.total|money }}</td>
+  <td>{{ s.bills|map(attribute='number')|join(', ') }}</td><td class="muted">{% if s.sid %}added to the {{ s.had }} bills already on it{% else %}new{% endif %}</td></tr>{% endfor %}
+<tr class="total"><td colspan="2">{{ plan.groups|length }} summaries</td><td class="n">{{ plan.groups|map(attribute='bills')|map('length')|sum }}</td><td class="n">{{ plan.groups|sum(attribute='total')|money }}</td><td colspan="2"></td></tr>
+</table></div>
+<form method="post" onsubmit="return confirm('Put these bills on their summaries now?')">{{ csrf_field() }}<input type="hidden" name="customer" value="{{ cust }}"><input type="hidden" name="rows" value="{{ rows }}"><input type="hidden" name="go" value="1">
+<p><button class="btn">Save these summaries</button> <span class="muted">Nothing is saved until you press this.</span></p></form>
+{% elif not plan.bad %}<p class="note">Nothing to do: all bills of this file are already on their summaries.</p>{% endif %}
+{% endif %}
+{% endblock %}

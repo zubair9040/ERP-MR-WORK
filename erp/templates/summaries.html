@@ -24,7 +24,8 @@
 <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0 0">
   {% if can('invoices.edit') %}<a class="btn" href="{{ url_for('sales.invoices', summary='none') }}" title="Open the invoices that are not on any summary yet: tick them and make the summary">{{ icon('plus', 14) }} Make summary</a>
   <span class="muted">{{ free }} invoice{{ '' if free == 1 else 's' }} not on any summary yet</span><span class="sepv"></span>
-  <a class="btn light small" href="{{ url_for('sales.summaries_renumber') }}" title="Move summaries to another number series, for example 5000 to 6000">Change summary numbers</a><span class="sepv"></span>{% endif %}
+  <a class="btn light small" href="{{ url_for('sales.summaries_renumber') }}" title="Move summaries to another number series, for example 5000 to 6000">Change summary numbers</a>
+  <a class="btn light small" href="{{ url_for('sales.summaries_from_file') }}" title="Bills that are already in the ERP but have no summary number: put them on their old summaries from an Excel file">Summary numbers from Excel</a><span class="sepv"></span>{% endif %}
   <span class="muted">{{ rows|length }} summaries{% if can('amounts.view') %} · total <b>{{ total|money }}</b> · still due <b>{{ due|money }}</b>{% endif %}</span></p>
 </div>
 <form method="post" id="xlform" action="{{ url_for('sales.summaries_excel') }}">{{ csrf_field() }}</form>

@@ -1593,6 +1593,61 @@ def test_summary_numbers_can_be_moved_to_another_series(app):
             commit()
 
 
+def test_bills_in_the_erp_get_their_old_summary_numbers_from_excel(app):
+    import datetime
+    import io
+    import json
+
+    from openpyxl import Workbook
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        c = q("SELECT id, company_id, bill_mode, recv_next FROM customers WHERE id = (SELECT customer_id FROM invoices WHERE void = 0 GROUP BY customer_id ORDER BY COUNT(*) DESC LIMIT 1)", one=True)
+        ids = [x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, tax, total, submitted_on) VALUES (?, '2026-01-05', ?, ?, 1000, 0, 1000, '2026-01-05')", (f"7700{k}A", c["id"], c["company_id"])) for k in range(4)]
+        taken = x("INSERT INTO bill_summaries (company_id, number, date) VALUES (?, 880009, '2026-01-06')", (c["company_id"],))
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (taken, ids[3]))
+        commit()
+
+    def book(rows, heads=("INVOICE NO", "SUMMARY NO", "SUBMITTED ON")):
+        wb = Workbook()
+        wb.active.append(["a title line"])
+        wb.active.append(list(heads))
+        for r in rows:
+            wb.active.append(r)
+        b = io.BytesIO()
+        wb.save(b)
+        return io.BytesIO(b.getvalue())
+
+    def sums():
+        with app.app_context():
+            return [tuple(r) for r in q(f"""SELECT i.number, s.number, s.date, i.submitted_on, i.total FROM invoices i LEFT JOIN bill_summary_invoices l ON l.invoice_id = i.id
+                    LEFT JOIN bill_summaries s ON s.id = l.summary_id WHERE i.id IN ({','.join(map(str, ids))}) ORDER BY i.id""")]
+    try:
+        t = _tok(admin, "/invoices")
+        post = lambda **k: admin.post("/summaries/from-file", data=dict({"_csrf": t, "customer": c["id"]}, **k), content_type="multipart/form-data", follow_redirects=True).text
+        day = datetime.datetime(2026, 1, 10)
+        rows = [["77000a", 880001, day], ["77001A", 880001, day], ["77002A", 880002, day], ["77002A", 880002, day], ["77003A", 880002, day], ["99999Z", 880002, day], ["77001A", None, day]]
+        before = sums()
+        page = post(file=(book(rows), "s.xlsx"))
+        assert "Save these summaries" in page and "77003A is already on summary 880009" in page and "99999Z is not in the ERP" in page and "is twice in the file" in page
+        assert sums() == before                                                                       # the check writes nothing
+        assert "headings INVOICE NO" in post(file=(book(rows, ("A", "B", "C")), "s.xlsx")) and "could not be read" in post(file=(io.BytesIO(b"no"), "s.xlsx"))
+        assert "made after its submitted date" in post(file=(book([["77000A", 880001, datetime.datetime(2026, 1, 1)]]), "s.xlsx"))
+        good = [["77000A", 880001, "2026-01-10"], ["77001A", 880001, "2026-01-10"], ["77002A", 880002, "2026-01-12"]]
+        assert "3 bills are on 2 summaries" in post(rows=json.dumps(good), go="1")
+        assert sums() == [("77000A", 880001, "2026-01-10", "2026-01-10", 1000), ("77001A", 880001, "2026-01-10", "2026-01-10", 1000), ("77002A", 880002, "2026-01-12", "2026-01-12", 1000), before[3]]
+        assert "already on their summary" in post(rows=json.dumps(good), go="1") and len(sums()) == 4   # a second time adds nothing
+        assert admin.post("/summaries/from-file", data={"_csrf": t, "customer": 999999}).status_code == 404
+    finally:
+        with app.app_context():
+            for i in ids:
+                x("DELETE FROM bill_summary_invoices WHERE invoice_id = ?", (i,))
+                x("DELETE FROM invoices WHERE id = ?", (i,))
+            x("DELETE FROM bill_summaries WHERE number BETWEEN 880001 AND 880009")
+            x("UPDATE customers SET recv_next = ? WHERE id = ?", (c["recv_next"], c["id"]))
+            commit()
+
+
 def test_mr2_summary_start_and_slip_code(app):
     from erp import billsum, batchpdf
     with app.app_context():

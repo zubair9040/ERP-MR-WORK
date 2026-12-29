@@ -2274,6 +2274,36 @@ def summaries_renumber():
     return render_template("summaries_renumber.html", cos=cos, cid=cid, first=first, last=last, new=new, rows=rows, problem=problem, taken=billsum.renumber_taken(cid, rows))
 
 
+@bp.route("/summaries/from-file", methods=["GET", "POST"])
+def summaries_from_file():
+    """Put bills that are already in the ERP on their old summary numbers, from an Excel file: check first, then a button."""
+    from . import billsum
+    cust = request.form.get("customer", type=int)
+    plan, rows = None, []
+    if request.method == "POST":
+        if not cust:
+            flash("Please choose the customer.", "err")
+            return redirect(url_for("sales.summaries_from_file"))
+        check_customer_access(q("SELECT * FROM customers WHERE id = ?", (cust,), one=True))
+        try:
+            if request.form.get("rows"):
+                rows = [[str(a).strip().upper(), int(b), parse_date(c) or ""] for a, b, c in json.loads(request.form["rows"])]
+            else:
+                f = request.files.get("file")
+                if not f or not f.filename:
+                    raise ValueError("Please choose the Excel file.")
+                rows = billsum.read_summary_file(io.BytesIO(f.read()))
+        except ValueError as e:
+            flash(str(e), "err")
+            return redirect(url_for("sales.summaries_from_file"))
+        plan = billsum.file_plan(cust, rows)
+        if request.form.get("go") and plan["groups"]:
+            n = billsum.file_apply(cust, plan, g.user["id"], g.user["name"])
+            flash(f"Done: {n} bills are on {len(plan['groups'])} summaries ({', '.join(str(k['number']) for k in plan['groups'][:12])}) and marked submitted.", "ok")
+            return redirect(url_for("sales.summaries", customer=q("SELECT name FROM customers WHERE id = ?", (cust,), one=True)["name"]))
+    return render_template("summaries_from_file.html", custs=scoped_customer_list(False), cust=cust, plan=plan, rows=json.dumps(rows))
+
+
 def _summary_or_404(sid):
     from .auth import allowed_companies
     s = q("SELECT s.*, co.code AS cocode, (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id AND g.void = 0) AS gst_no FROM bill_summaries s LEFT JOIN companies co ON co.id = s.company_id WHERE s.id = ?", (sid,), one=True)

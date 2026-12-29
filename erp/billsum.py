@@ -88,6 +88,83 @@ def renumber(company_id, rows):
     commit()
 
 
+def read_summary_file(stream):
+    """[[invoice no, summary no, submitted on], ...] from the first tab that has these three headings."""
+    from openpyxl import load_workbook
+
+    from .importer import cell, norm, to_date
+    try:
+        wb = load_workbook(stream, read_only=True, data_only=True)
+    except Exception:
+        raise ValueError("This file could not be read. Please choose an Excel file (.xlsx).")
+    want = ("invoice no", "summary no", "submitted on")
+    try:
+        for ws in wb.worksheets:
+            pos, out = None, []
+            for row in ws.iter_rows(values_only=True):
+                if pos is None:
+                    heads = [norm(c) for c in row]
+                    if all(w in heads for w in want):
+                        pos = [heads.index(w) for w in want]
+                    continue
+                num, sno, day = (cell(row, p) for p in pos)
+                num = str(int(num)) if isinstance(num, float) and num == int(num) else str(num or "").strip().upper()
+                if num:
+                    out.append([num, _digits(int(sno) if isinstance(sno, float) else sno), to_date(day) or ""])
+            if out:
+                return out
+    finally:
+        wb.close()
+    raise ValueError("The file needs a tab with the headings INVOICE NO, SUMMARY NO and SUBMITTED ON, and one bill on each line.")
+
+
+def file_plan(customer_id, rows):
+    """What putting these bills (already in the ERP) on their old summaries would do; nothing is written.
+    {"groups": [summary with its bills], "there": bills already on that summary, "bad": [[invoice, why]]}"""
+    co = q("SELECT company_id FROM customers WHERE id = ?", (customer_id,), one=True)["company_id"]
+    have = {str(r["number"]).upper(): r for r in q("""SELECT i.id, i.number, i.date, i.total, i.void, i.submitted_on, i.po_no, (SELECT s.number FROM bill_summary_invoices l JOIN bill_summaries s ON s.id = l.summary_id WHERE l.invoice_id = i.id) AS sno
+                                                      FROM invoices i WHERE i.customer_id = ? AND i.company_id = ?""", (customer_id, co))}
+    old = {}
+    for r in q("""SELECT s.id, s.number, s.date, COUNT(i.id) AS n, SUM(CASE WHEN i.customer_id != ? THEN 1 ELSE 0 END) AS other FROM bill_summaries s LEFT JOIN bill_summary_invoices l ON l.summary_id = s.id
+                  LEFT JOIN invoices i ON i.id = l.invoice_id WHERE s.company_id = ? GROUP BY s.id""", (customer_id, co)):
+        old[r["number"]] = r
+    days, seen, groups, there, bad = {}, set(), {}, 0, []
+    for num, sno, day in rows:
+        if sno and day:
+            days.setdefault(sno, set()).add(day)
+    for num, sno, day in rows:
+        r = have.get(num)
+        why = ("is twice in the file" if num in seen else "is not in the ERP for this customer" if not r else "is void" if r["void"] else "has no summary number in the file" if not sno
+               else "has no submitted date in the file" if not day else f"is already on summary {r['sno']}" if r["sno"] and r["sno"] != sno
+               else f"summary {sno} has two different dates in the file" if len(days[sno]) > 1 else f"summary {sno} already belongs to another customer" if sno in old and old[sno]["other"]
+               else f"was made after its submitted date {day}" if r["date"] > day else "")
+        seen.add(num)
+        if why:
+            bad.append([num, why])
+        elif r["sno"]:
+            there += 1
+        else:
+            g = groups.setdefault(sno, {"number": sno, "date": day, "bills": [], "total": 0, "sid": old[sno]["id"] if sno in old else None, "had": old[sno]["n"] if sno in old else 0})
+            g["bills"].append({"id": r["id"], "number": r["number"]})
+            g["total"] += r["total"]
+    return {"groups": [groups[k] for k in sorted(groups)], "there": there, "bad": bad, "company": co}
+
+
+def file_apply(customer_id, plan, who_id, who):
+    """Make the planned summaries, all or none: the bills go on them and are marked submitted on that date. Amounts, items and payments are not touched."""
+    n = 0
+    for g in plan["groups"]:
+        sid = g["sid"] or x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (plan["company"], g["number"], g["date"], who_id, now()))
+        for b in g["bills"]:
+            x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, b["id"]))
+            x("UPDATE invoices SET submitted_on = ?, submitted_by = ?, billed_on = CASE WHEN COALESCE(billed_on, '') = '' THEN ? ELSE billed_on END WHERE id = ?", (g["date"], who, g["date"], b["id"]))
+            n += 1
+    if plan["groups"] and customer_id in single_customers():          # its own receiving pages go on after the highest number
+        x("UPDATE customers SET recv_next = MAX(COALESCE(recv_next, 1), ?) WHERE id = ?", (plan["groups"][-1]["number"] + 1, customer_id))
+    commit()
+    return n
+
+
 class SummaryClash(Exception):
     """Some ticked invoices already sit on another summary: the new summary is stopped."""
 
