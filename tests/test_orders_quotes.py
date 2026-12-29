@@ -3791,6 +3791,56 @@ def _bills_job(admin, location):
     raise AssertionError("the job did not finish")
 
 
+def test_old_bills_with_high_summary_numbers_get_their_own_series(app):
+    """The letters of one customer are numbered 91225, 91253: the summaries of the other customers of the company must not jump there. Sent dates and cash payments come from the file."""
+    import datetime as D
+    from erp import billload, billsum
+    from erp.db import commit, x
+    with app.app_context():
+        co = x("INSERT INTO companies (code, name) VALUES ('SERIES', 'Series Company')")
+        a = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('Shared Bank', 'SHRB', ?, '')", (co,))
+        b = x("INSERT INTO customers (name, code, company_id, created_at) VALUES ('Letter Bank', 'LETB', ?, '')", (co,))
+        inv = lambda n, c, d="2026-01-05": x("INSERT INTO invoices (number, date, customer_id, company_id, subtotal, total) VALUES (?,?,?,?,100,118)", (n, d, c, co))
+        s1, _ = billsum.summary_for(co, [inv(970001, a)])
+        nxt = billsum.next_summary_no(co)
+        commit()
+
+        def bill(n, **k):
+            return {"number": n, "dc": n, "date": D.datetime(2026, 4, 10), "bcode": "", "branch": "", "summary": 91225, "stage": "Submitted", "excl": 100, "total": 118, "status": "Unpaid", "sent": D.datetime(2026, 7, 12), **k}
+        paid = {"status": "Paid", "summary": None, "paid_on": D.datetime(2026, 6, 29)}
+        rows = [bill(971001), bill(971002, summary=91253, sent=None), bill(971003, **paid), bill(971004, how="Cash", **paid)]
+        items = [{"number": r["number"], "code": "", "name": "Pen", "unit": "PCS", "qty": 1, "price": 100, "amount": 100} for r in rows]
+        import openpyxl
+        wb = openpyxl.load_workbook(_old_bills_xlsx(rows, items))
+        for col, (k, head) in enumerate(billload.MORE_COLS.items(), start=wb["BILLS"].max_column + 1):
+            wb["BILLS"].cell(1, col, head.upper())
+            for n, r in enumerate(rows, start=2):
+                wb["BILLS"].cell(n, col, r.get(k))
+        import io
+        buf = io.BytesIO()
+        wb.save(buf)
+        bills = billload.plan(b, billload.read_file(buf))
+        o = billload.overview(b, bills)
+        assert (o["own_next"], o["sum_next"], o["pays"]) == (91254, nxt, 2)
+        billload.load(b, bills, None)
+        assert tuple(q("SELECT bill_mode, recv_next FROM customers WHERE id = ?", (b,), one=True)) == ("own", 91254)
+        got = {r["number"]: r for r in q("SELECT * FROM invoices WHERE customer_id = ?", (b,))}
+        assert got[971001]["submitted_on"] == "2026-07-12" and got[971002]["submitted_on"] == "2026-04-10"
+        assert q("SELECT date FROM bill_summaries WHERE company_id = ? AND number = 91225", (co,), one=True)["date"] == "2026-07-12"
+        assert [(r["method"], r["date"], r["amount"]) for r in q("SELECT * FROM payments WHERE customer_id = ? ORDER BY method", (b,))] == [("Bank", "2026-06-29", 11800), ("Cash", "2026-06-29", 11800)]
+        # the other customer goes on where it was, the letters go on after their own last number, and cancelling gives the number back
+        assert billsum.next_summary_no(co) == nxt and billsum.renumber_defaults(co)[1] == s1["number"]
+        assert billsum.summary_for(co, [inv(970002, a)])[0]["number"] == nxt
+        own, _ = billsum.summary_for(co, [inv(971005, b)])
+        assert own["number"] == 91254 and "91254 again" in billsum.cancel_summary(own["id"])
+        assert b not in billsum.single_customers()                # paid together, not bill by bill
+        x("UPDATE customers SET active = 0 WHERE id IN (?, ?)", (a, b))
+        commit()
+        assert billload._own_series(a, [{"what": "new", "summary": 91999, "badsum": False}]) is None      # this one already uses the numbers of the company
+    admin = _client(app, "admin", "admin12345")
+    assert '<option value="own" selected' in admin.get(f"/customers/{b}/edit").text
+
+
 def test_old_bills_of_one_customer_are_checked_then_loaded_once(app):
     import datetime as D
     from erp.db import commit, x

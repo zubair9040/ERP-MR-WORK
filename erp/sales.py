@@ -127,7 +127,7 @@ def customer_form(cid=None):
                 credit_limit=to_paisa(f.get("credit_limit")), opening_balance=to_paisa(f.get("opening_balance")),
                 opening_date=parse_date(f.get("opening_date")), notes=f.get("notes", "").strip(),
                 active=1 if f.get("active") else 0, bill_submit=1 if f.get("bill_submit") else 0, price_lock=1 if f.get("price_lock") else 0,
-                bill_mode="single" if f.get("bill_mode") == "single" else "", recv_next=f.get("recv_next", type=int) or None,
+                bill_mode=f.get("bill_mode") if f.get("bill_mode") in ("single", "own") else "", recv_next=f.get("recv_next", type=int) or None,
                 payment_mode="billwise" if f.get("payment_mode") == "billwise" else "fifo",
                 statement_mode="open" if f.get("statement_mode") == "open" else "activity",
                 send_by=f.get("send_by") if f.get("send_by") in ("whatsapp", "email", "both") else "whatsapp",

@@ -12,6 +12,8 @@ LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 BILL_COLS = {"number": "invoice no", "dc": "dc no", "date": "bill date", "delivered": "delivered on", "po": "po no", "req": "req no", "bcode": "branch code", "branch": "branch",
              "city": "city", "to": "deliver to", "person": "contact person", "phone": "contact no", "summary": "summary no", "stage": "bill status", "excl": "amount excl gst",
              "total": "amount with gst", "status": "paid / unpaid", "paid_on": "paid on", "received": "bank paid"}
+# columns that may be left out: when the bill was sent to the customer (empty = the bill date) and how it was paid (Cash, empty = Bank)
+MORE_COLS = {"sent": "submitted on", "how": "paid how"}
 ITEM_COLS = {"number": "invoice no", "code": "item code", "name": "item", "unit": "u/m", "qty": "qty", "price": "price excl gst", "amount": "amount excl gst", "bcode": "branch code", "branch": "branch"}
 
 
@@ -25,7 +27,7 @@ def _n(v):
     return float(v) if isinstance(v, (int, float)) else None
 
 
-def _rows(ws, cols):
+def _rows(ws, cols, more=None):
     """The rows under the heading row as dicts; the headings must be the ones of the file ("INVOICE NO", ...)."""
     pos = None
     for row in ws.iter_rows(values_only=True):
@@ -36,6 +38,7 @@ def _rows(ws, cols):
                 if missing:
                     raise ValueError(f"The tab {ws.title} has no column {', '.join(missing)}.")
                 pos = {k: heads.index(v) for k, v in cols.items()}
+                pos.update({k: heads.index(v) for k, v in (more or {}).items() if v in heads})
             continue
         if cell(row, pos["number"]) not in (None, ""):
             yield {k: cell(row, c) for k, c in pos.items()}
@@ -52,12 +55,13 @@ def read_file(path):
         if "BILLS" not in tabs or "ITEMS" not in tabs:
             raise ValueError("The file needs the tabs BILLS and ITEMS.")
         bills, order = {}, []
-        for r in _rows(tabs["BILLS"], BILL_COLS):
+        for r in _rows(tabs["BILLS"], BILL_COLS, MORE_COLS):
             b = {k: _t(r[k]) for k in ("number", "dc", "po", "req", "bcode", "branch", "city", "to", "person", "phone", "stage", "status")}
             if b["number"] in bills:
                 raise ValueError(f"Invoice {b['number']} is twice in the tab BILLS.")
             b.update({k: to_date(r[k]) for k in ("date", "delivered", "paid_on")}, summary=int(r["summary"]) if _t(r["summary"]).isdigit() else None,
-                     excl=_n(r["excl"]), total=_n(r["total"]), received=_n(r["received"]), paid=b["status"].lower() == "paid", lines=[])
+                     excl=_n(r["excl"]), total=_n(r["total"]), received=_n(r["received"]), paid=b["status"].lower() == "paid", lines=[],
+                     sent=to_date(r.get("sent")), how="Cash" if _t(r.get("how")).lower() == "cash" else "Bank")
             if not b["date"] or b["total"] is None or b["excl"] is None:
                 raise ValueError(f"Invoice {b['number']}: the date or the amount is missing in the tab BILLS.")
             if b["status"].lower() not in ("paid", "unpaid"):
@@ -140,8 +144,22 @@ def plan(cust_id, bills):
     return bills
 
 
+def _own_series(cust_id, bills):
+    """The next own summary number when this customer should get its own series: the summary numbers of the file are higher than the ones the other customers of the
+    company use now, so in one series the next summary of those customers would jump. Else None."""
+    from .billsum import next_summary_no
+    c = q("SELECT company_id, bill_mode FROM customers WHERE id = ?", (cust_id,), one=True)
+    top = max([b["summary"] for b in bills if b["what"] == "new" and b["summary"] and not b["badsum"]], default=0)
+    if (c["bill_mode"] or "") or top < next_summary_no(c["company_id"]):
+        return None
+    has = {r["mine"] for r in q("""SELECT DISTINCT i.customer_id = ? AS mine FROM bill_summaries s JOIN bill_summary_invoices l ON l.summary_id = s.id JOIN invoices i ON i.id = l.invoice_id
+                                   WHERE s.company_id = ?""", (cust_id, c["company_id"]))}
+    return top + 1 if has == {0} else None
+
+
 def overview(cust_id, bills):
     """The totals and lists of the preview page (plain numbers and texts, so they can be kept as JSON)."""
+    from .billsum import next_summary_no
     from .companies import next_invoice_number
     from .ledger import balance
     c = q("SELECT name, company_id, opening_balance FROM customers WHERE id = ?", (cust_id,), one=True)
@@ -169,7 +187,8 @@ def overview(cust_id, bills):
             "new": len(new), "total": sum(b["target"] for b in new), "years": [[k] + years[k] for k in sorted(years)], "unpaid": len(unpaid), "unpaid_total": left,
             "letters": len([b for b in new if b["as"] != b["number"]]), "letter_eg": [f"{b['number']} → {b['as']}" for b in new if b["as"] != b["number"]][-1:],
             "letters_unpaid": len([b for b in unpaid if b["as"] != b["number"]]),
-            "pays": len({b["paid_on"] or b["date"] for b in new if b["paid"]}), "short": len(short), "short_total": sum(b["target"] - round(b["received"] * 100) for b in short),
+            "own_next": _own_series(cust_id, bills), "sum_next": next_summary_no(c["company_id"]),
+            "pays": len({(b["paid_on"] or b["date"], b["how"]) for b in new if b["paid"]}), "short": len(short), "short_total": sum(b["target"] - round(b["received"] * 100) for b in short),
             "summaries": [len(nums), nums[0], nums[-1]] if nums else [0, 0, 0], "badsum": sorted({b["summary"] for b in new if b["badsum"]}),
             "not_done": len([b for b in new if b["stage"].lower() == "not submitted"]), "branches": len(want_br - have_br), "miss": [f"{k} ({v})" for k, v in sorted(miss.items())],
             "no_items": len([b for b in new if b.get("no_items")]), "lines": sum(len(b["lines"]) for b in new),
@@ -198,10 +217,11 @@ def load(cust_id, bills, user, progress=None):
     items = {}
     for r in q("SELECT id, code FROM items WHERE TRIM(COALESCE(code, '')) != '' ORDER BY active, id DESC"):
         items[r["code"].strip().upper()] = r["id"]
+    own = _own_series(cust_id, bills)
     br, sums, pays = _branches(cust_id, new), {}, {}
     for n, b in enumerate(new, start=1):
         number = int(b["as"]) if b["as"].isdigit() else b["as"]
-        done = b["stage"].lower() != "not submitted"
+        done, sent = b["stage"].lower() != "not submitted", b["sent"] or b["date"]
         due = b["date"] if b["paid"] else (date.fromisoformat(b["date"]) + timedelta(days=c["terms_days"] or 0)).isoformat()
         delivered = b["delivered"] or b["date"]
         iid = x("""INSERT INTO invoices (number, date, due_date, customer_id, rep_id, notes, tax_rate, subtotal, discount, tax, total, ref_no, po_no, old_dc, deliver_to, contact_person, contact_phone,
@@ -209,24 +229,24 @@ def load(cust_id, bills, user, progress=None):
                    VALUES (?,?,?,?,?,?,18,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (number, b["date"], due, cust_id, c["rep_id"], f"{MARK} {b['number']}" + (f" (DC {b['dc']})" if b["dc"] else ""), b["subtotal"], b["tax"], b["target"], b["req"], b["po"], b["dc"],
                  b["to"], b["person"], b["phone"], b["bcode"], br.get(_branch_key(b["bcode"], b["branch"])) if b["bcode"] or b["branch"] else None, user, now(), co, delivered, "Imported",
-                 b["date"] if done else "", "Imported" if done else "", b["date"] if done else "", "Imported" if done else ""))
+                 sent if done else "", "Imported" if done else "", sent if done else "", "Imported" if done else ""))
         for s, l in enumerate(b["lines"], start=1):
             x("""INSERT INTO invoice_lines (invoice_id, item_id, code, description, unit, ctn_qty, qty, rate, percent, amount, kind, sort, branch_id) VALUES (?,?,?,?,?,'',?,?,NULL,?,'item',?,?)""",
               (iid, items.get(l["code"]) if l["code"] else None, l["code"], l["description"], l["unit"], l["qty"], l["rate"], l["amount"], s, br.get(_branch_key(*l["branch"])) if any(l["branch"]) else None))
         if b["summary"] and not b["badsum"]:
             if b["summary"] not in sums:
                 old = q("SELECT id FROM bill_summaries WHERE company_id = ? AND number = ?", (co, b["summary"]), one=True)
-                sums[b["summary"]] = old["id"] if old else x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (co, b["summary"], b["date"], user, now()))
+                sums[b["summary"]] = old["id"] if old else x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (co, b["summary"], sent, user, now()))
             x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sums[b["summary"]], iid))
         if b["paid"]:
             less = max(0, b["target"] - round(b["received"] * 100)) if b["received"] is not None else 0
-            pays.setdefault(b["paid_on"] or b["date"], []).append((iid, b["target"], less))
+            pays.setdefault((b["paid_on"] or b["date"], b["how"]), []).append((iid, b["target"], less))
         if progress and n % 200 == 0:
             progress(n, len(new))
     pno = next_number("payments", "next_payment_number")
-    for day, lst in sorted(pays.items()):                    # one payment for each day the customer paid, applied bill by bill; what was paid short is in its tax-deducted box
+    for (day, how), lst in sorted(pays.items()):             # one payment for each day the customer paid (cash apart), applied bill by bill; what was paid short is in its tax-deducted box
         pid = x("""INSERT INTO payments (number, date, customer_id, amount, wht, method, reference, notes, apply_mode, created_by, created_at, company_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (pno, day, cust_id, sum(t for _, t, _w in lst), sum(w for *_, w in lst), "Bank", "Old bill file", f"{len(lst)} bills paid on this day (from the old bill file)", "manual", user, now(), co))
+                (pno, day, cust_id, sum(t for _, t, _w in lst), sum(w for *_, w in lst), how, "Old bill file", f"{len(lst)} bills paid on this day (from the old bill file)", "manual", user, now(), co))
         pno += 1
         for iid, t, _w in lst:
             x("INSERT INTO payment_allocations (payment_id, invoice_id, amount) VALUES (?,?,?)", (pid, iid, t))
@@ -234,7 +254,9 @@ def load(cust_id, bills, user, progress=None):
         m = re.fullmatch(r"(?:DEPT|BUSINESS CODE|CODE)?[\s.:#-]*(\d{3,4})", r["branch_code"].strip().upper())          # its bills made in the ERP join the same branch in the reports
         if m and _branch_key(m.group(1), "") in br:
             x("UPDATE invoices SET branch_id = ? WHERE id = ?", (br[_branch_key(m.group(1), "")], r["id"]))
-    if c["bill_mode"] == "single" and sums:                  # its own receiving pages go on after the last summary of the file
+    if own:
+        x("UPDATE customers SET bill_mode = 'own' WHERE id = ?", (cust_id,))
+    if (own or c["bill_mode"] in ("single", "own")) and sums:  # its own series goes on after the last summary of the file
         x("UPDATE customers SET recv_next = MAX(COALESCE(recv_next, 1), ?) WHERE id = ?", (max(sums) + 1, cust_id))
     commit()
     left = [b for b in new if not b["paid"]]
