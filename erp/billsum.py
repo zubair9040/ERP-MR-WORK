@@ -9,9 +9,6 @@ def _digits(v):
 
 
 MR2_START = 5000
-# summaries that hold bills of a customer with its own number series do not move the series of the company
-SHARED = """NOT EXISTS (SELECT 1 FROM bill_summary_invoices ol JOIN invoices oi ON oi.id = ol.invoice_id JOIN customers oc ON oc.id = oi.customer_id
-            WHERE ol.summary_id = s.id AND oc.bill_mode IN ('single', 'own'))"""
 
 
 def next_summary_no(company_id):
@@ -22,15 +19,15 @@ def next_summary_no(company_id):
         last = max(last, MR2_START - 1)          # M.R Enterprises (MR2) summaries start at 5000
     for r in q("SELECT bl.sumno FROM hbl_billings bl JOIN po_batches b ON b.id = bl.batch_id WHERE b.company_id = ?", (company_id,)):
         last = max(last, _digits(r["sumno"]))
-    last = max(last, q(f"SELECT COALESCE(MAX(s.number), 0) AS m FROM bill_summaries s WHERE s.company_id = ? AND {SHARED}", (company_id,), one=True)["m"])
-    return _free(company_id, last + 1)
-
-
-def _free(company_id, n):
-    """n, or the next number after it that no summary of the company has."""
+    n = max(last, top_no(company_id)) + 1
     while q("SELECT 1 FROM bill_summaries WHERE company_id = ? AND number = ?", (company_id, n), one=True):
         n += 1
     return n
+
+
+def top_no(company_id):
+    """The last summary number of the company's series. Old letters loaded with a number from outside the series (apart = 1, e.g. 11225) do not count."""
+    return q("SELECT COALESCE(MAX(number), 0) AS m FROM bill_summaries WHERE company_id = ? AND COALESCE(apart, 0) = 0", (company_id,), one=True)["m"]
 
 
 def single_customers():
@@ -38,34 +35,32 @@ def single_customers():
     return {r["id"] for r in q("SELECT id FROM customers WHERE bill_mode = 'single'")}
 
 
-def own_customers():
-    """Ids of the customers with their own summary numbers: those above, and customers whose bills are paid together by summary but on another series (Faysal Bank 11225, 11253 ...)."""
-    return {r["id"] for r in q("SELECT id FROM customers WHERE bill_mode IN ('single', 'own')")}
-
-
 def next_receiving_no(customer_id):
-    """The next number of such a customer's own series (e.g. JS Bank 705, 706 ...)."""
+    """The receiving series of such a customer (its own numbers, e.g. JS Bank 705, 706 ...)."""
     c = q("SELECT company_id, recv_next FROM customers WHERE id = ?", (customer_id,), one=True)
-    return _free(c["company_id"], c["recv_next"] or next_summary_no(c["company_id"]))
+    n = c["recv_next"] or next_summary_no(c["company_id"])
+    while q("SELECT 1 FROM bill_summaries WHERE company_id = ? AND number = ?", (c["company_id"], n), one=True):
+        n += 1
+    return n
 
 
-def _one_own(invoice_ids):
-    """The customer id when all these bills belong to ONE customer with its own summary numbers, else None."""
+def _one_single(invoice_ids):
+    """The customer id when all these bills belong to ONE customer whose bills stay separate, else None."""
     ids = sorted(set(invoice_ids))
     cs = [r["customer_id"] for r in q(f"SELECT DISTINCT customer_id FROM invoices WHERE id IN ({','.join('?' * len(ids))})", ids)] if ids else []
-    return cs[0] if len(cs) == 1 and cs[0] in own_customers() else None
+    return cs[0] if len(cs) == 1 and cs[0] in single_customers() else None
 
 
 def renumber_defaults(company_id):
     """(from, to, new first) to start with: the thousand the last summary is in, moved to the next free thousand (5000-5010 -> 6000)."""
-    top = q(f"SELECT COALESCE(MAX(s.number), 0) AS m FROM bill_summaries s WHERE s.company_id = ? AND {SHARED}", (company_id,), one=True)["m"]
+    top = top_no(company_id)
     start = top // 1000 * 1000
     return (start, top, start + 1000) if top else (0, 0, 0)
 
 
 def renumber_plan(company_id, first, last, new_first):
     """What changing the summary numbers first..last would do (5000 -> 6000, 5001 -> 6001 ...); nothing is written.
-    Returns (rows, problem). A customer with its own summary numbers is left out."""
+    Returns (rows, problem). A customer whose bills stay separate has its own receiving series and is left out."""
     if first < 1 or last < first or new_first < 1:
         return [], "Please type the first and the last number, and the new first number."
     if new_first == first:
@@ -75,7 +70,7 @@ def renumber_plan(company_id, first, last, new_first):
                   (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id AND g.void = 0) AS gst_no
                 FROM bill_summaries s LEFT JOIN bill_summary_invoices l ON l.summary_id = s.id LEFT JOIN invoices i ON i.id = l.invoice_id LEFT JOIN customers c ON c.id = i.customer_id
                 WHERE s.company_id = ? AND s.number BETWEEN ? AND ? GROUP BY s.id ORDER BY s.number""", (company_id, first, last))
-    single = {str(i) for i in own_customers()}
+    single = {str(i) for i in single_customers()}
     rows = [dict(r, new=r["number"] - first + new_first) for r in rows if not single & set((r["cids"] or "").split(","))]
     return rows, "" if rows else f"There is no summary from {first} to {last} in this company."
 
@@ -171,7 +166,7 @@ def file_apply(customer_id, plan, who_id, who):
             x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sid, b["id"]))
             x("UPDATE invoices SET submitted_on = ?, submitted_by = ?, billed_on = CASE WHEN COALESCE(billed_on, '') = '' THEN ? ELSE billed_on END WHERE id = ?", (g["date"], who, g["date"], b["id"]))
             n += 1
-    if plan["groups"] and customer_id in own_customers():          # its own series goes on after the highest number
+    if plan["groups"] and customer_id in single_customers():          # its own receiving pages go on after the highest number
         x("UPDATE customers SET recv_next = MAX(COALESCE(recv_next, 1), ?) WHERE id = ?", (plan["groups"][-1]["number"] + 1, customer_id))
     commit()
     return n
@@ -217,7 +212,7 @@ def summary_for(company_id, invoice_ids, who_id=None, date=None):
     taken = on_summaries(ids)
     if taken:                   # some of them are already on another summary: stop, nothing is made
         raise SummaryClash(clash_text(taken) + " No new summary was made. Untick them, or open that summary and press Take out first.")
-    single = _one_own(ids)
+    single = _one_single(ids)
     num = next_receiving_no(single) if single else next_summary_no(company_id)
     sid = x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (company_id, num, date or today(), who_id, now()))
     for i in ids:
@@ -234,7 +229,7 @@ def cancel_summary(summary_id):
     s = q("SELECT * FROM bill_summaries WHERE id = ?", (summary_id,), one=True)
     if not s:
         return "That summary is not there any more."
-    single = _one_own([r["invoice_id"] for r in q("SELECT invoice_id FROM bill_summary_invoices WHERE summary_id = ?", (summary_id,))])
+    single = _one_single([r["invoice_id"] for r in q("SELECT invoice_id FROM bill_summary_invoices WHERE summary_id = ?", (summary_id,))])
     x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (summary_id,))
     gst_msg = ""
     if s["gst_id"]:

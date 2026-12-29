@@ -3791,8 +3791,8 @@ def _bills_job(admin, location):
     raise AssertionError("the job did not finish")
 
 
-def test_old_bills_with_high_summary_numbers_get_their_own_series(app):
-    """The letters of one customer are numbered 91225, 91253: the summaries of the other customers of the company must not jump there. Sent dates and cash payments come from the file."""
+def test_old_letters_with_high_numbers_do_not_move_the_summary_series(app):
+    """The old letters of one customer are numbered 91225, 91253: the next summary of the company, for any customer, must not jump there. Sent dates and cash payments come from the file."""
     import datetime as D
     from erp import billload, billsum
     from erp.db import commit, x
@@ -3821,24 +3821,23 @@ def test_old_bills_with_high_summary_numbers_get_their_own_series(app):
         wb.save(buf)
         bills = billload.plan(b, billload.read_file(buf))
         o = billload.overview(b, bills)
-        assert (o["own_next"], o["sum_next"], o["pays"]) == (91254, nxt, 2)
+        assert (o["apart"], o["sum_next"], o["pays"]) == ([91225, 91253], nxt, 2)
         billload.load(b, bills, None)
-        assert tuple(q("SELECT bill_mode, recv_next FROM customers WHERE id = ?", (b,), one=True)) == ("own", 91254)
         got = {r["number"]: r for r in q("SELECT * FROM invoices WHERE customer_id = ?", (b,))}
         assert got[971001]["submitted_on"] == "2026-07-12" and got[971002]["submitted_on"] == "2026-04-10"
         assert q("SELECT date FROM bill_summaries WHERE company_id = ? AND number = 91225", (co,), one=True)["date"] == "2026-07-12"
         assert [(r["method"], r["date"], r["amount"]) for r in q("SELECT * FROM payments WHERE customer_id = ? ORDER BY method", (b,))] == [("Bank", "2026-06-29", 11800), ("Cash", "2026-06-29", 11800)]
-        # the other customer goes on where it was, the letters go on after their own last number, and cancelling gives the number back
+        # both customers go on in the series of the company, and cancelling gives the number back
         assert billsum.next_summary_no(co) == nxt and billsum.renumber_defaults(co)[1] == s1["number"]
         assert billsum.summary_for(co, [inv(970002, a)])[0]["number"] == nxt
-        own, _ = billsum.summary_for(co, [inv(971005, b)])
-        assert own["number"] == 91254 and "91254 again" in billsum.cancel_summary(own["id"])
-        assert b not in billsum.single_customers()                # paid together, not bill by bill
+        new, _ = billsum.summary_for(co, [inv(971005, b)])
+        assert new["number"] == nxt + 1 and f"{nxt + 1} again" in billsum.cancel_summary(new["id"])
+        rows, _ = billsum.renumber_plan(co, s1["number"], nxt, 6000)          # the shared numbers are changed, the letters are not
+        billsum.renumber(co, rows)
+        assert billsum.next_summary_no(co) == 6002 and q("SELECT COUNT(*) AS n FROM bill_summaries WHERE company_id = ? AND number IN (91225, 91253)", (co,), one=True)["n"] == 2
         x("UPDATE customers SET active = 0 WHERE id IN (?, ?)", (a, b))
         commit()
-        assert billload._own_series(a, [{"what": "new", "summary": 91999, "badsum": False}]) is None      # this one already uses the numbers of the company
-    admin = _client(app, "admin", "admin12345")
-    assert '<option value="own" selected' in admin.get(f"/customers/{b}/edit").text
+        assert billload._apart(a, [{"what": "new", "summary": 91999, "badsum": False}]) == []      # this one already uses the numbers of the company
 
 
 def test_old_bills_of_one_customer_are_checked_then_loaded_once(app):

@@ -144,17 +144,16 @@ def plan(cust_id, bills):
     return bills
 
 
-def _own_series(cust_id, bills):
-    """The next own summary number when this customer should get its own series: the summary numbers of the file are higher than the ones the other customers of the
-    company use now, so in one series the next summary of those customers would jump. Else None."""
+def _apart(cust_id, bills):
+    """The summary numbers of the file that stay outside the series of the company: they are higher than the next number the other customers use now, so counting
+    them would make the next summary of every customer jump. Empty when this customer already has summaries in the ERP, or no other customer of the company has."""
     from .billsum import next_summary_no
-    c = q("SELECT company_id, bill_mode FROM customers WHERE id = ?", (cust_id,), one=True)
-    top = max([b["summary"] for b in bills if b["what"] == "new" and b["summary"] and not b["badsum"]], default=0)
-    if (c["bill_mode"] or "") or top < next_summary_no(c["company_id"]):
-        return None
+    co = q("SELECT company_id FROM customers WHERE id = ?", (cust_id,), one=True)["company_id"]
+    nxt = next_summary_no(co)
+    high = sorted({b["summary"] for b in bills if b["what"] == "new" and b["summary"] and not b["badsum"] and b["summary"] >= nxt})
     has = {r["mine"] for r in q("""SELECT DISTINCT i.customer_id = ? AS mine FROM bill_summaries s JOIN bill_summary_invoices l ON l.summary_id = s.id JOIN invoices i ON i.id = l.invoice_id
-                                   WHERE s.company_id = ?""", (cust_id, c["company_id"]))}
-    return top + 1 if has == {0} else None
+                                   WHERE s.company_id = ?""", (cust_id, co))} if high else set()
+    return high if has == {0} else []
 
 
 def overview(cust_id, bills):
@@ -187,7 +186,7 @@ def overview(cust_id, bills):
             "new": len(new), "total": sum(b["target"] for b in new), "years": [[k] + years[k] for k in sorted(years)], "unpaid": len(unpaid), "unpaid_total": left,
             "letters": len([b for b in new if b["as"] != b["number"]]), "letter_eg": [f"{b['number']} → {b['as']}" for b in new if b["as"] != b["number"]][-1:],
             "letters_unpaid": len([b for b in unpaid if b["as"] != b["number"]]),
-            "own_next": _own_series(cust_id, bills), "sum_next": next_summary_no(c["company_id"]),
+            "apart": _apart(cust_id, bills), "sum_next": next_summary_no(c["company_id"]),
             "pays": len({(b["paid_on"] or b["date"], b["how"]) for b in new if b["paid"]}), "short": len(short), "short_total": sum(b["target"] - round(b["received"] * 100) for b in short),
             "summaries": [len(nums), nums[0], nums[-1]] if nums else [0, 0, 0], "badsum": sorted({b["summary"] for b in new if b["badsum"]}),
             "not_done": len([b for b in new if b["stage"].lower() == "not submitted"]), "branches": len(want_br - have_br), "miss": [f"{k} ({v})" for k, v in sorted(miss.items())],
@@ -217,7 +216,7 @@ def load(cust_id, bills, user, progress=None):
     items = {}
     for r in q("SELECT id, code FROM items WHERE TRIM(COALESCE(code, '')) != '' ORDER BY active, id DESC"):
         items[r["code"].strip().upper()] = r["id"]
-    own = _own_series(cust_id, bills)
+    apart = _apart(cust_id, bills)
     br, sums, pays = _branches(cust_id, new), {}, {}
     for n, b in enumerate(new, start=1):
         number = int(b["as"]) if b["as"].isdigit() else b["as"]
@@ -236,7 +235,8 @@ def load(cust_id, bills, user, progress=None):
         if b["summary"] and not b["badsum"]:
             if b["summary"] not in sums:
                 old = q("SELECT id FROM bill_summaries WHERE company_id = ? AND number = ?", (co, b["summary"]), one=True)
-                sums[b["summary"]] = old["id"] if old else x("INSERT INTO bill_summaries (company_id, number, date, created_by, created_at) VALUES (?,?,?,?,?)", (co, b["summary"], sent, user, now()))
+                sums[b["summary"]] = old["id"] if old else x("INSERT INTO bill_summaries (company_id, number, date, apart, created_by, created_at) VALUES (?,?,?,?,?,?)",
+                                                                         (co, b["summary"], sent, int(b["summary"] in apart), user, now()))
             x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?,?)", (sums[b["summary"]], iid))
         if b["paid"]:
             less = max(0, b["target"] - round(b["received"] * 100)) if b["received"] is not None else 0
@@ -254,9 +254,7 @@ def load(cust_id, bills, user, progress=None):
         m = re.fullmatch(r"(?:DEPT|BUSINESS CODE|CODE)?[\s.:#-]*(\d{3,4})", r["branch_code"].strip().upper())          # its bills made in the ERP join the same branch in the reports
         if m and _branch_key(m.group(1), "") in br:
             x("UPDATE invoices SET branch_id = ? WHERE id = ?", (br[_branch_key(m.group(1), "")], r["id"]))
-    if own:
-        x("UPDATE customers SET bill_mode = 'own' WHERE id = ?", (cust_id,))
-    if (own or c["bill_mode"] in ("single", "own")) and sums:  # its own series goes on after the last summary of the file
+    if c["bill_mode"] == "single" and sums:                  # its own receiving pages go on after the last summary of the file
         x("UPDATE customers SET recv_next = MAX(COALESCE(recv_next, 1), ?) WHERE id = ?", (max(sums) + 1, cust_id))
     commit()
     left = [b for b in new if not b["paid"]]
