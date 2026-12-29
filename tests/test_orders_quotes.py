@@ -3791,6 +3791,16 @@ def _bills_job(admin, location):
     raise AssertionError("the job did not finish")
 
 
+def test_items_file_keeps_crockery_medicine_and_pantry(app):
+    from erp.importer import parse_items
+    words = ["Crockery", "Crockery abep", "Medicine", "Pantry", "Shrink wraping", "cleaning", "Stationery item", "nonsense"]
+    with app.app_context():
+        got = parse_items([["Item code", "Item", "Category", "Unit", "Rates GST exclusive"]] + [[f"CATT{n}", f"Cat test {n}", w, "PCS", 1] for n, w in enumerate(words)])
+    assert [r["category"] for r in got] == ["Crockery", "Crockery ABEP", "Medicine", "Pantry", "Shrink wrapping", "Hygiene product", "Stationery item", ""]
+    admin = _client(app, "admin", "admin12345")
+    assert '<option>Crockery</option>' in admin.get("/items").text and "Medicine" in admin.get("/items/new").text
+
+
 def test_old_letters_with_high_numbers_do_not_move_the_summary_series(app):
     """The old letters of one customer are numbered 91225, 91253: the next summary of the company, for any customer, must not jump there. Sent dates and cash payments come from the file."""
     import datetime as D

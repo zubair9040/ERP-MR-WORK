@@ -219,8 +219,9 @@ def parse_items_excl(rows):
         for k, c in enumerate(cells):
             if c.startswith("price") and (norm(co_["name"]) in c or (co_["code"] and norm(co_["code"]) == c.replace("price", "").strip())):
                 comp_cols[co_["id"]] = k
-    cats = {"stationery item": "Stationery item", "stationery": "Stationery item", "hygiene product": "Hygiene product", "hygiene": "Hygiene product",
-            "note binding": "Note binding", "paper": "Paper"}
+    from .sales import ITEM_CATEGORIES
+    cats = {c.lower(): c for c in ITEM_CATEGORIES}
+    cats.update({"stationery": "Stationery item", "hygiene": "Hygiene product", "cleaning": "Hygiene product", "shrink wraping": "Shrink wrapping", "shrink roll": "Shrink wrapping"})
     out, seen = [], {}
     for row in rows[h + 1:]:
         name = " ".join(str(cell(row, c_item) or "").split())

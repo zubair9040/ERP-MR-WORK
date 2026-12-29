@@ -654,12 +654,12 @@ def items_set_group():
     return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.items"))
 
 
-ITEM_CATEGORIES = ["Stationery item", "Hygiene product", "Note binding", "Paper"]
+ITEM_CATEGORIES = ["Stationery item", "Hygiene product", "Note binding", "Paper", "Crockery", "Crockery ABEP", "Medicine", "Pantry", "Shrink wrapping"]
 
 
 @bp.route("/items/set-category", methods=["POST"])
 def items_set_category():
-    """Put the ticked items in a category (Stationery item, Hygiene product, Note binding, Paper), or take them out."""
+    """Put the ticked items in one of the ITEM_CATEGORIES, or take them out."""
     ids = [int(v) for v in request.form.getlist("iid") if v.isdigit()]
     cat = request.form.get("category", "").strip()
     cat = cat if cat in ITEM_CATEGORIES else ""
@@ -1770,7 +1770,7 @@ def _items_workbook(rows, cust_rows):
               "'Rates GST exclusive' is the price WITHOUT the 18% GST (the GST is added on the bill). Up to 4 decimals.",
               "The invoice prints the Item name. The DC prints the DC name next to it (empty = the item name is printed). Brand is only for your record and is never printed.",
               "On a row with a customer name, the Item and DC name are THAT customer's own wording: the same item code can have a different Item and DC name for every customer.",
-              "Cost code = the code printed as EXP CODE on HBL memos (leave empty if there is none). Category: Stationery item, Hygiene product, Note binding or Paper.",
+              "Cost code = the code printed as EXP CODE on HBL memos (leave empty if there is none). Category: " + ", ".join(ITEM_CATEGORIES) + ".",
               "Never change the Item code of a row you want to update. Columns you delete from the file are simply not changed."):
         note.append([t])
     note.column_dimensions["A"].width = 160
