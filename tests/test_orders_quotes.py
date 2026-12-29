@@ -1648,6 +1648,34 @@ def test_bills_in_the_erp_get_their_old_summary_numbers_from_excel(app):
             commit()
 
 
+def test_items_page_shows_the_price_with_gst_of_the_customers_company(app):
+    import re
+
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        reg = x("INSERT INTO companies (code, name, gst_registered, default_tax_rate) VALUES ('ZG1', 'Zz With GST', 1, 18)")
+        non = x("INSERT INTO companies (code, name, gst_registered, default_tax_rate) VALUES ('ZN1', 'Zz No GST', 0, 18)")
+        cs = [x("INSERT INTO customers (name, company_id) VALUES (?, ?)", (n, co)) for n, co in (("Zz Gst Bank", reg), ("Zz Plain Bank", non))]
+        it = x("INSERT INTO items (code, name, price, unit) VALUES ('ZZINCL', 'Folder', 0, 'Pkt')")
+        for c in cs:
+            x("INSERT INTO customer_prices (customer_id, item_id, price, dc_name, description, unit) VALUES (?, ?, 50847.46, 'Folder', 'Folder', 'Pkt')", (c, it))
+        commit()
+    try:
+        cells = lambda c: re.findall(r'<td class="n"><b>([\d,.]+)</b></td>\s*<td class="n"><b>([\d,.]+)</b><div[^>]*>([^<]*)', admin.get(f"/items?cust={c}&q=ZZINCL").text)
+        assert "Price incl. GST" in admin.get("/items").text
+        assert cells(cs[0]) == [("508.4746", "600.00", "18% GST")]
+        assert cells(cs[1]) == [("508.4746", "508.47", "no GST")]
+    finally:
+        with app.app_context():
+            x("DELETE FROM customer_prices WHERE item_id = ?", (it,))
+            x("DELETE FROM items WHERE id = ?", (it,))
+            for c in cs:
+                x("DELETE FROM customers WHERE id = ?", (c,))
+            x("DELETE FROM companies WHERE id IN (?, ?)", (reg, non))
+            commit()
+
+
 def test_mr2_summary_start_and_slip_code(app):
     from erp import billsum, batchpdf
     with app.app_context():

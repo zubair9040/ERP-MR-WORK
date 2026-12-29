@@ -5,6 +5,7 @@ import io
 import re
 import os
 from datetime import date, timedelta
+from decimal import Decimal
 
 from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request,
                    send_file, url_for)
@@ -12,7 +13,7 @@ from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect, r
 from . import notify
 from . import wording
 from .auth import can, check_customer_access, co_in, current_companies, is_rep, rep_filter, roles
-from .db import commit, fmt, fmt_rate, next_number, pct_rnd, nice_date, now, parse_date, plain, q, settings, to_paisa, to_rate, rate_str, today, x
+from .db import commit, fmt, fmt_rate, next_number, pct_rnd, nice_date, now, parse_date, plain, q, rnd, settings, to_paisa, to_rate, rate_str, today, x
 from .ledger import apply_payments, balance, customers_with_balance, open_items, statement, summary_map
 from .export import table_response
 from .companies import co_images, co_settings, companies, customer_company, default_company_id, get_company, hidden_fields, next_invoice_number
@@ -519,12 +520,17 @@ def items():
         if co_f:
             cond += " AND c.company_id = :cof"
             cargs["cof"] = co_f
-        rows = [dict(r) for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, cp.price AS shown_price, COALESCE(cp.cost_code, '') AS shown_cost, cp.checked,
+        rows = [dict(r) for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, c.company_id AS cust_co, cp.price AS shown_price, COALESCE(cp.cost_code, '') AS shown_cost, cp.checked,
                           cp.description AS p_inv, cp.dc_name AS p_dc, cp.unit AS p_unit FROM customer_prices cp JOIN items i ON i.id = cp.item_id
                    JOIN customers c ON c.id = cp.customer_id WHERE 1 = 1 {iw}{csw} {"AND cp.checked = 0" if todo else ""} {cw} {cond} ORDER BY i.code, c.name COLLATE NOCASE LIMIT 3001""", cargs)]
     rows.sort(key=lambda r: (r["kind"] != "item", (r["code"] or "").upper(), (r["cust_name"] or "").upper()))
     if a.get("sort") == "category":
         rows.sort(key=lambda r: ((r["category"] or "zzz").upper(), (r["code"] or "").upper(), (r["cust_name"] or "").upper()))
+    gst = {c_["id"]: float(c_["default_tax_rate"] or 0) if c_["gst_registered"] else 0.0 for c_ in companies()}       # the GST each company adds on its bills (0 = not registered)
+    base = max((gst[c_["id"]] for c_ in (fixed or firms)), default=0.0)                    # an item without a customer and without a company
+    for r in rows:
+        r["gst_rate"] = gst.get(r["cust_co"] or default_company_id(), 0.0) if r["cust_id"] else gst.get(r["company_id"], base)
+        r["price_incl"] = rnd(Decimal(repr(r["shown_price"] or 0)) * (100 + Decimal(repr(r["gst_rate"]))) / 100)          # the price keeps 4 decimals: 508.4746 -> 600.00
     act = "" if a.get("inactive") else " AND i.active = 1"
     with_items = q(f"""SELECT c.id, c.name, COUNT(*) AS n FROM customer_prices cp JOIN items i ON i.id = cp.item_id JOIN customers c ON c.id = cp.customer_id
                        WHERE 1 = 1 {act}{ow} {cw} {"AND c.company_id = :cof" if co_f else ""} GROUP BY c.id ORDER BY c.name COLLATE NOCASE""", {**ca, **oa, **({"cof": co_f} if co_f else {})})
