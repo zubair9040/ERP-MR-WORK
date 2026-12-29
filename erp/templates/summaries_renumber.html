@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Change summary numbers{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('sales.summaries') }}">← Summaries</a></p>
+<div class="card">
+  <h3>Change summary numbers</h3>
+  <p class="muted">Moves summaries to another number series. The last digits stay the same (5001 becomes 6001). Only the summary number changes: bills, dates, submitted marks and payments stay as they are.</p>
+  <form class="filters">
+    <label>Company<select name="company">{% for c in cos %}<option value="{{ c.id }}" {{ 'selected' if c.id == cid }}>{{ c.code }} · {{ c.name }}</option>{% endfor %}</select></label>
+    <label>From summary<input type="number" name="first" min="1" value="{{ first or '' }}" style="width:120px" required></label>
+    <label>To summary<input type="number" name="last" min="1" value="{{ last or '' }}" style="width:120px" required></label>
+    <label>New numbers start at<input type="number" name="new" min="1" value="{{ new or '' }}" style="width:140px" required></label>
+    <button class="btn grey">Show</button>
+  </form>
+</div>
+{% if problem %}<p class="note">{{ problem }}</p>{% else %}
+{% if taken %}<p class="note"><b>Already used:</b> {{ taken[:8]|join(', ') }}. Untick those rows or choose another start number.</p>{% endif %}
+<form method="post" onsubmit="return confirm('Change the ticked summary numbers now?')">{{ csrf_field() }}
+<input type="hidden" name="company" value="{{ cid }}"><input type="hidden" name="first" value="{{ first }}"><input type="hidden" name="last" value="{{ last }}"><input type="hidden" name="new" value="{{ new }}">
+<div class="tablewrap"><table>
+<tr><th><input type="checkbox" checked onclick="document.querySelectorAll('.rn').forEach(c=>c.checked=this.checked)" style="width:auto"></th><th>Number now</th><th></th><th>New number</th><th>Date</th><th>Customer</th><th class="n">Bills</th><th class="n">Total</th><th>Submitted</th></tr>
+{% for r in rows %}<tr><td><input type="checkbox" class="rn" name="sid" value="{{ r.id }}" checked style="width:auto"></td><td>{{ r.number }}</td><td>→</td><td><b>{{ r.new }}</b></td><td>{{ r.date|d }}</td>
+  <td>{{ r.custs or '' }}</td><td class="n">{{ r.n }}</td><td class="n">{{ r.total|money }}</td>
+  <td>{% if r.n_sub %}<span class="tag open" style="white-space:nowrap" title="The customer already has paper with the old number">Submitted {{ r.sub_last|d }}</span>{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% if rows|selectattr('n_sub')|list %}<p class="note"><b>Summaries marked "Submitted" were already given to the customer with the old number.</b> Untick them to keep their old number, or change them and give the customer the new print.</p>{% endif %}
+<p><button class="btn">Change the ticked numbers</button> <span class="muted">Nothing changes until you press this. The old number stays searchable on the Summaries page.</span></p>
+</form>{% endif %}
+{% endblock %}

@@ -23,7 +23,8 @@
 </form>
 <p style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0 0">
   {% if can('invoices.edit') %}<a class="btn" href="{{ url_for('sales.invoices', summary='none') }}" title="Open the invoices that are not on any summary yet: tick them and make the summary">{{ icon('plus', 14) }} Make summary</a>
-  <span class="muted">{{ free }} invoice{{ '' if free == 1 else 's' }} not on any summary yet</span><span class="sepv"></span>{% endif %}
+  <span class="muted">{{ free }} invoice{{ '' if free == 1 else 's' }} not on any summary yet</span><span class="sepv"></span>
+  <a class="btn light small" href="{{ url_for('sales.summaries_renumber') }}" title="Move summaries to another number series, for example 5000 to 6000">Change summary numbers</a><span class="sepv"></span>{% endif %}
   <span class="muted">{{ rows|length }} summaries{% if can('amounts.view') %} · total <b>{{ total|money }}</b> · still due <b>{{ due|money }}</b>{% endif %}</span></p>
 </div>
 <form method="post" id="xlform" action="{{ url_for('sales.summaries_excel') }}">{{ csrf_field() }}</form>
@@ -32,7 +33,7 @@
   {% set qs = request.query_string.decode() %}<a class="btn light small" href="{{ url_for('sales.summaries_export') }}{{ '?' ~ qs if qs }}">{{ icon('excel', 14) }} Export all listed (3 tabs)</a></p>
 <div class="tablewrap"><table>
 <tr><th></th><th>Summary no</th><th>Date</th><th>Company</th><th>Customer</th><th class="n">Invoices</th><th>Invoice numbers</th><th class="n">Total</th><th>Submitted</th><th>Paid</th><th>Paid on</th><th class="n">Due</th><th>Sales tax invoice</th><th></th></tr>
-{% for s in rows %}<tr><td><input type="checkbox" class="sxl" name="sid" value="{{ s.id }}" form="xlform" style="width:auto"></td><td><a href="{{ url_for('sales.summary_view', sid=s.id) }}" title="Open: see its invoices, edit them or take one out"><b>{{ s.number }}</b></a></td><td>{{ s.date|d }}</td><td>{{ s.cocode }}</td><td>{{ s.custs or '' }}</td><td class="n">{{ s.n }}</td><td>{{ s.nums }}{% if s.n > 6 %} <span class="muted">… +{{ s.n - 6 }}</span>{% endif %}</td>
+{% for s in rows %}<tr><td><input type="checkbox" class="sxl" name="sid" value="{{ s.id }}" form="xlform" style="width:auto"></td><td><a href="{{ url_for('sales.summary_view', sid=s.id) }}" title="Open: see its invoices, edit them or take one out"><b>{{ s.number }}</b></a>{% if s.old_number %}<div class="muted" style="font-size:12px;white-space:nowrap">was {{ s.old_number }}</div>{% endif %}</td><td>{{ s.date|d }}</td><td>{{ s.cocode }}</td><td>{{ s.custs or '' }}</td><td class="n">{{ s.n }}</td><td>{{ s.nums }}{% if s.n > 6 %} <span class="muted">… +{{ s.n - 6 }}</span>{% endif %}</td>
   <td class="n">{{ (s.total or 0)|money }}</td>
   <td>{% if s.n_live and s.n_sub == s.n_live %}<span class="tag paid" style="white-space:nowrap" title="All bills submitted">✓ All · {{ s.sub_last|d }}</span>{% elif s.n_sub %}<span class="tag open">{{ s.n_sub }} of {{ s.n_live }}</span>{% else %}<span class="tag">None</span>{% endif %}</td>
   {% set pz = pay[s.id] %}<td>{% if pz.state == 'paid' %}<span class="tag paid">✓ Paid</span>{% elif pz.state == 'part' %}<span class="tag open" style="white-space:nowrap">{{ pz.n - pz.left|length }} of {{ pz.n }} paid</span><div class="muted" style="font-size:12px;margin-top:3px;max-width:200px">Not paid: {% for l in pz.left %}<a href="{{ url_for('sales.invoice_view', iid=l.id) }}">{{ l.number }}</a>{{ ', ' if not loop.last }}{% endfor %}</div>{% elif pz.state == 'unpaid' %}<span class="tag over">Unpaid</span>{% endif %}</td>

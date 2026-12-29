@@ -2020,7 +2020,7 @@ def _summary_filter(a):
     on = "SELECT l.summary_id FROM bill_summary_invoices l JOIN invoices i ON i.id = l.invoice_id JOIN customers c ON c.id = i.customer_id WHERE "
     sq = (a.get("q") or "").strip()
     if sq.isdigit():                    # a number: the summary itself, or the summary that holds that invoice / DC
-        where += f" AND (s.number = :sqn OR s.id IN ({on}i.number = :sqn) OR s.id IN ({on}i.id IN (SELECT invoice_id FROM hbl_dcs WHERE dc_no = :sqn)))"
+        where += f" AND (s.number = :sqn OR s.old_number = :sqn OR s.id IN ({on}i.number = :sqn) OR s.id IN ({on}i.id IN (SELECT invoice_id FROM hbl_dcs WHERE dc_no = :sqn)))"
         args["sqn"] = int(sq)
     elif sq:
         where += f" AND s.id IN ({on}c.name LIKE :sq OR i.po_no LIKE :sq OR i.ref_no LIKE :sq OR CAST(i.number AS TEXT) LIKE :sq OR i.deliver_to LIKE :sq)"
@@ -2240,6 +2240,38 @@ def summaries_excel():
     for sid in sids:
         _summary_or_404(sid)
     return _excel_or_message(lambda: _xlsx_response(_summaries_workbook(sorted(sids)), "summaries " + ("_".join(str(q("SELECT number FROM bill_summaries WHERE id = ?", (i,), one=True)["number"]) for i in sorted(sids))[:60]) + ".xlsx"))
+
+
+@bp.route("/summaries/renumber", methods=["GET", "POST"])
+def summaries_renumber():
+    """Move summary numbers to another series (5000 -> 6000 ...): shows old and new first, changes only when the button is pressed."""
+    from . import billsum
+    from .auth import allowed_companies
+    al = allowed_companies()
+    cos = [c for c in companies() if not al or c["id"] in al]
+    v = request.values
+    cid = v.get("company", type=int) or next((c["id"] for c in cos if "MR2" in f"{c['code']} {c['name']}".upper().replace(" ", "")), cos[0]["id"] if cos else 0)
+    if cid not in [c["id"] for c in cos]:
+        abort(403)
+    d = billsum.renumber_defaults(cid)
+    first, last, new = [v.get(k, d[i] if k not in v else 0, type=int) for i, k in enumerate(("first", "last", "new"))]
+    rows, problem = billsum.renumber_plan(cid, first, last, new)
+    if request.method == "POST":
+        ticked = set(request.form.getlist("sid", type=int))
+        todo = [r for r in rows if r["id"] in ticked]
+        taken = billsum.renumber_taken(cid, todo)
+        if problem or not todo:
+            flash(problem or "Nothing was changed: tick at least one summary.", "err")
+        elif taken:
+            flash(f"Nothing was changed: number {', '.join(map(str, taken[:8]))} is already used by another summary.", "err")
+        else:
+            billsum.renumber(cid, todo)
+            flash(f"Done: {len(todo)} summaries changed, {todo[0]['number']} is now {todo[0]['new']}"
+                  + (f" and {todo[-1]['number']} is now {todo[-1]['new']}" if len(todo) > 1 else "") + f". The next new summary will be {billsum.next_summary_no(cid)}. "
+                  "Print the summaries again so the paper has the new number.", "ok")
+            return redirect(url_for("sales.summaries"))
+        return redirect(url_for("sales.summaries_renumber", company=cid, first=first, last=last, new=new))
+    return render_template("summaries_renumber.html", cos=cos, cid=cid, first=first, last=last, new=new, rows=rows, problem=problem, taken=billsum.renumber_taken(cid, rows))
 
 
 def _summary_or_404(sid):

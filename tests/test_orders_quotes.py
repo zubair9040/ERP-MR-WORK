@@ -1549,6 +1549,50 @@ def test_upload_po_preview_shows_duplicate_box_for_a_pdf_already_invoiced(app):
     assert "DUPLICATE:" in again and "is already invoiced" in again
 
 
+def test_summary_numbers_can_be_moved_to_another_series(app):
+    from erp import billsum
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cid = q("SELECT company_id FROM invoices WHERE void = 0 GROUP BY company_id ORDER BY COUNT(*) DESC LIMIT 1", one=True)["company_id"]
+        base = max(700000, billsum.next_summary_no(cid) // 1000 * 1000 + 1000)
+        inv = q("SELECT id, total, submitted_on FROM invoices WHERE void = 0 AND company_id = ? AND customer_id NOT IN (SELECT id FROM customers WHERE bill_mode = 'single') LIMIT 1", (cid,), one=True)
+        gid = x("INSERT INTO gst_invoices (company_id, number, date, notes) VALUES (?, 987654, '2026-01-01', ?)", (cid, f"Summary {base}"))
+        sids = [x("INSERT INTO bill_summaries (company_id, number, date, gst_id) VALUES (?, ?, '2026-01-01', ?)", (cid, base + k, gid if not k else None)) for k in (0, 1, 3)]
+        x("INSERT INTO bill_summary_invoices (summary_id, invoice_id) VALUES (?, ?)", (sids[0], inv["id"]))
+        commit()
+
+    def nums():
+        with app.app_context():
+            return [q("SELECT number FROM bill_summaries WHERE id = ?", (s,), one=True)["number"] for s in sids]
+    try:
+        args = {"company": cid, "first": base, "last": base + 999, "new": base + 1000}
+        page = admin.get("/summaries/renumber", query_string=args)
+        assert page.status_code == 200 and str(base + 1003) in page.text and "Change summary numbers" in admin.get("/summaries").text
+        assert nums() == [base, base + 1, base + 3]                                              # looking changes nothing
+        t = _tok(admin, "/invoices")
+        post = lambda ids, **k: admin.post("/summaries/renumber", data=dict(args, _csrf=t, sid=ids, **k), follow_redirects=True).text
+        assert "tick at least one" in post([]) and nums() == [base, base + 1, base + 3]
+        assert "already used" in post(sids[:1], new=base + 1) and nums() == [base, base + 1, base + 3]
+        assert f"will be {base + 1004}" in post(sids) and nums() == [base + 1000, base + 1001, base + 1003]
+        with app.app_context():
+            assert q("SELECT notes FROM gst_invoices WHERE id = ?", (gid,), one=True)["notes"] == f"Summary {base + 1000}"
+            after = q("SELECT id, total, submitted_on FROM invoices WHERE id = ?", (inv["id"],), one=True)
+            assert tuple(after) == tuple(inv)
+        found = admin.get(f"/summaries?q={base}").text
+        assert f"was {base}" in found and f"<b>{base + 1000}</b>" in found                        # the old number still finds it
+        args.update(first=base + 1000, last=base + 1999, new=base + 1001)                         # moving by one over its own neighbours
+        post(sids)
+        assert nums() == [base + 1001, base + 1002, base + 1004]
+    finally:
+        with app.app_context():
+            for s in sids:
+                x("DELETE FROM bill_summary_invoices WHERE summary_id = ?", (s,))
+                x("DELETE FROM bill_summaries WHERE id = ?", (s,))
+            x("DELETE FROM gst_invoices WHERE id = ?", (gid,))
+            commit()
+
+
 def test_mr2_summary_start_and_slip_code(app):
     from erp import billsum, batchpdf
     with app.app_context():

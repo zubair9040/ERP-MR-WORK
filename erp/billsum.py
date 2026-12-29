@@ -44,6 +44,50 @@ def _one_single(invoice_ids):
     return cs[0] if len(cs) == 1 and cs[0] in single_customers() else None
 
 
+def renumber_defaults(company_id):
+    """(from, to, new first) to start with: the thousand the last summary is in, moved to the next free thousand (5000-5010 -> 6000)."""
+    top = q("SELECT COALESCE(MAX(number), 0) AS m FROM bill_summaries WHERE company_id = ?", (company_id,), one=True)["m"]
+    start = top // 1000 * 1000
+    return (start, top, start + 1000) if top else (0, 0, 0)
+
+
+def renumber_plan(company_id, first, last, new_first):
+    """What changing the summary numbers first..last would do (5000 -> 6000, 5001 -> 6001 ...); nothing is written.
+    Returns (rows, problem). A customer whose bills stay separate has its own receiving series and is left out."""
+    if first < 1 or last < first or new_first < 1:
+        return [], "Please type the first and the last number, and the new first number."
+    if new_first == first:
+        return [], "The new first number is the same as the old one."
+    rows = q("""SELECT s.*, COUNT(i.id) AS n, COALESCE(SUM(i.total), 0) AS total, group_concat(DISTINCT c.name) AS custs, group_concat(DISTINCT i.customer_id) AS cids,
+                  SUM(CASE WHEN i.void = 0 AND i.submitted_on != '' THEN 1 ELSE 0 END) AS n_sub, MAX(i.submitted_on) AS sub_last,
+                  (SELECT g.prefix || g.number FROM gst_invoices g WHERE g.id = s.gst_id AND g.void = 0) AS gst_no
+                FROM bill_summaries s LEFT JOIN bill_summary_invoices l ON l.summary_id = s.id LEFT JOIN invoices i ON i.id = l.invoice_id LEFT JOIN customers c ON c.id = i.customer_id
+                WHERE s.company_id = ? AND s.number BETWEEN ? AND ? GROUP BY s.id ORDER BY s.number""", (company_id, first, last))
+    single = {str(i) for i in single_customers()}
+    rows = [dict(r, new=r["number"] - first + new_first) for r in rows if not single & set((r["cids"] or "").split(","))]
+    return rows, "" if rows else f"There is no summary from {first} to {last} in this company."
+
+
+def renumber_taken(company_id, rows):
+    """The new numbers that another summary already uses."""
+    ids, new = {r["id"] for r in rows}, {r["new"] for r in rows}
+    used = {r["number"] for r in q("SELECT id, number FROM bill_summaries WHERE company_id = ?", (company_id,)) if r["id"] not in ids}
+    used |= {r["sno"] for r in q("SELECT sno FROM hbl_hist_summaries WHERE company_id = ?", (company_id,))}
+    used |= {_digits(r["sumno"]) for r in q("SELECT bl.sumno FROM hbl_billings bl JOIN po_batches b ON b.id = bl.batch_id WHERE b.company_id = ?", (company_id,))}
+    return sorted(new & used)
+
+
+def renumber(company_id, rows):
+    """Give the planned rows their new numbers, all or none. Bills, dates, submitted marks and payments are not touched; the old number stays findable."""
+    for r in rows:                              # first out of the way, so 5000 -> 5001 does not hit the old 5001
+        x("UPDATE bill_summaries SET number = ? WHERE id = ?", (-r["id"], r["id"]))
+    for r in rows:
+        x("UPDATE bill_summaries SET number = ?, old_number = ? WHERE id = ?", (r["new"], r["number"], r["id"]))
+        if r["gst_id"]:
+            x("UPDATE gst_invoices SET notes = ? WHERE id = ? AND notes = ?", (f"Summary {r['new']}", r["gst_id"], f"Summary {r['number']}"))
+    commit()
+
+
 class SummaryClash(Exception):
     """Some ticked invoices already sit on another summary: the new summary is stopped."""
 

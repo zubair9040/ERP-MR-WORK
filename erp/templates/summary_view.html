@@ -3,7 +3,7 @@
 {% block content %}
 <p><a href="{{ url_for('sales.summaries') }}">← Summaries</a></p>
 <div class="card">
-  <h3>Summary {{ s.number }} <span class="muted" style="font-weight:400">· {{ s.cocode }} · {{ s.date|d }}{% if gst %} · sales tax invoice {{ gst.no }}{% endif %}</span></h3>
+  <h3>Summary {{ s.number }} <span class="muted" style="font-weight:400">{% if s.old_number %}(was {{ s.old_number }}) {% endif %}· {{ s.cocode }} · {{ s.date|d }}{% if gst %} · sales tax invoice {{ gst.no }}{% endif %}</span></h3>
   {% if single %}<p class="note"><b>Receiving page only.</b> The bills of this customer stay separate: each one has its own undertaking and is paid by its own invoice number.</p>{% endif %}
   <p class="muted">These are the invoices on this summary. Click an invoice number to change its price or items, then print the summary again: it keeps the same number.
     <b>Take out</b> removes one invoice from the summary and marks it <b>bill not done</b> again, so it can go on another summary.
