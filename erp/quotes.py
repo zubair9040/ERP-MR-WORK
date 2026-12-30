@@ -3,17 +3,13 @@ from datetime import date, timedelta
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, send_file, url_for
 
-from .companies import companies, default_company_id, get_company, pdf_settings
+from .companies import companies, default_company_id, get_company, next_quote_number, pdf_settings
 from .db import commit, fmt, mul_rnd, now, pct_rnd, parse_date, q, settings, to_paisa, to_rate, rate_str, today, x
 from .wording import overlay
 
 bp = Blueprint("quotes", __name__, url_prefix="/quotations")
 
 STATUSES = ["Draft", "Sent", "Accepted", "Declined"]
-
-
-def _next_number():
-    return (q("SELECT MAX(number) AS m FROM quotes", one=True)["m"] or 0) + 1
 
 
 def _items(cid=None):
@@ -96,11 +92,15 @@ def new(qid=None):
         if quote:
             x("""UPDATE quotes SET date=?, valid_until=?, company_id=?, customer_id=?, customer_name=?, customer_phone=?, customer_address=?,
                  subject=?, notes=?, terms=?, subtotal=?, tax_rate=?, tax=?, total=?, customer_email=?, updated_at=? WHERE id=?""", vals + (f.get("customer_email", "").strip(), now(), qid))
+            if quote["company_id"] and quote["company_id"] != co["id"]:          # moved to another company: it takes the next number of that company's series
+                new_no = next_quote_number(co["id"])
+                x("UPDATE quotes SET number = ? WHERE id = ?", (new_no, qid))
+                flash(f"This quotation is now from {co['code']}, so its number changed from {quote['number']} to {new_no}.", "ok")
             x("DELETE FROM quote_lines WHERE quote_id = ?", (qid,))
         else:
             qid = x("""INSERT INTO quotes (number, date, valid_until, company_id, customer_id, customer_name, customer_phone, customer_address,
                        subject, notes, terms, subtotal, tax_rate, tax, total, status, created_by, created_at, customer_email)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Draft',?,?,?)""", (_next_number(),) + vals + (g.user["id"], now(), f.get("customer_email", "").strip()))
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Draft',?,?,?)""", (next_quote_number(co["id"]),) + vals + (g.user["id"], now(), f.get("customer_email", "").strip()))
         for l in lines:
             x("""INSERT INTO quote_lines (quote_id, item_id, code, description, unit, qty, rate, amount, sort) VALUES (?,?,?,?,?,?,?,?,?)""",
               (qid, l["item_id"], l["code"], l["description"], l["unit"], l["qty"], l["rate"], l["amount"], l["sort"]))
@@ -112,7 +112,7 @@ def new(qid=None):
                  for l in q("SELECT * FROM quote_lines WHERE quote_id = ? ORDER BY sort", (qid,))]
         f = dict(_get(qid))
         return _form(quote, lines, f)
-    return _form(None, [], {"date": today()})
+    return _form(None, [], {"date": today(), "company_id": default_company_id()})
 
 
 def _get(qid):

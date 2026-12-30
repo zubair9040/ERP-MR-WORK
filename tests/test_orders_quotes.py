@@ -3969,3 +3969,48 @@ def openpyxl_rows(data):
 
     import openpyxl
     return list(openpyxl.load_workbook(io.BytesIO(data)).active.iter_rows(values_only=True))
+
+
+def test_each_company_has_its_own_quotation_series(app):
+    from erp.companies import next_quote_number
+    from erp.db import commit, init_db, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        cos = [r["id"] for r in q("SELECT id FROM companies ORDER BY id")]
+        codes = {r["id"]: r["code"] for r in q("SELECT id, code FROM companies")}
+        old = {r["id"]: r["number"] for r in q("SELECT id, number FROM quotes")}
+        x("UPDATE companies SET code = 'MR1' WHERE id = ?", (cos[1],))
+        x("UPDATE companies SET code = 'MR2' WHERE id = ?", (cos[2],))
+        x("DELETE FROM settings WHERE key = 'quote_series_v1'")
+        commit()
+        path = q("PRAGMA database_list", one=True)["file"]
+    init_db(path)
+
+    def make(co, name, qid=None):
+        url = f"/quotations/{qid}/edit" if qid else "/quotations/new"
+        r = admin.post(url, data={"_csrf": _tok(admin, "/quotations/new"), "customer_id": "", "customer_name": name, "company_id": co,
+                                  "code": "", "description": "Pens", "unit": "PCS", "qty": "1", "price": "10"})
+        assert r.status_code == 302
+        with app.app_context():
+            return q("SELECT id, number FROM quotes WHERE customer_name = ? ORDER BY id DESC LIMIT 1", (name,), one=True)
+    try:
+        assert [make(cos[1], "S-a")["number"], make(cos[2], "S-b")["number"], make(cos[1], "S-c")["number"], make(cos[2], "S-d")["number"]] == [10000, 20000, 10001, 20001]
+        third = make(cos[0], "S-e")["number"]
+        assert third < 10000 and third not in old.values()
+        moved = make(cos[1], "S-f")
+        assert moved["number"] == 10002
+        assert make(cos[1], "S-f", moved["id"])["number"] == 10002        # a normal edit keeps the number
+        assert make(cos[2], "S-f", moved["id"])["number"] == 20002        # another company: a number of that company's series
+        with app.app_context():
+            assert {i: n for i, n in ((r["id"], r["number"]) for r in q("SELECT id, number FROM quotes")) if i in old} == old
+            x("UPDATE companies SET next_quote_number = 10500 WHERE id = ?", (cos[1],))
+            commit()
+            assert next_quote_number(cos[1]) == 10500
+        init_db(path)                                                      # the next start does not set the series back
+        with app.app_context():
+            assert next_quote_number(cos[1]) == 10500
+    finally:
+        with app.app_context():
+            for i, c in codes.items():
+                x("UPDATE companies SET code = ?, next_quote_number = 1 WHERE id = ?", (c, i))
+            commit()

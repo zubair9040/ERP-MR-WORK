@@ -128,6 +128,16 @@ def next_invoice_number(cid):
     return max(start, cur + 1)
 
 
+def next_quote_number(cid):
+    """The company's own quotation series: it runs on from its first number, up to where the next company's series starts. A number is never given twice."""
+    start = (q("SELECT next_quote_number AS n FROM companies WHERE id = ?", (cid,), one=True) or {"n": 1})["n"] or 1
+    end = q("SELECT MIN(next_quote_number) AS n FROM companies WHERE next_quote_number > ?", (start,), one=True)["n"] or 10 ** 12
+    n = max(start, (q("SELECT MAX(number) AS m FROM quotes WHERE company_id = ? AND number >= ? AND number < ?", (cid, start, end), one=True)["m"] or 0) + 1)
+    while q("SELECT 1 FROM quotes WHERE number = ?", (n,)):
+        n += 1
+    return n
+
+
 def customer_company(customer_id):
     r = q("SELECT company_id FROM customers WHERE id = ?", (customer_id,), one=True)
     return r["company_id"] if r else None
@@ -193,9 +203,11 @@ def manage():
         try:
             vals["default_tax_rate"] = float(f.get("default_tax_rate") or 0) if vals["gst_registered"] else 0
             vals["next_invoice_number"] = int(f.get("next_invoice_number") or 1)
+            if (f.get("next_quote_number") or "").strip():
+                vals["next_quote_number"] = max(1, int(f["next_quote_number"]))
             vals["sort"] = int(f.get("sort") or 0)
         except ValueError:
-            flash("Tax %, next invoice number and order must be numbers.", "err")
+            flash("Tax %, next invoice number, first quotation number and order must be numbers.", "err")
             return redirect(request.full_path)
         vals["active"] = 1 if f.get("active") or not cid else 0
         if cid:

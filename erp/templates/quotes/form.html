@@ -36,7 +36,7 @@
       <label>Address<textarea name="customer_address" rows="2">{{ f.get('customer_address', '') }}</textarea></label>
     </div>
     <div>
-      <label>Company<select name="company_id">{% for co in companies %}<option value="{{ co.id }}" {{ 'selected' if f.get('company_id') == co.id }}>{{ co.name }}</option>{% endfor %}</select></label>
+      <label>Company<select name="company_id">{% for co in companies %}<option value="{{ co.id }}" {{ 'selected' if f.get('company_id')|string == co.id|string }}>{{ co.name }} · {{ co.code }}</option>{% endfor %}</select></label>
       <label>Date<input type="date" name="date" value="{{ f.get('date', '') }}"></label>
       <label>Valid until<input type="date" name="valid_until" value="{{ f.get('valid_until', '') }}"></label>
       <label>Subject<input name="subject" value="{{ f.get('subject', '') }}" placeholder="e.g. Stationery supply for 2027"></label>
@@ -118,8 +118,10 @@
   totals();
   const cn = document.getElementById('custname'), ci = document.getElementById('custid');
   const CUST = {{ customers|map(attribute='name')|list|tojson }}, IDS = {{ customers|map(attribute='id')|list|tojson }};
+  const COS = {{ customers|map(attribute='company_id')|list|tojson }}, coSel = document.querySelector('[name=company_id]');
   const ADDR = {{ customers|map(attribute='address')|list|tojson }};
   cn.addEventListener('input', () => { const k = CUST.indexOf(cn.value); ci.value = k >= 0 ? IDS[k] : '';
+    if (k >= 0 && [...coSel.options].some(o => o.value === String(COS[k]))) coSel.value = COS[k];      // the customer's own company, so the quotation gets a number of the right series
     if (k >= 0) { const a = document.querySelector('[name=customer_address]'); if (!a.value) a.value = ADDR[k] || ''; } wording(); });
   function offer(only) {            // only the chosen customer's items are offered (everything for a name that is not a customer yet)
     const keep = only ? new Set(only) : null, dl = document.getElementById('codelist'); dl.innerHTML = '';

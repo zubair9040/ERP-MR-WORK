@@ -410,7 +410,8 @@ MIGRATIONS = {
                         ("unit", "TEXT DEFAULT ''"), ("checked", "INTEGER DEFAULT 1")],
     "customer_branches": [("region", "TEXT DEFAULT ''"), ("branch_type", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''")],
     "hbl_dcs": [("dc_no", "INTEGER")],
-    "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''"), ("lh_top", "REAL"), ("lh_foot", "REAL"), ("price_mode", "TEXT DEFAULT ''"), ("hide_fields", "TEXT DEFAULT ''")],
+    "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''"), ("lh_top", "REAL"), ("lh_foot", "REAL"), ("price_mode", "TEXT DEFAULT ''"), ("hide_fields", "TEXT DEFAULT ''"),
+                  ("next_quote_number", "INTEGER DEFAULT 1")],
     "audit_log": [("company_id", "INTEGER")],
     "po_batches": [("po_excl", "REAL"), ("po_tax", "REAL"), ("po_incl", "REAL")],
     "quotes": [("invoice_id", "INTEGER"), ("customer_email", "TEXT DEFAULT ''")],
@@ -462,6 +463,11 @@ def init_db(path):
         # JS Bank takes and pays every bill separately: its summary is only a receiving page, numbered on from the 704 of the JS register
         con.execute("UPDATE customers SET bill_mode = 'single', recv_next = COALESCE(recv_next, 705) WHERE name LIKE 'js bank%' OR name LIKE 'j.s bank%' OR name LIKE 'j.s. bank%'")
         con.execute("INSERT INTO settings (key, value) VALUES ('js_receiving_v1', '1')")
+    if not con.execute("SELECT 1 FROM settings WHERE key = 'quote_series_v1'").fetchone():
+        # each company numbers its own quotations: MR1 from 10000, MR2 from 20000 (Companies → First quotation number); quotations made before keep their number
+        for code, first in (("MR1", 10000), ("MR2", 20000)):
+            con.execute("UPDATE companies SET next_quote_number = ? WHERE UPPER(TRIM(code)) = ? AND COALESCE(next_quote_number, 1) = 1", (first, code))
+        con.execute("INSERT INTO settings (key, value) VALUES ('quote_series_v1', '1')")
     if not con.execute("SELECT 1 FROM settings WHERE key = 'salary_rule_v3'").fetchone():
         con.execute("UPDATE settings SET value = '10' WHERE key = 'allowance_absent_limit' AND value = '12'")
         con.execute("INSERT INTO settings (key, value) VALUES ('salary_rule_v3', '1')")
