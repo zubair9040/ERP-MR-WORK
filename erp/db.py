@@ -414,7 +414,7 @@ MIGRATIONS = {
                   ("next_quote_number", "INTEGER DEFAULT 1")],
     "audit_log": [("company_id", "INTEGER")],
     "po_batches": [("po_excl", "REAL"), ("po_tax", "REAL"), ("po_incl", "REAL")],
-    "quotes": [("invoice_id", "INTEGER"), ("customer_email", "TEXT DEFAULT ''")],
+    "quotes": [("invoice_id", "INTEGER"), ("customer_email", "TEXT DEFAULT ''"), ("old_number", "INTEGER")],
     "purchases": [("company_id", "INTEGER")],
     "supplier_payments": [("company_id", "INTEGER")],
     "expenses": [("company_id", "INTEGER")],
@@ -423,6 +423,24 @@ MIGRATIONS = {
     "users": [("role_id", "INTEGER"), ("company_ids", "TEXT DEFAULT ''")],
     "customers": [("code", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''"), ("send_by", "TEXT DEFAULT 'whatsapp'"), ("company_id", "INTEGER"), ("payment_mode", "TEXT DEFAULT 'fifo'"), ("statement_mode", "TEXT DEFAULT 'activity'"), ("bill_submit", "INTEGER DEFAULT 0"), ("bill_mode", "TEXT DEFAULT ''"), ("recv_next", "INTEGER"), ("price_lock", "INTEGER DEFAULT 0"), ("ntn", "TEXT DEFAULT ''"), ("strn", "TEXT DEFAULT ''")],
 }
+
+
+def _renumber_old_quotes(con):
+    """Once: a quotation of a customer belongs to that customer's company, and the quotations made before the companies had their own series get a number of the series
+    (oldest first). The number they had is kept in old_number. A quotation that already has a number of its company's series is not touched."""
+    first = {r[0]: r[1] or 1 for r in con.execute("SELECT id, next_quote_number FROM companies")}
+    gst = dict(con.execute("SELECT id, gst_registered FROM companies").fetchall())
+    for qid, number, co, cust_co, inv in con.execute("""SELECT q.id, q.number, q.company_id, c.company_id, q.invoice_id FROM quotes q
+                                                        LEFT JOIN customers c ON c.id = q.customer_id ORDER BY q.id""").fetchall():
+        to = cust_co if cust_co and not inv and gst.get(cust_co) == gst.get(co) else co          # never between a GST and a non-GST firm: the total would change
+        start = first.get(to, 1)
+        end = min([n for n in first.values() if n > start], default=10 ** 12)
+        if to == co and (start == 1 or start <= number < end):
+            continue
+        new = max(start, (con.execute("SELECT MAX(number) FROM quotes WHERE company_id = ? AND number >= ? AND number < ?", (to, start, end)).fetchone()[0] or 0) + 1)
+        while con.execute("SELECT 1 FROM quotes WHERE number = ?", (new,)).fetchone():
+            new += 1
+        con.execute("UPDATE quotes SET company_id = ?, number = ?, old_number = ? WHERE id = ?", (to, new, number, qid))
 
 
 def init_db(path):
@@ -468,6 +486,9 @@ def init_db(path):
         for code, first in (("MR1", 10000), ("MR2", 20000)):
             con.execute("UPDATE companies SET next_quote_number = ? WHERE UPPER(TRIM(code)) = ? AND COALESCE(next_quote_number, 1) = 1", (first, code))
         con.execute("INSERT INTO settings (key, value) VALUES ('quote_series_v1', '1')")
+    if not con.execute("SELECT 1 FROM settings WHERE key = 'quote_series_v2'").fetchone():
+        _renumber_old_quotes(con)
+        con.execute("INSERT INTO settings (key, value) VALUES ('quote_series_v2', '1')")
     if not con.execute("SELECT 1 FROM settings WHERE key = 'salary_rule_v3'").fetchone():
         con.execute("UPDATE settings SET value = '10' WHERE key = 'allowance_absent_limit' AND value = '12'")
         con.execute("INSERT INTO settings (key, value) VALUES ('salary_rule_v3', '1')")

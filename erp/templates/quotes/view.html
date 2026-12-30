@@ -7,6 +7,7 @@
 <div class="grid2">
   <div class="card"><dl class="kv">
     <dt>For</dt><dd><b>{{ quote.party }}</b>{% if quote.void %} <span class="tag void">VOID</span>{% endif %}</dd>
+    <dt>Company</dt><dd>{{ quote.co_name }} · {{ quote.co_code }}</dd>{% if quote.old_number %}<dt>Old number</dt><dd>{{ quote.old_number }}</dd>{% endif %}
     <dt>Date</dt><dd>{{ quote.date|d }}</dd><dt>Valid until</dt><dd>{{ quote.valid_until|d }}</dd>
     {% if quote.subject %}<dt>Subject</dt><dd>{{ quote.subject }}</dd>{% endif %}
     <dt>Status</dt><dd>{{ quote.status }}</dd>

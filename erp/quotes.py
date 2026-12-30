@@ -3,6 +3,7 @@ from datetime import date, timedelta
 
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, send_file, url_for
 
+from .auth import co_filter
 from .companies import companies, default_company_id, get_company, next_quote_number, pdf_settings
 from .db import commit, fmt, mul_rnd, now, pct_rnd, parse_date, q, settings, to_paisa, to_rate, rate_str, today, x
 from .wording import overlay
@@ -41,16 +42,18 @@ def _read_lines(f):
 
 @bp.route("/")
 def index():
-    where, args = " WHERE 1 = 1", []
+    cw, ca = co_filter("q.company_id")
+    where, args = " WHERE 1 = 1" + cw, dict(ca)
     s = request.args.get("q", "").strip()
     st = request.args.get("status", "")
     if s:
-        where += " AND (COALESCE(c.name, q.customer_name) LIKE ? OR CAST(q.number AS TEXT) LIKE ? OR q.subject LIKE ?)"
-        args += [f"%{s}%"] * 3
+        where += " AND (COALESCE(c.name, q.customer_name) LIKE :s OR CAST(q.number AS TEXT) LIKE :s OR CAST(q.old_number AS TEXT) = :n OR q.subject LIKE :s)"
+        args.update(s=f"%{s}%", n=s)
     if st in STATUSES:
-        where += " AND q.status = ?"
-        args.append(st)
-    rows = q(f"""SELECT q.*, COALESCE(c.name, q.customer_name) AS party FROM quotes q LEFT JOIN customers c ON c.id = q.customer_id
+        where += " AND q.status = :st"
+        args["st"] = st
+    rows = q(f"""SELECT q.*, COALESCE(c.name, q.customer_name) AS party, co.code AS co_code, co.color AS co_color FROM quotes q
+                 LEFT JOIN customers c ON c.id = q.customer_id LEFT JOIN companies co ON co.id = q.company_id
                  {where} ORDER BY q.id DESC LIMIT 500""", args)
     return render_template("quotes/index.html", rows=rows, s=s, status=st, statuses=STATUSES, cur=settings().get("currency", "Rs"))
 
@@ -76,7 +79,7 @@ def new(qid=None):
             name = (f.get("customer_name") or "").strip()
             if not c and not name:
                 raise ValueError("Choose a customer, or type the name of the person or company you are quoting.")
-            co_id = f.get("company_id", type=int) or (c["company_id"] if c else None) or default_company_id()
+            co_id = (c["company_id"] if c else None) or f.get("company_id", type=int) or default_company_id()       # a customer is quoted only by its own company
             co = get_company(co_id) or get_company(default_company_id())
             tax_rate = float((f.get("tax_rate") or "0").replace("%", "") or 0) if co["gst_registered"] else 0.0
         except ValueError as e:
@@ -117,8 +120,8 @@ def new(qid=None):
 
 def _get(qid):
     quote = q("""SELECT q.*, COALESCE(c.name, q.customer_name) AS party, COALESCE(c.address, q.customer_address) AS addr,
-                 COALESCE(c.whatsapp, q.customer_phone) AS phone, COALESCE(NULLIF(c.email, ''), q.customer_email) AS email
-                 FROM quotes q LEFT JOIN customers c ON c.id = q.customer_id WHERE q.id = ?""",
+                 COALESCE(c.whatsapp, q.customer_phone) AS phone, COALESCE(NULLIF(c.email, ''), q.customer_email) AS email, co.code AS co_code, co.name AS co_name
+                 FROM quotes q LEFT JOIN customers c ON c.id = q.customer_id LEFT JOIN companies co ON co.id = q.company_id WHERE q.id = ?""",
               (qid,), one=True)
     return quote or abort(404)
 

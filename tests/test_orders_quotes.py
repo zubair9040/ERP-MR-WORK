@@ -4014,3 +4014,55 @@ def test_each_company_has_its_own_quotation_series(app):
             for i, c in codes.items():
                 x("UPDATE companies SET code = ?, next_quote_number = 1 WHERE id = ?", (c, i))
             commit()
+
+
+def test_a_quotation_belongs_to_the_customers_company_and_old_ones_are_renumbered(app):
+    from erp.db import commit, init_db, x
+    admin = _client(app, "admin", "admin12345")
+    with app.app_context():
+        keep = [dict(r) for r in q("SELECT id, number, company_id, old_number FROM quotes")]
+        path = q("PRAGMA database_list", one=True)["file"]
+        a, b = [r["id"] for r in q("SELECT id FROM companies WHERE gst_registered = 1 ORDER BY id LIMIT 2")]
+        cust = x("INSERT INTO customers (name, company_id, active) VALUES ('Series Bank', ?, 1)", (b,))
+        commit()
+    # the customer's own company is taken, whatever company was sent
+    r = admin.post("/quotations/new", data={"_csrf": _tok(admin, "/quotations/new"), "customer_id": cust, "customer_name": "Series Bank", "company_id": a,
+                                            "code": "", "description": "Pens", "unit": "PCS", "qty": "1", "price": "10", "tax_rate": "18"})
+    assert r.status_code == 302
+    with app.app_context():
+        assert q("SELECT company_id FROM quotes ORDER BY id DESC LIMIT 1", one=True)["company_id"] == b
+        x("UPDATE companies SET next_quote_number = 30000 WHERE id = ?", (a,))
+        x("UPDATE companies SET next_quote_number = 40000 WHERE id = ?", (b,))
+        for n, co, cid, name in ((901, a, None, "Old a"), (902, a, cust, ""), (903, b, cust, ""), (904, a, None, "Old b"), (40000, b, cust, "")):
+            x("INSERT INTO quotes (number, date, company_id, customer_id, customer_name, total) VALUES (?, '2026-12-01', ?, ?, ?, 1180)", (n, co, cid, name))
+        x("DELETE FROM settings WHERE key = 'quote_series_v2'")
+        commit()
+    try:
+        init_db(path)
+        with app.app_context():
+            got = {r["old_number"]: (r["number"], r["company_id"], r["total"]) for r in q("SELECT * FROM quotes WHERE old_number BETWEEN 901 AND 904")}
+            na, nb = got[901][0], got[902][0]
+            assert na >= 30000 and got[904] == (na + 1, a, 1180) and got[901][1:] == (a, 1180)
+            assert nb > 40000 and got[902][1:] == (b, 1180) and got[903] == (nb + 1, b, 1180)
+            assert q("SELECT old_number FROM quotes WHERE number = 40000", one=True)["old_number"] is None      # already in the series: not touched
+            nums = [tuple(r) for r in q("SELECT id, number FROM quotes ORDER BY id")]
+        init_db(path)
+        with app.app_context():
+            assert [tuple(r) for r in q("SELECT id, number FROM quotes ORDER BY id")] == nums
+        page = admin.get("/quotations/?q=902").text
+        assert f"<b>{nb}</b>" in page and "(was 902)" in page
+        admin.get(f"/company/{a}")
+        page = admin.get("/quotations/").text
+        assert f"<b>{na}</b>" in page and f"<b>{nb}</b>" not in page
+    finally:
+        admin.get("/company/0")
+        with app.app_context():
+            x("DELETE FROM quote_lines WHERE quote_id NOT IN (%s)" % ",".join(str(k["id"]) for k in keep or [{"id": 0}]))
+            x("DELETE FROM quotes WHERE id NOT IN (%s)" % ",".join(str(k["id"]) for k in keep or [{"id": 0}]))
+            for i, k in enumerate(keep):
+                x("UPDATE quotes SET number = ? WHERE id = ?", (-1 - i, k["id"]))
+            for k in keep:
+                x("UPDATE quotes SET number = ?, company_id = ?, old_number = ? WHERE id = ?", (k["number"], k["company_id"], k["old_number"], k["id"]))
+            x("DELETE FROM customers WHERE id = ?", (cust,))
+            x("UPDATE companies SET next_quote_number = 1")
+            commit()

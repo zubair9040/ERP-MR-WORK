@@ -8,9 +8,9 @@
   <input name="q" value="{{ s }}" placeholder="Search name, number or subject"><button class="btn">Search</button>
 </form>
 <div class="tablewrap"><table>
-<tr><th>#</th><th>Date</th><th>For</th><th>Subject</th><th>Valid until</th><th class="n">Total</th><th>Status</th></tr>
-{% for r in rows %}<tr class="{{ 'voided' if r.void }}"><td><a href="{{ url_for('quotes.view_one', qid=r.id) }}"><b>{{ r.number }}</b></a></td><td>{{ r.date|d }}</td><td>{{ r.party }}</td>
+<tr><th>#</th><th>Company</th><th>Date</th><th>For</th><th>Subject</th><th>Valid until</th><th class="n">Total</th><th>Status</th></tr>
+{% for r in rows %}<tr class="{{ 'voided' if r.void }}"><td><a href="{{ url_for('quotes.view_one', qid=r.id) }}"><b>{{ r.number }}</b></a>{% if r.old_number %} <span class="muted" style="font-size:12px" title="The number this quotation had before">(was {{ r.old_number }})</span>{% endif %}</td><td>{{ r.co_code or '' }}</td><td>{{ r.date|d }}</td><td>{{ r.party }}</td>
   <td>{{ r.subject }}</td><td>{{ r.valid_until|d }}</td><td class="n">{{ r.total|money }}</td><td>{{ 'VOID' if r.void else r.status }}</td></tr>
-{% else %}<tr><td colspan="7" class="muted">No quotations yet.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="8" class="muted">No quotations yet.</td></tr>{% endfor %}
 </table></div></div>
 {% endblock %}

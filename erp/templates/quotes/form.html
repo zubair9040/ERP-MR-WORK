@@ -5,6 +5,7 @@
   {{ csrf_field() }}
   <div class="grid2">
     <div>
+      <label>Company <span class="muted">(only this company's customers are listed below)</span><select name="company_id">{% for co in companies %}<option value="{{ co.id }}" {{ 'selected' if f.get('company_id')|string == co.id|string }}>{{ co.name }} · {{ co.code }}</option>{% endfor %}</select></label>
       <label>Customer (or type a new name for someone not yet a customer)
         <input list="custlist" id="custname" name="customer_name" value="{{ f.get('party') or f.get('customer_name', '') }}" autocomplete="off" required></label>
       <input type="hidden" name="customer_id" id="custid" value="{{ f.get('customer_id') or '' }}">
@@ -13,7 +14,7 @@
       <script>
       (function () {
         const nm = document.getElementById('custname'), idf = document.getElementById('custid'), box = document.getElementById('custadd');
-        const list = () => [...document.querySelectorAll('#custlist option')].map(o => o.value);
+        const every = {{ customers|map(attribute='name')|list|tojson }}, list = () => every.concat([...document.querySelectorAll('#custlist option')].map(o => o.value));
         let waiting = false;
         function check() {
           const v = nm.value.trim();
@@ -36,7 +37,6 @@
       <label>Address<textarea name="customer_address" rows="2">{{ f.get('customer_address', '') }}</textarea></label>
     </div>
     <div>
-      <label>Company<select name="company_id">{% for co in companies %}<option value="{{ co.id }}" {{ 'selected' if f.get('company_id')|string == co.id|string }}>{{ co.name }} · {{ co.code }}</option>{% endfor %}</select></label>
       <label>Date<input type="date" name="date" value="{{ f.get('date', '') }}"></label>
       <label>Valid until<input type="date" name="valid_until" value="{{ f.get('valid_until', '') }}"></label>
       <label>Subject<input name="subject" value="{{ f.get('subject', '') }}" placeholder="e.g. Stationery supply for 2027"></label>
@@ -120,9 +120,17 @@
   const CUST = {{ customers|map(attribute='name')|list|tojson }}, IDS = {{ customers|map(attribute='id')|list|tojson }};
   const COS = {{ customers|map(attribute='company_id')|list|tojson }}, coSel = document.querySelector('[name=company_id]');
   const ADDR = {{ customers|map(attribute='address')|list|tojson }};
-  cn.addEventListener('input', () => { const k = CUST.indexOf(cn.value); ci.value = k >= 0 ? IDS[k] : '';
-    if (k >= 0 && [...coSel.options].some(o => o.value === String(COS[k]))) coSel.value = COS[k];      // the customer's own company, so the quotation gets a number of the right series
-    if (k >= 0) { const a = document.querySelector('[name=customer_address]'); if (!a.value) a.value = ADDR[k] || ''; } wording(); });
+  const inCo = k => !COS[k] || String(COS[k]) === coSel.value;                  // customer k belongs to the chosen company
+  const find = n => { const v = n.trim().toLowerCase(), hit = CUST.map((c, k) => k).filter(k => CUST[k].trim().toLowerCase() === v); return hit.find(inCo) ?? hit[0] ?? -1; };
+  const addr = document.querySelector('[name=customer_address]');
+  function listCustomers() { const dl = document.getElementById('custlist'); dl.innerHTML = ''; CUST.forEach((n, k) => { if (inCo(k)) { const o = document.createElement('option'); o.value = n; dl.appendChild(o); } }); }
+  cn.addEventListener('input', () => { const k = find(cn.value), before = IDS.findIndex(i => String(i) === ci.value); ci.value = k >= 0 ? IDS[k] : '';
+    if (before >= 0 && before !== k && addr.value === (ADDR[before] || '')) addr.value = '';
+    if (k >= 0 && !inCo(k) && [...coSel.options].some(o => o.value === String(COS[k]))) { coSel.value = COS[k]; listCustomers(); }      // a customer of another company: its own company is taken
+    if (k >= 0 && !addr.value) addr.value = ADDR[k] || ''; wording(); });
+  coSel.addEventListener('change', () => { listCustomers(); const k = IDS.findIndex(i => String(i) === ci.value);
+    if (k >= 0 && !inCo(k)) { if (addr.value === (ADDR[k] || '')) addr.value = ''; cn.value = ''; ci.value = ''; wording(); cn.focus(); } });
+  listCustomers();
   function offer(only) {            // only the chosen customer's items are offered (everything for a name that is not a customer yet)
     const keep = only ? new Set(only) : null, dl = document.getElementById('codelist'); dl.innerHTML = '';
     ITEMS.forEach((c, k) => { if (!c || (keep && !keep.has(c.toUpperCase()))) return; const o = document.createElement('option'); o.value = c; o.textContent = (own[c.toUpperCase()] || {}).desc || DATA[k] || NAMES[k]; dl.appendChild(o); });
