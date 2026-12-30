@@ -438,7 +438,7 @@ def customer_api(cid):
         last_discount = {"number": last["number"], "date": nice_date(last["date"]), "percents": pcts}
     mine, show = wording.own(cid), wording.offered(cid)
     descs, units = ({str(k): r[col] for k, r in mine.items() if (r[col] or "").strip()} for col in ("description", "unit"))
-    return jsonify(own_items=sorted(mine if show is None else show), descs=descs, units=units, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
+    return jsonify(own_items=sorted(mine if show is None else show), limit_items=show is not None, descs=descs, units=units, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
                              "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"]), "hide": hidden_fields(co)} if co else None),
                    id=c["id"], name=c["name"], payment_mode="billwise" if c["bill_mode"] == "single" else c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
@@ -831,6 +831,7 @@ def item_form(item_id=None):
             # same code already exists (maybe made for another customer): reuse it and give THIS customer its own price
             dup_co = q("SELECT company_id FROM items WHERE id = ?", (dup["id"],), one=True)["company_id"]
             if dup_co is not None and dup_co != _item_company(f):
+                x("INSERT OR IGNORE INTO item_company_prices (item_id, company_id, price, updated_at) SELECT id, company_id, price, ? FROM items WHERE id = ? AND price > 0", (now(), dup["id"]))       # the firm it came from keeps offering it
                 x("UPDATE items SET company_id = NULL WHERE id = ?", (dup["id"],))
             x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, cost_code, dc_name, description, brand) VALUES (?,?,?,?,?,?,?,?)
                  ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, cost_code = excluded.cost_code, dc_name = excluded.dc_name,

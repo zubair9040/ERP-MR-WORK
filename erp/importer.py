@@ -671,9 +671,12 @@ def do_import(kind, rows, opts):
             stats["added"] += 1
     elif kind == "items":
         co_id, cu_id = opts.get("company_id"), opts.get("price_customer")
+        from .companies import get_company, price_mode
+        one_list = bool(co_id) and not cu_id and price_mode(get_company(co_id)) != "customer"       # a firm with one price for everybody: the price of its own items is the item's own price
         twice = []
         for r in rows:
-            existing = q("SELECT id FROM items WHERE code = ?", (r["code"],), one=True)
+            existing = q("SELECT id, company_id FROM items WHERE code = ?", (r["code"],), one=True)
+            own_item = one_list and (not existing or existing["company_id"] == co_id)
             if r.get("twice"):
                 twice.append(f"{r['code']}" + (f" / {r['customer']}" if r.get("customer") else "") + f" (also {', '.join(r['twice'])})")
             if r.get("customer") or (cu_id and r["kind"] in ("item", "service")):      # a row with a customer name (or a list loaded for one customer) = THIS customer's own wording and price; nothing shared is touched
@@ -727,7 +730,7 @@ def do_import(kind, rows, opts):
                     _fill_item(existing["id"], r, bool(opts.get("update")))
             else:
                 item_id = x("""INSERT INTO items (code, name, description, unit, price, kind, percent, grp, category, brand, hbl_code) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                            (r["code"], r["name"], r.get("description") or "", r["unit"], 0 if (cu_id or co_id) else r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
+                            (r["code"], r["name"], r.get("description") or "", r["unit"], 0 if (cu_id or co_id) and not own_item else r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
                              r.get("brand") or "", r.get("cost_code") or ""))
                 x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (co_id or None, r.get("dc_name") or "", item_id))      # an item imported for one company stays in that company
                 stats["added"] += 1
@@ -735,7 +738,14 @@ def do_import(kind, rows, opts):
                 if item_id and pr:
                     x("""INSERT INTO item_company_prices (item_id, company_id, price, updated_at) VALUES (?,?,?,?)
                          ON CONFLICT(item_id, company_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (item_id, cid_, pr, now()))
-            if item_id and r["kind"] == "item" and r["price"]:
+            if own_item and existing and r["kind"] == "item":           # the firm's own list loaded again: the new rates are taken, the names only with 'update'
+                if r["price"] or r.get("price_set"):
+                    x("UPDATE items SET price = ? WHERE id = ?", (r["price"], item_id))
+                if opts.get("update"):
+                    x("UPDATE items SET name = ?, unit = ? WHERE id = ?", (r["name"], r["unit"], item_id))
+                x("DELETE FROM item_company_prices WHERE item_id = ? AND company_id = ?", (item_id, co_id))
+                stats["updated"] += 1
+            elif item_id and r["kind"] == "item" and r["price"] and not own_item:
                 if co_id:
                     x("""INSERT INTO item_company_prices (item_id, company_id, price, updated_at) VALUES (?,?,?,?)
                          ON CONFLICT(item_id, company_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (item_id, co_id, r["price"], now()))
@@ -1077,7 +1087,11 @@ def index():
                                total=total, opts=opts, unpaid_ids=({r["number"] for r in rows} if kind == "bipl_bills" else _unpaid_set(opts.get("unpaid"))) if kind in ("old_bills", "bipl_bills") else set(), rows_all=rows, taken=_taken_numbers(kind, rows, opts))
     counts = {k: q(f"SELECT COUNT(*) AS n FROM {t}", one=True)["n"] for k, t in
               (("customers", "customers"), ("items", "items"), ("invoices", "invoices"))}
-    return render_template("import.html", kinds=KINDS_, preview=None, counts=counts, pre=request.args.get("kind", ""), comps=q("SELECT id, name FROM companies WHERE active = 1 ORDER BY sort, id"),
+    from .auth import current_company
+    from .companies import get_company, price_mode
+    here = current_company()
+    list_co = here if here and price_mode(get_company(here)) != "customer" else None          # working in a firm with its own price list: its list is chosen already
+    return render_template("import.html", kinds=KINDS_, preview=None, counts=counts, pre=request.args.get("kind", ""), list_co=list_co, comps=q("SELECT id, name, code FROM companies WHERE active = 1 ORDER BY sort, id"),
                            custs=q("SELECT id, name FROM customers WHERE active = 1 ORDER BY name COLLATE NOCASE"))
 
 

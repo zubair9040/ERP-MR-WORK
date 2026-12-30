@@ -4066,3 +4066,66 @@ def test_a_quotation_belongs_to_the_customers_company_and_old_ones_are_renumbere
             x("DELETE FROM customers WHERE id = ?", (cust,))
             x("UPDATE companies SET next_quote_number = 1")
             commit()
+
+
+def test_a_firm_with_one_price_list_keeps_its_items_apart_from_the_banks(app):
+    """Three Flowers: its own list is loaded for the company; its invoices offer only that list, a bank never sees it, and quotations and orders take its rates."""
+    from erp import importer, poread
+    from erp.db import commit, x
+    admin = _client(app, "admin", "admin12345")
+    head = ["Item code", "Item", "Unit", "Rates GST exclusive"]
+    with _Own(app, "TFSEP") as o:
+        with app.app_context():
+            tf = x("INSERT INTO companies (name, code, active, gst_registered, price_mode, sort) VALUES ('TFSEP Flowers', 'TFSEP', 1, 0, '', 99)")
+            shop = x("INSERT INTO customers (name, code, company_id, terms_days, created_at) VALUES ('TFSEP Shop', 'TFSEPS', ?, 30, '')", (tf,))
+            x("INSERT INTO customer_prices (customer_id, item_id, price) VALUES (?, ?, 500)", (o.c[0], o.it))        # a bank's item, with a normal price too
+            commit()
+        try:
+            assert admin.get(f"/api/customer/{shop}").get_json()["limit_items"] is False           # no list of its own yet: everything, as before
+            with app.app_context():
+                bank = tuple(q("SELECT * FROM items WHERE id = ?", (o.it,), one=True))
+                rows = importer.parse_items([head, ["TFSEP (TF)", "Flowers pen", "Pcs", 50], ["TFSEP / NEW", "Flowers clip", "Box", 29.66], ["TFSEP / ZERO", "Flowers chalk", "Pkt", 0]])
+                assert importer.do_import("items", rows, {"company_id": tf})["added"] == 3
+                commit()
+                own = {r["code"]: r for r in q("SELECT * FROM items WHERE company_id = ?", (tf,))}
+                assert {k: r["price"] for k, r in own.items()} == {"TFSEP (TF)": 5000, "TFSEP / NEW": 2966, "TFSEP / ZERO": 0}
+                assert tuple(q("SELECT * FROM items WHERE id = ?", (o.it,), one=True)) == bank
+                ids = {r["id"] for r in own.values()}
+                assert poread.match_items({"Flowers pen"}, o.co, o.c[2]) == {}                     # a bank's PO never picks an item of this firm
+                assert poread.match_items({"Flowers pen"}, tf, shop)["Flowers pen"][0]["code"] == "TFSEP (TF)"
+                assert not poread.match_items({"Shared name"}, tf, shop)
+            s, a, c = (admin.get(f"/api/customer/{k}").get_json() for k in (shop, o.c[0], o.c[2]))
+            assert s["limit_items"] and ids <= set(s["own_items"]) and o.it not in s["own_items"]
+            assert a["own_items"] == [o.it] and not ids & set(c["own_items"])                         # nor a new bank customer without items
+            w = admin.get(f"/api/wording/{shop}").get_json()["only"]
+            assert "TFSEP (TF)" in w and "TFSEP" not in w
+            page = admin.get(f"/items?view=general&company={tf}&q=TFSEP").text
+            assert "Flowers clip" in page and "29.66" in page
+            admin.get(f"/company/{tf}")
+            assert f'<option value="{tf}" selected>TFSEP Flowers (TFSEP)' in admin.get("/import/?kind=items").text            # the import page has this firm chosen already
+            admin.get(f"/company/{o.co}")
+            assert "selected>TFSEP" not in admin.get("/import/?kind=items").text
+            admin.get("/company/0")
+            t = _tok(admin, "/items")
+            admin.post("/quotations/new", data={"_csrf": t, "company_id": tf, "customer_id": shop, "customer_name": "TFSEP Shop", "code": "TFSEP / NEW", "description": "", "unit": "", "qty": "2", "price": ""})
+            admin.post("/orders/new", data={"_csrf": t, "customer_id": shop, "code": "TFSEP (TF)", "qty": "2", "price": "", "ctn_qty": ""})
+            with app.app_context():
+                assert q("SELECT l.rate FROM quote_lines l JOIN quotes k ON k.id = l.quote_id WHERE k.customer_id = ?", (shop,), one=True)["rate"] == 2966
+                assert q("SELECT l.rate FROM order_lines l JOIN orders k ON k.id = l.order_id WHERE k.customer_id = ?", (shop,), one=True)["rate"] == 5000
+                # the same list again with a new rate: the rate is changed, no second item, the name only with 'update'
+                again = importer.parse_items([head, ["TFSEP (TF)", "Other name", "Pcs", 55]])
+                st = importer.do_import("items", again, {"company_id": tf})
+                r = q("SELECT name, price FROM items WHERE code = 'TFSEP (TF)'", one=True)
+                assert (st["added"], st["updated"], r["name"], r["price"]) == (0, 1, "Flowers pen", 5500)
+                importer.do_import("items", again, {"company_id": tf, "update": True})
+                assert q("SELECT name FROM items WHERE code = 'TFSEP (TF)'", one=True)["name"] == "Other name"
+                commit()
+        finally:
+            with app.app_context():
+                for t_, k_, src in (("order_lines", "order_id", "orders"), ("quote_lines", "quote_id", "quotes")):
+                    x(f"DELETE FROM {t_} WHERE {k_} IN (SELECT id FROM {src} WHERE customer_id = ?)", (shop,))
+                    x(f"DELETE FROM {src} WHERE customer_id = ?", (shop,))
+                x("DELETE FROM items WHERE company_id = ?", (tf,))
+                x("DELETE FROM customers WHERE id = ?", (shop,))
+                x("DELETE FROM companies WHERE id = ?", (tf,))
+                commit()

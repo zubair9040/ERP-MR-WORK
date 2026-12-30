@@ -15,7 +15,7 @@
       <label style="flex-direction:row;gap:8px;align-items:center;font-weight:400"><input type="checkbox" name="any_company" value="1" style="width:auto"> Import here even if the file says it is for another company</label>
       <div id="priceopts" style="display:none;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:6px 0">
         <b>Items only: whose prices are these?</b>
-        <label>Put the prices in this company's price list<select name="company_id"><option value="">— no: they are the normal (catalogue) prices —</option>{% for c_ in comps %}<option value="{{ c_.id }}">{{ c_.name }}</option>{% endfor %}</select></label>
+        <label>Put the prices in this company's price list<select name="company_id"><option value="">— no: they are the normal (catalogue) prices —</option>{% for c_ in comps %}<option value="{{ c_.id }}" {{ 'selected' if c_.id == list_co }}>{{ c_.name }}{% if c_.code %} ({{ c_.code }}){% endif %}</option>{% endfor %}</select></label>
         <label>…and also in this one customer's own price list<select name="price_customer"><option value="">— no customer —</option>{% for c_ in custs %}<option value="{{ c_.id }}">{{ c_.name }}</option>{% endfor %}</select></label>
         <p class="muted" style="margin:4px 0 0;font-size:12.5px">When you choose a company or a customer, the normal price of items already in the system is not changed.</p></div>
       <div id="billopts" style="display:none;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:6px 0">

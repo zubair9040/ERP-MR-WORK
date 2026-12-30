@@ -74,6 +74,8 @@
         NAMES = {{ items|map(attribute='name')|list|tojson }}, UNITS = {{ items|map(attribute='unit')|list|tojson }}, PRICES = {{ items|map(attribute='price')|list|tojson }};
   const LINES = {{ lines|tojson }};
   let own = {};            // how the chosen customer calls the items
+  let offered = null;      // the item codes of this customer (null = all)
+  const twin = v => { const c = v.trim().toUpperCase(); if (!offered || offered.has(c)) return v; const t = [...offered].filter(k => k.startsWith(c + ' (')); return c && t.length === 1 ? t[0] : v; };      // another firm's code: "CORR (TF)" is it in this firm
   const body = document.querySelector('#qgrid tbody'), taxIn = document.getElementById('qtax');
   const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const num = v => { const n = parseFloat(String(v || '').replace(/,/g, '')); return isNaN(n) ? 0 : n; };
@@ -98,7 +100,7 @@
       '<td><input name="description" value="' + esc(l.description) + '"></td><td class="c-price"><input name="price" class="r" value="' + esc(l.price) + '"></td>' +
       '<td class="amt"></td><td class="c-x"><button type="button" class="del" title="Remove this line">✕</button></td>';
     const code = r.querySelector('[name=code]');
-    code.addEventListener('change', () => { const k = ITEMS.findIndex(c => c && c.toUpperCase() === code.value.trim().toUpperCase()); if (k < 0) return;
+    code.addEventListener('change', () => { code.value = twin(code.value); const k = ITEMS.findIndex(c => c && c.toUpperCase() === code.value.trim().toUpperCase()); if (k < 0) return;
       r.querySelector('[name=description]').value = (own[ITEMS[k].toUpperCase()] || {}).desc || DATA[k] || NAMES[k]; r.querySelector('[name=unit]').value = (own[ITEMS[k].toUpperCase()] || {}).unit || UNITS[k] || ''; r.querySelector('[name=price]').value = ((own[ITEMS[k].toUpperCase()] || {}).price ?? PRICES[k] / 100).toFixed(4).replace(/0{1,2}$/, '');
       if (!r.querySelector('[name=qty]').value) r.querySelector('[name=qty]').value = 1; totals(); });
     r.querySelector('.del').onclick = () => { r.remove(); if (!body.rows.length) add(); totals(); };
@@ -132,7 +134,7 @@
     if (k >= 0 && !inCo(k)) { if (addr.value === (ADDR[k] || '')) addr.value = ''; cn.value = ''; ci.value = ''; wording(); cn.focus(); } });
   listCustomers();
   function offer(only) {            // only the chosen customer's items are offered (everything for a name that is not a customer yet)
-    const keep = only ? new Set(only) : null, dl = document.getElementById('codelist'); dl.innerHTML = '';
+    const keep = offered = only ? new Set(only) : null, dl = document.getElementById('codelist'); dl.innerHTML = '';
     ITEMS.forEach((c, k) => { if (!c || (keep && !keep.has(c.toUpperCase()))) return; const o = document.createElement('option'); o.value = c; o.textContent = (own[c.toUpperCase()] || {}).desc || DATA[k] || NAMES[k]; dl.appendChild(o); });
   }
   function wording() { own = {}; if (!ci.value) return offer(null); fetch('/api/wording/' + ci.value).then(r => r.ok ? r.json() : {}).then(w => { own = w.items || {}; offer(w.only); }).catch(() => {}); }

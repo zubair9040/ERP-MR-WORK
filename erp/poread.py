@@ -436,6 +436,11 @@ def match_items(descs, company_id, customer_id=None):
     mine = _mine(customer_id)
     if mine:                         # this customer has its own item list: only those items are used (another customer's / company's items never show)
         items = [it for it in items if it["id"] in mine]
+    else:
+        from .companies import price_mode
+        lists = {c["id"] for c in q("SELECT * FROM companies") if price_mode(c) != "customer"}                    # firms with one price list of their own: their items stay with them
+        show = offered(customer_id) if company_id in lists else None
+        items = [it for it in items if (it["id"] in show if show is not None else it["company_id"] == company_id or it["company_id"] not in lists)]
     ranked = sorted(items, key=lambda it: (0 if it["id"] in mine else 1, 0 if it["active"] else 1, 0 if (it["company_id"] is None or it["company_id"] == company_id) else 1))
     by = {}
     for it in ranked:

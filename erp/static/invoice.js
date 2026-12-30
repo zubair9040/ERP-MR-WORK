@@ -55,8 +55,12 @@
   const priceOf = it => it.kind !== 'item' ? it.price : (it.id in custPrices ? custPrices[it.id] : (compPrices[it.id] || it.price));
   function findItem(v) {
     let it = byCode[v];
-    if (it || !v) return it;
     const mine = x => !ownItems || x.kind !== 'item' || ownItems.has(x.id);
+    if (it && !mine(it)) {      // the code is another firm's item: "CORR (TF)" is the same code in this firm
+      const twin = items.filter(x => mine(x) && norm(x.code).startsWith(v + ' ('));
+      if (twin.length === 1) return twin[0];
+    }
+    if (it || !v) return it;
     let hits = items.filter(x => norm(x.name) === v || norm(x.desc) === v || norm(custDescs[x.id] || '') === v);                                   // the name was typed instead of the code
     if (hits.some(mine)) hits = hits.filter(mine);
     if (hits.length === 1) return hits[0];
@@ -254,7 +258,7 @@
   function loadCustomer() {
     if (!cust.value) return;
     fetch('/api/customer/' + cust.value + (inv.id ? '?exclude_invoice=' + inv.id : '')).then(r => r.json()).then(c => {
-      ownItems = (c.price_mode === 'customer' && c.own_items) ? new Set(c.own_items) : null; custDescs = c.descs || {}; custUnits = c.units || {}; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
+      ownItems = (c.limit_items && c.own_items) ? new Set(c.own_items) : null; custDescs = c.descs || {}; custUnits = c.units || {}; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
       setText('s_name', c.name);
       showLastDiscount(c.last_discount);
       setText('s_bal', fmt(num(c.balance)));

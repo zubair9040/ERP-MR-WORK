@@ -41,6 +41,8 @@
   const ITEMS = {{ items_json|tojson }}, EXISTING = {{ existing|tojson }}, CAN_PRICE = {{ 'true' if can_price else 'false' }};
   const byCode = Object.fromEntries(ITEMS.map(i => [i.code.toUpperCase(), i]));
   let own = {};            // how the chosen customer calls the items
+  let offered = null;      // the item codes of this customer (null = all)
+  const twin = c => { if (!offered || !byCode[c] || offered.has(c)) return c; const t = [...offered].filter(k => k.startsWith(c + ' (')); return t.length === 1 ? t[0] : c; };      // another firm's code: "CORR (TF)" is it in this firm
   const body = document.querySelector('#grid tbody');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const fmt = n => n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -58,7 +60,7 @@
       `<td class="amt"></td><td><button type="button" class="del" title="Delete line" tabindex="-1">✕</button></td>`;
     const code = tr.querySelector('[name=code]');
     function fill(keepPrice) {
-      code.value = code.value.trim().toUpperCase(); const it = byCode[code.value];
+      code.value = twin(code.value.trim().toUpperCase()); const it = byCode[code.value];
       tr.querySelector('[name=description]').value = it ? ((own[code.value] || {}).desc || it.desc) : ''; tr.querySelector('[name=unit]').value = it ? ((own[code.value] || {}).unit || it.unit) : '';
       if (it && !keepPrice) tr.querySelector('[name=price]').value = ((own[code.value] || {}).price ?? it.price).toFixed(4).replace(/0{1,2}$/, '');
       recalc();
@@ -80,7 +82,7 @@
   function wording(changed) {
     if (!cust.value) return;
     fetch('/api/wording/' + cust.value).then(r => r.ok ? r.json() : {}).then(w => { own = w.items || {};
-      const only = w.only ? new Set(w.only) : null;        // only this customer's items are offered
+      const only = offered = w.only ? new Set(w.only) : null;        // only this customer's items are offered
       document.getElementById('itemcodes').innerHTML = ITEMS.filter(i => !only || only.has(i.code.toUpperCase())).map(i => `<option value="${esc(i.code)}">${esc((own[i.code.toUpperCase()] || {}).desc || i.desc)}</option>`).join('');
       body.querySelectorAll('tr').forEach(tr => { const c = tr.querySelector('[name=code]').value.trim().toUpperCase(), it = byCode[c]; if (!it) return;
         tr.querySelector('[name=description]').value = (own[c] || {}).desc || it.desc; tr.querySelector('[name=unit]').value = (own[c] || {}).unit || it.unit;

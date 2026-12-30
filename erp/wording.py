@@ -87,12 +87,20 @@ def own_prices(customer_id):
 
 
 def offered(customer_id):
-    """The item ids to offer for this customer: its own items; when it has none yet, the items no customer has. None = every item (a catalogue firm)."""
+    """The item ids to offer for this customer: its own items; when it has none yet, the items no customer has (never those of another firm).
+    A firm with one price list offers its own items, plus the shared ones that have a price of this firm. None = every item (such a firm with no items of its own yet)."""
+    from .companies import customer_company
     from .db import q
-    if not _per_customer(customer_id):
+    if not customer_id:
         return None
+    co = customer_company(customer_id)
+    if not _per_customer(customer_id):
+        if not q("SELECT 1 FROM items WHERE company_id = ? AND kind = 'item' LIMIT 1", (co,)):
+            return None
+        return {r["id"] for r in q("""SELECT id FROM items WHERE company_id = ? OR (company_id IS NULL AND kind != 'item')
+                                      OR id IN (SELECT item_id FROM item_company_prices WHERE company_id = ? AND price > 0)""", (co, co))}
     return ({r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ?", (customer_id,))}
-            or {r["id"] for r in q("SELECT id FROM items WHERE id NOT IN (SELECT item_id FROM customer_prices)")})
+            or {r["id"] for r in q("SELECT id FROM items WHERE (company_id IS NULL OR company_id = ?) AND id NOT IN (SELECT item_id FROM customer_prices)", (co,))})
 
 
 def overlay(items, customer_id, with_price=False):
