@@ -198,3 +198,19 @@ def test_one_item_code_can_come_in_more_than_one_carton_size(app, tf):
     book = openpyxl.load_workbook(io.BytesIO(c.get("/warehouse/?q=WHTTRAY&export=xlsx").data)).active
     assert "21 × 6 + 5 × 48" in str([r for r in book.iter_rows(values_only=True)])
     assert c.get("/warehouse/?q=WHTTRAY&export=pdf").status_code == 200
+
+
+def test_warehouse_prints_never_show_an_amount(app, tf):
+    from pypdf import PdfReader
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        w = q("SELECT id FROM warehouses WHERE active = 1 ORDER BY id LIMIT 1", one=True)["id"]
+    for kind in ("GRN", "DC"):
+        r = c.post(f"/warehouse/new/{kind}", data={"_csrf": _tok(c, f"/warehouse/new/{kind}"), "warehouse_id": w, "date": "2026-12-31", "code": ["WHTTRAY"], "ctn": ["2"], "ppc": ["6"],
+                                                    "loose": [""], "cost": ["77.25" if kind == "GRN" else ""], "note": [""]})
+        assert r.status_code == 302
+        assert "Print with values" not in c.get(r.location).get_data(as_text=True)
+        for extra in ("", "?cost=1"):
+            t = " ".join(p.extract_text() for p in PdfReader(io.BytesIO(c.get(r.location.rstrip("/") + ".pdf" + extra).data)).pages)
+            assert "12" in t and "TOTAL" in t.upper()
+            assert not any(v in t for v in ("77.25", "927.00", "COST", "VALUE", "Rs", "sale value"))

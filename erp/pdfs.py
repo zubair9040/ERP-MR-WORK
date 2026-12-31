@@ -583,8 +583,8 @@ def quotation(path, s, quote, lines):
     return path
 
 
-def wh_document(path, s, doc, lines, T, number, show_cost=False, values=None):
-    """Printable warehouse document: goods receipt, delivery challan, transfer, adjustment, stock count."""
+def wh_document(path, s, doc, lines, T, number):
+    """Printable warehouse document: goods receipt, goods issue, transfer, adjustment, stock count. Quantities only: no price, cost or value."""
     dtype = doc["type"]
     info = [["Doc no.", number], ["Date", nice_date(doc["date"])]]
     if doc["ref"]:
@@ -608,8 +608,7 @@ def wh_document(path, s, doc, lines, T, number, show_cost=False, values=None):
                          (f"+{l['qty']:.12g}" if l["qty"] > 0 else qfmt(l["qty"]))])
         widths, right = [10 * mm, 28 * mm, 70 * mm, 16 * mm, 18 * mm, 18 * mm, 20 * mm], [4, 5, 6]
     else:
-        cost = show_cost and dtype in ("GRN", "OPN")
-        rows = [["#", "ITEM CODE", "DESCRIPTION", "CTN", "IN 1 CTN", "LOOSE", "TOTAL"] + (["COST FOR 1", "VALUE"] if cost else [])]
+        rows = [["#", "ITEM CODE", "DESCRIPTION", "CTN", "IN 1 CTN", "LOOSE", "TOTAL"]]
         for n, l in enumerate(lines, 1):
             q_ = (f"+{l['qty']:.12g}" if dtype == "ADJ" and l["qty"] > 0 else qfmt(l["qty"]))
             ks = l.keys()
@@ -621,31 +620,18 @@ def wh_document(path, s, doc, lines, T, number, show_cost=False, values=None):
                 ppc_ = l["ppc"]
             row = [n, P(l["code"]), P((l["description"] or l["name"]) + (f"  ({l['note']})" if l["note"] else "")),
                    qfmt(ctn_) if ctn_ else "", qfmt(ppc_) if ctn_ else "", qfmt(loose_) if loose_ else "", f"{q_} {l['unit'] or ''}".strip()]
-            if cost:
-                row += [fmt(l["unit_cost"]), fmt(int(round(l["qty"] * l["unit_cost"])))]
             rows.append(row)
         total_q = sum(abs(l["qty"]) for l in lines)
         total_c = sum(abs(l["ctn"] or 0) for l in lines if "ctn" in l.keys())
         tot = ["", "", "Total", f"{total_c:.12g}" if total_c else "", "", "", f"{total_q:.12g}"]
-        if cost:
-            tot += ["", fmt(sum(int(round(l["qty"] * l["unit_cost"])) for l in lines))]
         rows.append(tot)
-        widths = ([10 * mm, 28 * mm, 68 * mm, 16 * mm, 18 * mm, 18 * mm, 22 * mm] if not cost else
-                  [8 * mm, 22 * mm, 46 * mm, 13 * mm, 16 * mm, 14 * mm, 19 * mm, 19 * mm, 23 * mm])
-        right = [3, 4, 5, 6, 7, 8] if cost else [3, 4, 5, 6]
+        widths = [10 * mm, 28 * mm, 68 * mm, 16 * mm, 18 * mm, 18 * mm, 22 * mm]
+        right = [3, 4, 5, 6]
         if dtype == "DC":  # issue notes don't show item codes
             rows = [r[:1] + r[2:] for r in rows]
             widths = [10 * mm, 96 * mm, 18 * mm, 18 * mm, 18 * mm, 20 * mm]
             right = [2, 3, 4, 5]
     story.append(_mgrid(s, rows, widths, right, 0 if dtype == "CNT" else 1))
-    if values and dtype != "CNT" and lines:
-        cost_v, sale_v = values
-        cur = s.get("currency", "Rs")
-        boxes = [_card([MP("Total cost value", size=6.5, color=GREY), MP(f"{cur} {fmt(int(round(cost_v)))}", size=10, bold=True)], 86 * mm, pad=6),
-                 _card([MP("Total sale value", size=6.5, color=GREY), MP(f"{cur} {fmt(int(round(sale_v)))}", size=10, bold=True)], 86 * mm, pad=6)]
-        bt = Table([boxes], colWidths=[90 * mm, 90 * mm])
-        bt.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
-        story += [Spacer(1, 4 * mm), bt]
     if doc["notes"]:
         story += [Spacer(1, 4 * mm), P(doc["notes"], SMALL)]
     sig = {"GRN": ["Received by (store)", "Delivered by (supplier)", "Checked by"],

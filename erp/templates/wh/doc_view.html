@@ -2,7 +2,6 @@
 {% block title %}{{ doc_no }}{% endblock %}
 {% block actions %}
   <a class="btn grey" target="_blank" href="{{ url_for('wh.doc_pdf', did=doc.id) }}">{{ icon('print', 16) }} Print</a>
-  {% if show_cost and doc.type != 'CNT' %}<a class="btn grey" target="_blank" href="{{ url_for('wh.doc_pdf', did=doc.id, cost=1) }}">{{ icon('pdf', 16) }} Print with values</a>{% endif %}
   {% if not doc.void %}<a class="btn grey" href="{{ url_for('wh.doc_edit', did=doc.id) }}">Edit</a>{% endif %}
 {% endblock %}
 {% block content %}

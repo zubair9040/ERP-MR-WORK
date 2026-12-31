@@ -412,14 +412,13 @@ def doc_view(did):
 @bp.route("/doc/<int:did>.pdf")
 @roles(*WORK)
 def doc_pdf(did):
+    """The print of a warehouse document: items and quantities only, never a price, cost or value."""
     from .notify import _pdf_path
     from .pdfs import wh_document
     doc, lines = _get_doc(did)
     name = st.doc_no(doc["type"], doc["number"])
     from .companies import pdf_settings
-    show = sees_cost() and request.args.get("cost") == "1"
-    path = wh_document(_pdf_path(f"{name}.pdf"), pdf_settings(), doc, lines, st.DOC_TYPES[doc["type"]], name,
-                       show_cost=show, values=_doc_values(doc, lines) if show else None)
+    path = wh_document(_pdf_path(f"{name}.pdf"), pdf_settings(), doc, lines, st.DOC_TYPES[doc["type"]], name)
     return send_file(path, mimetype="application/pdf")
 
 
