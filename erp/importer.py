@@ -187,6 +187,22 @@ def parse_customers(rows):
     return out
 
 
+def _more_codes(cells, row):
+    """The warehouse columns of an item list: 'Retail code', 'Stock software code' and 'In 1 carton'. Only the columns that are in the file come back."""
+    def txt(v):
+        return " ".join((str(int(v)) if isinstance(v, float) and v == int(v) else str(v or "")).split()).upper()
+    out = {}
+    for key, names in (("retail_code", ("retail code",)), ("stock_code", ("stock software code", "stock code"))):
+        k = col(cells, *names)
+        if k is not None:
+            out[key] = txt(cell(row, k))
+    k = col(cells, "in 1 carton", "pcs per carton", "pieces per carton")
+    if k is not None:
+        v = cell(row, k)
+        out["pcs_per_ctn"] = float(v) if isinstance(v, (int, float)) and v > 0 else 0
+    return out
+
+
 def parse_items_excl(rows):
     """A price list with a column 'Rates GST exclusive' (the sample file, an export of the Items page, or a bank's working sheet).
     The price is the GST-exclusive rate, because the 18% is added on the bill. Every other column is optional: Description (printed on invoices),
@@ -257,6 +273,7 @@ def parse_items_excl(rows):
             item["dc_name"] = " ".join(str(cell(row, c_dc) or "").split())
         if c_unit is not None:
             item["unit"] = str(cell(row, c_unit) or "").strip()
+        item.update(_more_codes(cells, row))
         item["price_set"] = isinstance(v, (int, float))          # a typed 0 means "no price"; an empty cell leaves the saved price as it is
         for cid_, k in comp_cols.items():
             pv = cell(row, k)
@@ -299,7 +316,7 @@ def parse_items(rows):
                     "description": str(cell(row, col(cells, "description", "sales description")) or ""),
                     "brand": str(cell(row, col(cells, "brand", "brand name")) or "").strip() or None,
                     "unit": unit,
-                    "price": 0 if kind in ("subtotal", "discount") else money(price_raw)})
+                    "price": 0 if kind in ("subtotal", "discount") else money(price_raw), **_more_codes(cells, row)})
     return out
 
 
@@ -629,6 +646,13 @@ def _customer_id(name, create=True):
     return x("INSERT INTO customers (name, company_id, created_at) VALUES (?, ?, ?)", (name, default_company_id(), now())), True
 
 
+def _fill_codes(item_id, r, force):
+    """Retail code, stock software code and the quantity in a carton: an empty cell never clears what is there."""
+    for k in ("retail_code", "stock_code", "pcs_per_ctn"):
+        if r.get(k):
+            x(f"UPDATE items SET {k} = ? WHERE id = ?" + ("" if force else f" AND COALESCE({k}, '') IN ('', 0)"), (r[k], item_id))
+
+
 def _fill_item(item_id, r, force, shared=True):
     """An item that already exists gets the texts of the file: the DC name always (it is only a print text), the others when empty or when 'update' is ticked."""
     x("UPDATE items SET active = 1 WHERE id = ? AND active = 0", (item_id,))           # an item that is in the file is in use again (deleting a used item only made it inactive)
@@ -639,6 +663,7 @@ def _fill_item(item_id, r, force, shared=True):
             continue
         if r.get(key):
             x(f"UPDATE items SET {col_} = ? WHERE id = ?" + ("" if force else f" AND COALESCE({col_}, '') = ''"), (r[key], item_id))
+    _fill_codes(item_id, r, force)
 
 
 def do_import(kind, rows, opts):
@@ -723,6 +748,7 @@ def do_import(kind, rows, opts):
                             sets.append(f"{col_} = ?")
                             vals.append(r[key])
                     x(f"UPDATE items SET {', '.join(sets)} WHERE id = ?", vals + [existing["id"]])
+                    _fill_codes(existing["id"], r, True)
                     stats["updated"] += 1
                 elif not (co_id or cu_id):
                     stats["skipped"] += 1
@@ -733,6 +759,7 @@ def do_import(kind, rows, opts):
                             (r["code"], r["name"], r.get("description") or "", r["unit"], 0 if (cu_id or co_id) and not own_item else r["price"], r["kind"], r["percent"], r.get("grp") or "", r.get("category") or "",
                              r.get("brand") or "", r.get("cost_code") or ""))
                 x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (co_id or None, r.get("dc_name") or "", item_id))      # an item imported for one company stays in that company
+                _fill_codes(item_id, r, True)
                 stats["added"] += 1
             for cid_, pr in (r.get("company_prices") or {}).items():          # a 'Price - company' column of the file
                 if item_id and pr:

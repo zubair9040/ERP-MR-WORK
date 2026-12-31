@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Load opening stock{% endblock %}
+{% block content %}
+{% if not data %}
+<div class="grid2">
+  <div class="card">
+    <h3>Load opening stock from Excel</h3>
+    <p class="muted">For the first time you enter the goods. One file can hold all warehouses. It is checked first; nothing is saved until you press Load.</p>
+    <form method="post" enctype="multipart/form-data">{{ csrf_field() }}
+      <label>Excel file<input type="file" name="file" accept=".xlsx,.xlsm" required></label>
+      <label>Stock date<input type="date" name="date" value="{{ today }}" required></label>
+      <label>Warehouse, for rows where it is not written<select name="warehouse_id"><option value="">— it is written in the file —</option>{% for w in whs %}<option value="{{ w.id }}">{{ w.name }}</option>{% endfor %}</select></label>
+      <button class="btn">Check the file</button> <a href="{{ url_for('wh.home') }}">Cancel</a>
+    </form>
+  </div>
+  <div class="card">
+    <h3>Empty sheet to fill</h3>
+    <p class="muted">It has all {{ n_items }} items{% if firms %} of {{ firms }}{% endif %}. Fill the Excel and load it here, or print the PDF and write by hand.</p>
+    <a class="btn light" href="{{ url_for('wh.stock_sheet', ext='xlsx') }}">{{ icon('excel', 16) }} Excel sheet</a>
+    <a class="btn light" target="_blank" href="{{ url_for('wh.stock_sheet', ext='pdf') }}">{{ icon('pdf', 16) }} PDF sheet</a>
+  </div>
+</div>
+{% else %}
+<div class="card">
+  <h3>Check before loading</h3>
+  <p class="muted">{{ data.name }} · stock date {{ data.date|d }}. Nothing is saved yet.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Warehouse</th><th class="n">Lines</th><th class="n">Cartons</th><th class="n">Loose</th>{% if show_cost %}<th class="n">Sale value</th>{% endif %}<th></th></tr>
+    {% for r in groups %}<tr><td><b>{{ r.name }}</b></td><td class="n">{{ r.lines|length }}</td><td class="n">{{ '{:,.10g}'.format(r.ctn) }}</td><td class="n">{{ '{:,.10g}'.format(r.loose) if r.loose }}</td>
+      {% if show_cost %}<td class="n">{{ r.value|money }}</td>{% endif %}
+      <td>{% if not r.id %}<span class="tag open">new warehouse will be made</span>{% endif %}{% for o in r.old %} <a class="tag over" target="_blank" href="{{ url_for('wh.doc_view', did=o.id) }}">already has {{ doc_no('OPN', o.number) }}</a>{% endfor %}</td></tr>{% endfor %}
+    <tr class="total"><td>Total</td><td class="n">{{ data.lines|length }}</td><td class="n">{{ '{:,.10g}'.format(groups|sum(attribute='ctn')) }}</td><td class="n">{{ '{:,.10g}'.format(groups|sum(attribute='loose')) }}</td>{% if show_cost %}<td class="n">{{ groups|sum(attribute='value')|money }}</td>{% endif %}<td></td></tr>
+  </table></div>
+  {% if data.bad %}<div class="flash err" style="margin-top:14px;display:block"><b>{{ data.bad|length }} row{{ 's' if data.bad|length != 1 }} can't be loaded and will be left out:</b>
+    <ul style="margin:6px 0 0">{% for b in data.bad[:60] %}<li>Row {{ b.row }}, {{ b.code }}: {{ b.why }}</li>{% endfor %}{% if data.bad|length > 60 %}<li>… and {{ data.bad|length - 60 }} more</li>{% endif %}</ul></div>{% endif %}
+  {% set unk = data.lines|selectattr('unknown')|list %}
+  {% if unk %}<div class="flash" style="margin-top:14px;display:block"><b>Quantity in 1 carton is not known for:</b> {% for l in unk %}{{ l.code }}{{ ', ' if not loop.last }}{% endfor %}. 1 carton is counted as 1 {{ unk[0].unit }}. You can correct it later: open the opening stock and press Edit.</div>{% endif %}
+  {% if data.lines %}<form method="post" style="margin-top:16px">{{ csrf_field() }}<input type="hidden" name="step" value="confirm"><input type="hidden" name="token" value="{{ token }}">
+    {% if old %}<label class="check"><input type="checkbox" name="replace" value="1" required> <b>Replace the old opening stock</b>&nbsp;(the old document is voided, so nothing is counted twice)</label>{% endif %}
+    <button class="btn">Load {{ data.lines|length }} line{{ "s" if data.lines|length != 1 }}</button> <a href="{{ url_for('wh.load') }}">Choose another file</a></form>{% else %}<p><a class="btn" href="{{ url_for('wh.load') }}">Choose another file</a></p>{% endif %}
+</div>
+<div class="card"><div class="tablewrap"><table>
+  <tr><th>#</th><th>Item code</th><th>Item</th><th>Warehouse</th><th class="n">Cartons</th><th class="n">In 1 carton</th><th class="n">Loose</th><th class="n">Total</th></tr>
+  {% for r in groups %}{% for l in r.lines %}<tr><td class="muted">{{ loop.index }}</td><td><b>{{ l.code }}</b></td><td>{{ l.name }}</td><td>{{ r.name }}</td><td class="n">{{ '{:,.10g}'.format(l.ctn) if l.ctn }}</td><td class="n muted">{{ '{:,.10g}'.format(l.ppc) if l.ctn }}</td>
+    <td class="n">{{ '{:,.10g}'.format(l.loose) if l.loose }}</td><td class="n">{{ '{:,.10g}'.format(l.ctn * l.ppc + l.loose) }} <span class="muted">{{ l.unit }}</span></td></tr>{% endfor %}{% endfor %}
+</table></div></div>
+{% endif %}
+{% endblock %}

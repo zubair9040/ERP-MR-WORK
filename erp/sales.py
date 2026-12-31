@@ -499,7 +499,7 @@ def items():
     ow, oa = item_scope("i.company_id")                  # an item added to one company stays in that company
     iw += ow
     args.update(oa)
-    sw = " AND (i.name LIKE :s OR i.code LIKE :s OR i.description LIKE :s OR i.dc_name LIKE :s OR i.brand LIKE :s OR i.hbl_code LIKE :s)" if s else ""
+    sw = " AND (i.name LIKE :s OR i.code LIKE :s OR i.description LIKE :s OR i.dc_name LIKE :s OR i.brand LIKE :s OR i.hbl_code LIKE :s OR i.retail_code LIKE :s OR i.stock_code LIKE :s)" if s else ""
     csw = " AND (i.code LIKE :s OR cp.description LIKE :s OR cp.dc_name LIKE :s OR cp.brand LIKE :s OR cp.cost_code LIKE :s)" if s else ""      # a customer's row is found by ITS wording
     # the separate view: items no customer has, and (only when a firm has one price for everybody) the items with a normal price
     gw = " AND (i.kind != 'item' OR NOT EXISTS (SELECT 1 FROM customer_prices z WHERE z.item_id = i.id)" + (" OR i.price > 0" if fixed else "") + ")"
@@ -865,6 +865,8 @@ def item_form(item_id=None):
                                                                                    f.get("brand", "").strip(), new_id))
             x("UPDATE items SET company_id = ?, dc_name = ? WHERE id = ?", (_item_company(f), f.get("dc_name", "").strip(), new_id))
         iid_now = item_id or new_id
+        if "retail_code" in f:                         # the codes of the same item in the retail list and in the old stock software (only for finding it)
+            x("UPDATE items SET retail_code = ?, stock_code = ? WHERE id = ?", (" ".join(f["retail_code"].split()).upper(), " ".join(f.get("stock_code", "").split()).upper(), iid_now))
         for co_ in companies():                        # this item's price for each company (blank = the normal price above)
             raw = (f.get(f"cp_{co_['id']}") or "").strip()
             try:

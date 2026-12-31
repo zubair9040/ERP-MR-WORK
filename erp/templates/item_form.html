@@ -55,10 +55,12 @@
       {% if comps|length > 1 %}<div class="wide for-item optbox-label" style="margin-top:6px">Price for each company <span class="muted" style="font-weight:400">(blank = the sale price above)</span></div>
       {% for co_ in comps %}<label class="for-item">{{ co_.name }} <span class="muted">{{ co_.code }}</span><input name="cp_{{ co_.id }}" value="{{ request.form['cp_' ~ co_.id] if request.form and ('cp_' ~ co_.id) in request.form else (cp.get(co_.id)|rate_plain if cp.get(co_.id) else '') }}" inputmode="decimal"></label>{% endfor %}{% endif %}
       <div class="wide for-stock optbox-label" style="margin-top:6px">Warehouse</div>
-      <label class="for-stock">Usual pieces per carton<input name="pcs_per_ctn" value="{{ request.form.pcs_per_ctn if request.form else ('%g'|format(it.pcs_per_ctn) if it and it.pcs_per_ctn else '') }}" inputmode="decimal" placeholder="e.g. 24"></label>
+      <label class="for-stock">How many in 1 carton<input name="pcs_per_ctn" value="{{ request.form.pcs_per_ctn if request.form else ('%g'|format(it.pcs_per_ctn) if it and it.pcs_per_ctn else '') }}" inputmode="decimal" placeholder="e.g. 24"></label>
+      <label class="for-stock">Retail code<input name="retail_code" value="{{ v('retail_code') }}" placeholder="code of this item in the retail list"></label>
+      <label class="for-stock">Stock software code<input name="stock_code" value="{{ v('stock_code') }}" placeholder="code in the old stock software"></label>
       <label class="for-stock">Barcode (for scanning)<input name="barcode" value="{{ v('barcode') }}"></label>
       <label class="for-stock">Location / shelf<input name="location" value="{{ v('location') }}" placeholder="e.g. Rack A-3"></label>
-      <label class="for-stock">Minimum stock in pieces (low-stock alert)<input name="reorder_level" value="{{ request.form.reorder_level if request.form else ('%g'|format(it.reorder_level) if it and it.reorder_level else '') }}" inputmode="decimal"></label>
+      <label class="for-stock">Minimum stock (low-stock alert)<input name="reorder_level" value="{{ request.form.reorder_level if request.form else ('%g'|format(it.reorder_level) if it and it.reorder_level else '') }}" inputmode="decimal"></label>
       <label class="for-stock">Standard cost per piece<input name="opening_cost" value="{{ request.form.opening_cost if request.form else (it.opening_cost|plain if it and it.opening_cost else '') }}" inputmode="decimal"></label>
       <label class="check"><input type="checkbox" name="active" {{ 'checked' if not it or it.active }}> Active</label>
     </div></details></div>

@@ -37,25 +37,25 @@
 </div>
 {% if doc.type != 'CNT' %}<div class="doc-sum" style="margin:0 0 14px">
   <div><small>Total cartons</small><b>{{ qty_fmt(total_ctn) }}</b></div>
-  <div><small>Total pieces</small><b>{{ qty_fmt(total_pcs) }}</b></div>
+  <div><small>Total quantity</small><b>{{ qty_fmt(total_pcs) }}</b></div>
   {% if show_cost %}<div class="cost"><small>Total cost value</small><b>{{ cur }} {{ cost_value|money }}</b></div>
   <div class="sale"><small>Total sale value</small><b>{{ cur }} {{ sale_value|money }}</b></div>{% endif %}
 </div>{% endif %}
 <div class="card">
   <div class="tablewrap"><table>
   {% if doc.type == 'CNT' %}
-    <tr><th>#</th><th>Item code</th><th>Description</th><th>Counted as</th><th class="n">System pcs</th><th class="n">Counted pcs</th><th class="n">Difference</th><th>Note</th></tr>
+    <tr><th>#</th><th>Item code</th><th>Description</th><th>Counted as</th><th class="n">In system</th><th class="n">Counted</th><th class="n">Difference</th><th>Note</th></tr>
     {% for l in lines %}<tr><td class="muted">{{ loop.index }}</td><td><a href="{{ url_for('wh.card', item_id=l.item_id) }}"><b>{{ l.code }}</b></a></td><td>{{ l.description or l.name }}</td>
       <td>{{ pack(l) }}</td>
       <td class="n">{{ qty_fmt(l.system_qty) }}</td><td class="n"><b>{{ qty_fmt(l.counted) }}</b></td>
       <td class="n {{ 'pos' if l.qty > 0 else ('neg' if l.qty < 0) }}">{{ ('+' if l.qty > 0 else '') ~ qty_fmt(l.qty) }}</td><td class="muted">{{ l.note }}</td></tr>{% endfor %}
   {% else %}
-    <tr><th>#</th><th>Item code</th><th>Description</th><th class="n">Cartons</th><th class="n">Pcs / ctn</th><th class="n">Loose</th><th class="n">Total pcs</th>
+    <tr><th>#</th><th>Item code</th><th>Description</th><th class="n">Cartons</th><th class="n">In 1 carton</th><th class="n">Loose</th><th class="n">Total</th>
       {% if show_cost and doc.type in ('GRN', 'OPN') %}<th class="n">Cost</th><th class="n">Value</th>{% endif %}<th>Note</th></tr>
     {% for l in lines %}<tr><td class="muted">{{ loop.index }}</td><td><a href="{{ url_for('wh.card', item_id=l.item_id) }}"><b>{{ l.code }}</b></a></td><td>{{ l.description or l.name }}</td>
       <td class="n">{{ qty_fmt(l.ctn) if l.ctn else '' }}</td><td class="n muted">{{ qty_fmt(l.ppc) if l.ctn else '' }}</td>
       <td class="n">{{ qty_fmt(l.loose) if l.loose else ('' if l.ctn is not none else qty_fmt(l.qty)) }}</td>
-      <td class="n"><b>{{ ('+' if doc.type == 'ADJ' and l.qty > 0 else '') ~ qty_fmt(l.qty) }}</b></td>
+      <td class="n"><b>{{ ('+' if doc.type == 'ADJ' and l.qty > 0 else '') ~ '{:,.10g}'.format(l.qty) }}</b> <span class="muted">{{ l.unit }}</span></td>
       {% if show_cost and doc.type in ('GRN', 'OPN') %}<td class="n">{{ l.unit_cost|money }}</td><td class="n">{{ (l.qty * l.unit_cost)|round|int|money }}</td>{% endif %}
       <td class="muted">{{ l.note }}</td></tr>{% endfor %}
     <tr class="total"><td colspan="3">{{ lines|length }} lines</td><td class="n">{{ qty_fmt(lines|selectattr('ctn')|map(attribute='ctn')|map('abs')|sum) }}</td><td></td><td></td>

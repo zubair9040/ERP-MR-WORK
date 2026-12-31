@@ -19,8 +19,8 @@
         <h3 style="margin:10px 0 2px">{{ r.w.name }}</h3><div class="muted">{{ r.w.address or 'No address' }}</div></div>
       <a class="btn light small" href="?edit={{ r.w.id }}">Edit</a>
     </div>
-    <div class="wh-nums"><div><b>{{ r['items'] }}</b><span>items</span></div><div><b>{{ '{:,.0f}'.format(r.units) }}</b><span>units</span></div>
-      <div><b>{{ '{:,.0f}'.format(r['value']/100) }}</b><span>value</span></div></div>
+    <div class="wh-nums"><div><b>{{ r['items'] }}</b><span>items</span></div><div><b>{{ '{:,.0f}'.format(r.units) }}</b><span>cartons</span></div>
+      {% if r['value'] is not none %}<div><b>{{ '{:,.0f}'.format(r['value']/100) }}</b><span>sale value</span></div>{% endif %}</div>
     <a href="{{ url_for('wh.home', w=r.w.id) }}">View stock →</a>
     {% endif %}
   </div>

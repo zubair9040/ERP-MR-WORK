@@ -600,18 +600,18 @@ def wh_document(path, s, doc, lines, T, number, show_cost=False, values=None):
     if doc["vehicle"]:
         left.append(Paragraph(f"<b>Vehicle / transport:</b> {escape(doc['vehicle'])}", N))
     story += left + [Spacer(1, 5 * mm)]
-    qfmt = lambda v: "" if v is None else f"{v:g}"
+    qfmt = lambda v: "" if v is None else f"{v:.12g}"
     if dtype == "CNT":
         rows = [["#", "ITEM CODE", "DESCRIPTION", "U/M", "SYSTEM", "COUNTED", "DIFFERENCE"]]
         for n, l in enumerate(lines, 1):
             rows.append([n, P(l["code"]), P(l["description"] or l["name"]), P(l["unit"]), qfmt(l["system_qty"]), qfmt(l["counted"]),
-                         (f"+{l['qty']:g}" if l["qty"] > 0 else qfmt(l["qty"]))])
+                         (f"+{l['qty']:.12g}" if l["qty"] > 0 else qfmt(l["qty"]))])
         widths, right = [10 * mm, 28 * mm, 70 * mm, 16 * mm, 18 * mm, 18 * mm, 20 * mm], [4, 5, 6]
     else:
         cost = show_cost and dtype in ("GRN", "OPN")
-        rows = [["#", "ITEM CODE", "DESCRIPTION", "CTN", "PCS/CTN", "LOOSE", "TOTAL PCS"] + (["COST/PC", "VALUE"] if cost else [])]
+        rows = [["#", "ITEM CODE", "DESCRIPTION", "CTN", "IN 1 CTN", "LOOSE", "TOTAL"] + (["COST FOR 1", "VALUE"] if cost else [])]
         for n, l in enumerate(lines, 1):
-            q_ = (f"+{l['qty']:g}" if dtype == "ADJ" and l["qty"] > 0 else qfmt(l["qty"]))
+            q_ = (f"+{l['qty']:.12g}" if dtype == "ADJ" and l["qty"] > 0 else qfmt(l["qty"]))
             ks = l.keys()
             ctn_ = l["ctn"] if "ctn" in ks else None
             loose_ = l["loose"] if "loose" in ks else None
@@ -620,13 +620,13 @@ def wh_document(path, s, doc, lines, T, number, show_cost=False, values=None):
             else:
                 ppc_ = l["ppc"]
             row = [n, P(l["code"]), P((l["description"] or l["name"]) + (f"  ({l['note']})" if l["note"] else "")),
-                   qfmt(ctn_) if ctn_ else "", qfmt(ppc_) if ctn_ else "", qfmt(loose_) if loose_ else "", q_]
+                   qfmt(ctn_) if ctn_ else "", qfmt(ppc_) if ctn_ else "", qfmt(loose_) if loose_ else "", f"{q_} {l['unit'] or ''}".strip()]
             if cost:
                 row += [fmt(l["unit_cost"]), fmt(int(round(l["qty"] * l["unit_cost"])))]
             rows.append(row)
         total_q = sum(abs(l["qty"]) for l in lines)
         total_c = sum(abs(l["ctn"] or 0) for l in lines if "ctn" in l.keys())
-        tot = ["", "", "Total", f"{total_c:g}" if total_c else "", "", "", f"{total_q:g}"]
+        tot = ["", "", "Total", f"{total_c:.12g}" if total_c else "", "", "", f"{total_q:.12g}"]
         if cost:
             tot += ["", fmt(sum(int(round(l["qty"] * l["unit_cost"])) for l in lines))]
         rows.append(tot)

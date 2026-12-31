@@ -1,7 +1,7 @@
 """Warehouse stock engine.
 
 Stock is kept completely separate from invoices and purchase bills: it only changes through warehouse
-documents. Every quantity is kept in PIECES. Lines are entered as cartons x pieces-per-carton + loose pieces, and the
+documents. Every quantity is kept in the item's own U/M (pieces, or KG / DOZ / PKT). Lines are entered as cartons x quantity-per-carton + loose, and the
 same item can come in different carton sizes (two lines), so stock is also shown packed: e.g. "10 x 24 + 5 x 12 + 7 loose".
 Costs are per piece; the sale value uses the item's sale price per piece.
 
@@ -12,6 +12,8 @@ Costs are per piece; the sale value uses the item's sale price per piece.
   ADJ  Adjustment         +/- qty in warehouse (qty is signed)
   CNT  Stock count        + (counted - system) in warehouse (qty holds the difference)
 """
+import re
+
 from .db import q
 
 DOC_TYPES = {
@@ -60,6 +62,56 @@ def default_warehouse():
     return q("SELECT * FROM warehouses WHERE active = 1 ORDER BY is_default DESC, id LIMIT 1", one=True)
 
 
+def firms():
+    """The firms whose items the warehouse is for: the ones with a price list of their own (Three Flowers) once their items are in.
+    [] = there is no such firm, so every stock item is shown."""
+    from .companies import price_mode
+    own = {r["company_id"] for r in q("SELECT DISTINCT company_id FROM items WHERE kind = 'item' AND track_stock = 1 AND active = 1 AND company_id IS NOT NULL")}
+    return [c for c in q("SELECT * FROM companies WHERE active = 1 ORDER BY sort, id") if c["id"] in own and price_mode(c) != "customer"]
+
+
+def scope(col="company_id"):
+    """SQL for 'only the items of the warehouse'."""
+    ids = [str(int(c["id"])) for c in firms()]
+    return f" AND {col} IN ({','.join(ids)})" if ids else ""
+
+
+def _key(s):
+    return " ".join(str(s or "").split()).upper()
+
+
+def other_codes(item):
+    """The codes the same item has in the retail list and in the old stock software (several are written with a comma)."""
+    out = []
+    for k in ("retail_code", "stock_code"):
+        out += [c for c in re.split(r"[,;]\s+|\n", item[k] or "") if c.strip()]
+    return out
+
+
+def code_finder(items):
+    """({any code: item}, {item id: [its other codes]}). The ERP code always wins, then the barcode, then the other codes;
+    a retail or stock code that two items share finds neither (the list still shows both)."""
+    find = {_key(i["code"] or i["name"]): i for i in items}
+    for i in items:
+        if (i["barcode"] or "").strip():
+            find.setdefault(_key(i["barcode"]), i)
+    alt, alts = {}, {}
+    for i in items:
+        own = other_codes(i)
+        m = re.fullmatch(r"(.+?) \([A-Z0-9]+\)", _key(i["code"]))          # CORR (TF) is also found as CORR
+        for c in own + ([m.group(1)] if m else []):
+            k = _key(c)
+            if k in find:
+                continue
+            alt.setdefault(k, {})[i["id"]] = i
+    for k, its in alt.items():
+        if len(its) == 1:
+            i = next(iter(its.values()))
+            find[k] = i
+            alts.setdefault(i["id"], []).append(k)
+    return find, alts
+
+
 def levels(as_of=None, warehouse_id=None, exclude_doc=None):
     """{item_id: {on_hand, by_wh {wid: qty}, received, issued, avg_cost, value}} for every stock item."""
     items = q("SELECT id, opening_cost, pcs_per_ctn, price FROM items WHERE kind = 'item' AND track_stock = 1")
@@ -100,8 +152,8 @@ def line_pcs(ctn, ppc_, loose):
     return round((ctn or 0) * (ppc_ or 1) + (loose or 0), 3)
 
 
-def packing(warehouse_id=None):
-    """{item_id: {ppc: cartons, 0: loose pieces}} - stock by carton size, in date order (a stock count resets it)."""
+def packing_by_wh():
+    """{(item_id, warehouse_id): {ppc: cartons, 0: loose}} - stock by carton size, in date order (a stock count resets it)."""
     rows = q("""SELECT l.item_id, l.qty, l.ctn, l.ppc, l.loose, l.counted, d.type, d.id AS doc_id, d.warehouse_id, d.to_warehouse_id
                 FROM wh_lines l JOIN wh_docs d ON d.id = l.doc_id WHERE d.void = 0 ORDER BY d.date, d.id, l.sort""")
     pk = {}  # (item, wh) -> {ppc: ctn, 0: loose}
@@ -143,12 +195,17 @@ def packing(warehouse_id=None):
         elif t == "TRF":
             add(key, p, -1)
             add((r["item_id"], r["to_warehouse_id"]), p, 1)
+    return {k: _tidy(d) for k, d in pk.items()}
+
+
+def packing(warehouse_id=None):
+    """{item_id: {ppc: cartons, 0: loose}} for one warehouse, or all together."""
     out = {}
-    for (item, wh), d in pk.items():
+    for (item, wh), d in packing_by_wh().items():
         if warehouse_id and wh != warehouse_id:
             continue
         o = out.setdefault(item, {})
-        for k, v in _tidy(d).items():
+        for k, v in d.items():
             o[k] = round(o.get(k, 0) + v, 3)
     return out
 

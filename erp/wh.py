@@ -1,4 +1,8 @@
 """Warehouse module: stock kept separately from invoices, moved only by warehouse documents."""
+import json
+import os
+import re
+import secrets
 from collections import defaultdict
 from datetime import date
 
@@ -17,81 +21,107 @@ MANAGE = ("admin", "accounts")
 
 
 def qty_fmt(v):
-    return "" if v is None else f"{v:g}"
+    return "" if v is None else f"{v:.12g}"
 
 
 def wh_map():
     return {w["id"]: w for w in st.warehouses(active_only=False)}
 
 
-def item_rows(lv=None):
+def wh_items(doc_id=None):
+    """The items of the warehouse (only the Three Flowers items when that firm has its own list), plus whatever is already on the document being edited."""
+    extra = " OR id IN (SELECT item_id FROM wh_lines WHERE doc_id = :doc)" if doc_id else ""
+    return q(f"""SELECT * FROM items WHERE kind = 'item' AND track_stock = 1 AND ((active = 1 {st.scope()}){extra})
+                 ORDER BY code COLLATE NOCASE, name COLLATE NOCASE""", {"doc": doc_id} if doc_id else {})
+
+
+def item_rows(lv=None, doc_id=None):
     lv = lv if lv is not None else st.levels()
-    items = q("""SELECT * FROM items WHERE kind = 'item' AND track_stock = 1 AND active = 1
-                 ORDER BY code COLLATE NOCASE, name COLLATE NOCASE""")
-    return [(i, lv.get(i["id"])) for i in items if i["id"] in lv]
+    return [(i, lv.get(i["id"])) for i in wh_items(doc_id) if i["id"] in lv]
 
 
 def grid_items(exclude_doc=None):
     """Item list for the entry grid: code, barcode, description, unit, cost and stock per warehouse."""
     out = []
     show = sees_cost()
-    for i, s in item_rows(st.levels(exclude_doc=exclude_doc)):
-        out.append({"id": i["id"], "code": (i["code"] or i["name"]).upper(), "barcode": (i["barcode"] or "").strip(),
+    rows = item_rows(st.levels(exclude_doc=exclude_doc), exclude_doc)
+    alts = st.code_finder([i for i, _ in rows])[1]
+    for i, s in rows:
+        out.append({"id": i["id"], "code": (i["code"] or i["name"]).upper(), "barcode": (i["barcode"] or "").strip(), "alt": alts.get(i["id"], []),
                     "desc": i["description"] or i["name"], "unit": i["unit"] or "", "loc": i["location"] or "", "ppc": st.ppc(i),
                     "cost": plain(s["avg_cost"]) if show else "", "price": plain(i["price"] or 0) if show else "", "wh": {str(k): v for k, v in s["by_wh"].items()}})
     return out
 
 
 # ---- stock levels (warehouse home) -----------------------------------------------------------
+def _packing_label(item, packs):
+    """'1 CTN = 48 DOZ', from the cartons that are in stock (two sizes: '1 CTN = 6 / 12 PCS'), else the item's usual carton."""
+    sizes = sorted({k for p in packs for k, v in p.items() if k and v}) or ([st.ppc(item)] if st.ppc(item) > 1 else [])
+    return f"1 CTN = {' / '.join(f'{k:,.10g}' for k in sizes)} {item['unit'] or 'PCS'}" if sizes else (item["unit"] or "PCS")
+
+
+def _parts(p):
+    """(cartons, loose) of one packing."""
+    return round(sum(v for k, v in p.items() if k), 3), p.get(0, 0)
+
+
+def parts_text(pt, unit):
+    ctn, loose = pt
+    return " + ".join(([f"{ctn:,.10g}"] if ctn else []) + ([f"{loose:,.10g} {unit or 'PCS'}"] if loose else []))
+
+
 @bp.route("/")
 @roles(*VIEW)
 def home():
     whs = st.warehouses()
     wid = request.args.get("w", type=int)
     lv = st.levels(warehouse_id=wid)
-    s_ = request.args.get("q", "").strip().lower()
+    s_ = " ".join(request.args.get("q", "").split()).lower()
     rows = []
-    pk = st.packing(wid)
-    for i, s in item_rows(lv):
-        if s_ and not any(s_ in (i[k] or "").lower() for k in ("code", "name", "description", "barcode", "location")):
+    pk = st.packing_by_wh()
+    every = item_rows(lv)
+    for i, s in every:
+        if s_ and not any(s_ in (i[k] or "").lower() for k in ("code", "name", "description", "barcode", "location", "retail_code", "stock_code")):
             continue
         low = bool(i["reorder_level"]) and s["on_hand"] <= i["reorder_level"]
         if request.args.get("low") and not low:
             continue
         if request.args.get("instock") and s["on_hand"] <= 0:
             continue
-        rows.append({"i": i, "s": s, "low": low, "pk": st.packing_text(pk.get(i["id"]))})
+        by = {w["id"]: _parts(pk.get((i["id"], w["id"]), {})) for w in whs}
+        shown = [v for w, v in by.items() if not wid or w == wid]
+        rows.append({"i": i, "s": s, "low": low, "by": by, "ctn": round(sum(v[0] for v in shown), 3), "loose": round(sum(v[1] for v in shown), 3),
+                     "packing": _packing_label(i, [pk.get((i["id"], w["id"]), {}) for w in whs])})
     show_cost = sees_cost()
     if request.args.get("export") in ("xlsx", "pdf"):
-        heads = ["Item code", "Description", "U/M", "Location"] + ([w["code"] for w in whs] if not wid else []) + \
-                ["Cartons + loose", "Pcs", "Min"] + (["Cost / pc", "Cost value", "Sale value"] if show_cost else [])
+        cols = [w for w in whs if not wid or w["id"] == wid]
+        heads = ["Item code", "Retail code", "Stock code", "Item", "Packing"] + [w["name"] for w in cols] + ["Cartons", "Total qty", "U/M"] + \
+                (["Price", "Sale value"] if show_cost else [])
         data = []
         for r in rows:
-            line = [r["i"]["code"], r["i"]["description"] or r["i"]["name"], r["i"]["unit"], r["i"]["location"]]
-            if not wid:
-                line += [qty_fmt(r["s"]["by_wh"].get(w["id"], 0)) for w in whs]
-            line += [r["pk"], qty_fmt(r["s"]["on_hand"]), qty_fmt(r["i"]["reorder_level"] or 0)]
+            line = [r["i"]["code"], r["i"]["retail_code"], r["i"]["stock_code"], r["i"]["description"] or r["i"]["name"], r["packing"]]
+            line += [parts_text(r["by"][w["id"]], r["i"]["unit"]) if r["by"][w["id"]][1] else (r["by"][w["id"]][0] or "") for w in cols]
+            line += [r["ctn"] or "", r["s"]["on_hand"], r["i"]["unit"]]
             if show_cost:
-                line += [r["s"]["avg_cost"], r["s"]["value"], r["s"]["sale_value"]]
+                line += [int(round(r["i"]["price"] or 0)), r["s"]["sale_value"]]
             data.append(line)
         n = len(heads)
-        money = {n - 3, n - 2, n - 1} if show_cost else set()
-        totals = (["Total"] + [""] * (n - 3) + [sum(r["s"]["value"] for r in rows), sum(r["s"]["sale_value"] for r in rows)]) if show_cost else None
+        totals = ["Total"] + [""] * (n - 1)
+        totals[5 + len(cols)] = f"{sum(r['ctn'] for r in rows):,.10g}"
+        if show_cost:
+            totals[-1] = sum(r["s"]["sale_value"] for r in rows)
         wname = next((w["name"] for w in whs if w["id"] == wid), "All warehouses")
-        return table_response(request.args["export"], f"Stock levels - {wname}", heads, data, money, totals,
+        return table_response(request.args["export"], f"Stock levels - {wname}", heads, data, {n - 2, n - 1} if show_cost else set(), totals,
                               f"{wname} · as of {nice_date(today())}")
-    recent = q("""SELECT d.*, w.code AS wh_code, t.code AS to_code, (SELECT COUNT(*) FROM wh_lines l WHERE l.doc_id = d.id) AS n
+    recent = q("""SELECT d.*, w.code AS wh_code, w.name AS wh_name, t.name AS to_name, (SELECT COUNT(*) FROM wh_lines l WHERE l.doc_id = d.id) AS n
                   FROM wh_docs d JOIN warehouses w ON w.id = d.warehouse_id LEFT JOIN warehouses t ON t.id = d.to_warehouse_id
                   ORDER BY d.date DESC, d.id DESC LIMIT 8""")
-    all_lv = lv if not wid else st.levels()
-    all_items = item_rows(all_lv)
     return render_template("wh/home.html", rows=rows, whs=whs, wid=wid, show_cost=show_cost, recent=recent,
-                           types=st.DOC_TYPES, doc_no=st.doc_no,
+                           types=st.DOC_TYPES, doc_no=st.doc_no, parts_text=parts_text, firms=" + ".join(c["name"] for c in st.firms()),
+                           total_ctn=sum(r["ctn"] for r in rows), total_loose=sum(r["loose"] for r in rows),
                            total_value=sum(r["s"]["value"] for r in rows), total_sale=sum(r["s"]["sale_value"] for r in rows),
-                           total_pcs=sum(max(r["s"]["pcs"], 0) for r in rows),
-                           total_units=sum(max(r["s"]["on_hand"], 0) for r in rows),
-                           low_count=sum(1 for i, s in all_items if i["reorder_level"] and s["on_hand"] <= i["reorder_level"]),
-                           out_count=sum(1 for i, s in all_items if s["on_hand"] <= 0))
+                           low_count=sum(1 for i, s in every if i["reorder_level"] and s["on_hand"] <= i["reorder_level"]),
+                           out_count=sum(1 for i, s in every if s["on_hand"] <= 0), empty=not recent)
 
 
 @bp.route("/api/stock")
@@ -137,14 +167,9 @@ def docs():
 
 
 # ---- document entry ------------------------------------------------------------------------------
-def _read_lines(f, dtype):
-    """Grid rows: item code, cartons, pieces per carton, loose pieces (total pieces = cartons x pcs/ctn + loose)."""
-    by_code, by_bar = {}, {}
-    for i in q("SELECT * FROM items WHERE kind = 'item' AND track_stock = 1"):
-        if i["code"]:
-            by_code[i["code"].upper()] = i
-        if i["barcode"]:
-            by_bar[i["barcode"].strip()] = i
+def _read_lines(f, dtype, doc_id=None):
+    """Grid rows: item code (any of its codes), cartons, quantity in a carton, loose (total = cartons x quantity in a carton + loose)."""
+    find = st.code_finder(wh_items(doc_id))[0]
     cols = [f.getlist(k) for k in ("code", "ctn", "ppc", "loose", "cost", "note")]
     lines = []
     for n, (code, ctn, ppc_, loose, cost, note) in enumerate(zip(*cols), start=1):
@@ -152,9 +177,9 @@ def _read_lines(f, dtype):
             continue
         if dtype == "CNT" and not (ctn.strip() or loose.strip()):
             continue  # not counted yet
-        it = by_code.get(code.strip().upper()) or by_bar.get(code.strip())
+        it = find.get(st._key(code))
         if not it:
-            raise ValueError(f"Line {n}: item code '{code}' not found. Only stock items can be used here.")
+            raise ValueError(f"Line {n}: item code '{code}' not found in the warehouse items.")
         try:
             cv = parse_qty(ctn) or 0
             lv = parse_qty(loose) or 0
@@ -162,10 +187,10 @@ def _read_lines(f, dtype):
         except ValueError as e:
             raise ValueError(f"Line {n}: {e}")
         if pv <= 0:
-            raise ValueError(f"Line {n}: pieces per carton must be more than zero.")
+            raise ValueError(f"Line {n}: the quantity in 1 carton must be more than zero.")
         qv = st.line_pcs(cv, pv, lv)
         if dtype not in ("ADJ", "CNT") and (cv < 0 or lv < 0 or qv <= 0):
-            raise ValueError(f"Line {n}: enter the cartons and/or loose pieces for {it['code']}.")
+            raise ValueError(f"Line {n}: enter the cartons and/or the loose quantity for {it['code']}.")
         if dtype == "CNT" and qv < 0:
             raise ValueError(f"Line {n}: counted quantity can't be negative.")
         if dtype == "ADJ" and qv == 0:
@@ -198,8 +223,8 @@ def _prefill(dtype):
         for r in q("""SELECT l.item_id, SUM(l.qty) AS qty FROM wh_lines l JOIN wh_docs d ON d.id = l.doc_id
                       WHERE d.purchase_id = ? AND d.type = 'GRN' AND d.void = 0 GROUP BY l.item_id""", (pur_id,)):
             done[r["item_id"]] = r["qty"]
-        for l in q("""SELECT l.item_id, SUM(COALESCE(l.qty, 0)) AS qty, MAX(l.rate) AS rate, it.code, it.pcs_per_ctn FROM purchase_lines l
-                      JOIN items it ON it.id = l.item_id WHERE l.purchase_id = ? AND it.kind = 'item' AND it.track_stock = 1
+        for l in q(f"""SELECT l.item_id, SUM(COALESCE(l.qty, 0)) AS qty, MAX(l.rate) AS rate, it.code, it.pcs_per_ctn FROM purchase_lines l
+                      JOIN items it ON it.id = l.item_id WHERE l.purchase_id = ? AND it.kind = 'item' AND it.track_stock = 1 {st.scope("it.company_id")}
                       GROUP BY l.item_id ORDER BY MIN(l.sort)""", (pur_id,)):
             left = round(l["qty"] - done[l["item_id"]], 3)
             if left > 0:  # the bill is in pieces: split into full cartons + loose pieces
@@ -241,7 +266,7 @@ def _save(dtype, doc=None):
             if to_wid == wid:
                 raise ValueError("A transfer needs two different warehouses.")
         d = parse_date(f.get("date")) or today()
-        lines = _read_lines(f, dtype)
+        lines = _read_lines(f, dtype, doc["id"] if doc else None)
     except ValueError as e:
         flash(str(e), "err")
         return None, _render_form(dtype, doc, f, _form_rows(f))
@@ -483,11 +508,218 @@ def warehouses():
         commit()
         flash("Warehouse saved.", "ok")
         return redirect(url_for("wh.warehouses"))
-    lv = st.levels()
+    lv, pk = dict((i["id"], v) for i, v in item_rows()), st.packing_by_wh()
     rows = []
     for w in st.warehouses(active_only=False):
-        units = sum(max(v["by_wh"].get(w["id"], 0), 0) for v in lv.values())
-        value = sum(int(round(max(v["by_wh"].get(w["id"], 0), 0) * v["avg_cost"])) for v in lv.values())
+        units = sum(_parts(p)[0] for (i, wh_), p in pk.items() if wh_ == w["id"] and i in lv)
+        value = sum(int(round(max(v["by_wh"].get(w["id"], 0), 0) * v["price"])) for v in lv.values()) if sees_cost() else None
         items = sum(1 for v in lv.values() if v["by_wh"].get(w["id"], 0) > 0)
         rows.append({"w": w, "units": units, "value": value, "items": items})
     return render_template("wh/warehouses.html", rows=rows, edit=request.args.get("edit", type=int))
+
+
+# ---- opening stock from an Excel file ----------------------------------------------------------------
+def _norm(s):
+    return re.sub(r"[^A-Z0-9]+", "", str(s or "").upper())
+
+
+def _new_code(name, used):
+    """A short code for a new warehouse: P.E.C.H.S -> PECHS, Hakeem Uddin Building -> HUB."""
+    words = re.sub(r"[^A-Z0-9 ]+", "", name.upper()).split()
+    base = ("".join(w[0] for w in words) if len(words) > 1 else "".join(words))[:8] or "WH"
+    code, n = base, 2
+    while code in used:
+        code, n = f"{base}{n}", n + 1
+    return code
+
+
+def parse_stock_file(tables, default_wh=""):
+    """(lines, problems) of a stock sheet: Item code, Warehouse, Cartons, In 1 carton, Loose, Cost, Note. Any code of the item is accepted; empty rows are skipped."""
+    from .importer import cell, col, norm
+    for rows in tables:
+        hdr = next(((n, [norm(c) for c in r]) for n, r in enumerate(rows[:30]) if any(norm(c) == "item code" for c in r) and any(norm(c).startswith(("carton", "ctn")) for c in r)), None)
+        if hdr:
+            break
+    else:
+        raise ValueError("The headings 'Item code' and 'Cartons' were not found. Use the stock sheet that you download here.")
+    h, cells = hdr
+    at = {"code": col(cells, "item code"), "wh": col(cells, "warehouse"), "ctn": col(cells, "carton", "ctn"), "ppc": col(cells, "in 1 carton", "pcs per carton", "pieces per carton"),
+          "loose": col(cells, "loose"), "cost": col(cells, "cost"), "note": col(cells, "note")}
+    find = st.code_finder(wh_items())[0]
+    lines, bad = [], []
+    for n, row in enumerate(rows[h + 1:], start=h + 2):
+        v = {k: cell(row, c) for k, c in at.items()}
+        if v["ctn"] in ("", None) and v["loose"] in ("", None):
+            continue
+        code = v["code"]
+        code = str(int(code)) if isinstance(code, float) and code == int(code) else str(code or "")
+        if not code.strip():
+            continue                                    # a total row
+        it = find.get(st._key(code))
+        wh = " ".join(str(v["wh"] or default_wh or "").split())
+        try:
+            if not it:
+                raise ValueError("this code is not in the warehouse items")
+            if not wh:
+                raise ValueError("no warehouse is written")
+            num = {}
+            for k in ("ctn", "ppc", "loose", "cost"):
+                raw = str(v[k] if v[k] is not None else "").replace(",", "").strip()
+                try:
+                    num[k] = float(raw) if raw else 0
+                except ValueError:
+                    raise ValueError(f"'{v[k]}' is not a number")
+                if num[k] < 0 or num[k] != num[k] or num[k] == float("inf"):
+                    raise ValueError(f"'{v[k]}' can't be used as a quantity")
+            if not num["ctn"] and not num["loose"]:
+                continue
+            known = num["ppc"] or (it["pcs_per_ctn"] or 0)
+        except ValueError as e:
+            bad.append({"row": n, "code": code, "why": str(e)})
+            continue
+        lines.append({"item_id": it["id"], "code": it["code"], "name": it["description"] or it["name"], "unit": it["unit"] or "PCS", "price": it["price"] or 0, "wh": wh,
+                      "ctn": num["ctn"], "ppc": known or 1, "loose": num["loose"], "unknown": bool(num["ctn"]) and not known,
+                      "cost": to_paisa(f"{num['cost']:.2f}") if num["cost"] else 0, "note": " ".join(str(v["note"] or "").split())})
+    return lines, bad
+
+
+def _load_groups(lines):
+    """The lines per warehouse, with the warehouse they go to (None = it will be made) and the opening stock that is already there."""
+    whs = st.warehouses(active_only=False)
+    groups = {}
+    for l in lines:
+        g_ = groups.get(_norm(l["wh"]))
+        if not g_:
+            w = next((w for w in whs if _norm(l["wh"]) in (_norm(w["name"]), _norm(w["code"]))), None)
+            old = q("SELECT id, number, date FROM wh_docs WHERE type = 'OPN' AND void = 0 AND warehouse_id = ? ORDER BY id", (w["id"],)) if w else []
+            g_ = groups[_norm(l["wh"])] = {"name": w["name"] if w else l["wh"], "id": w["id"] if w else None, "old": old, "lines": []}
+        g_["lines"].append(l)
+    for g_ in groups.values():
+        g_["ctn"], g_["loose"] = sum(l["ctn"] for l in g_["lines"]), sum(l["loose"] for l in g_["lines"])
+        g_["value"] = sum(int(round(st.line_pcs(l["ctn"], l["ppc"], l["loose"]) * l["price"])) for l in g_["lines"])
+    return list(groups.values())
+
+
+@bp.route("/load", methods=["GET", "POST"])
+@roles(*MANAGE)
+def load():
+    """Opening stock of every warehouse from one Excel file. The file is checked and shown first; nothing is saved before 'Load'."""
+    from .importer import _stash_path, read_tables
+    f = request.form
+    if request.method == "POST" and f.get("step") == "confirm":
+        path = _stash_path(f.get("token", ""))
+        if not os.path.exists(path):
+            flash("That upload has expired. Please choose the file again.", "err")
+            return redirect(url_for("wh.load"))
+        with open(path) as fh:
+            data = json.load(fh)
+        ok = {i["id"] for i in wh_items()}
+        groups = _load_groups([l for l in data["lines"] if l["item_id"] in ok])
+        if any(g_["old"] for g_ in groups) and not f.get("replace"):
+            flash("Opening stock is already loaded for a warehouse in this file. Tick 'Replace the old opening stock' first, so nothing is counted twice.", "err")
+            return _load_page(data, f["token"])
+        os.remove(path)
+        used = {w["code"].upper() for w in st.warehouses(active_only=False)}
+        made = []
+        for g_ in groups:
+            if not g_["id"]:
+                code = _new_code(g_["name"], used)
+                used.add(code)
+                g_["id"] = x("INSERT INTO warehouses (code, name, address, active) VALUES (?,?,'',1)", (code, g_["name"]))
+            x("UPDATE warehouses SET active = 1 WHERE id = ?", (g_["id"],))
+            for o in g_["old"]:
+                x("UPDATE wh_docs SET void = 1, notes = TRIM(COALESCE(notes, '') || ? ) WHERE id = ?", (f"\nVOIDED {now()} by {g.user['name']}: replaced by the opening stock from {data['name']}", o["id"]))
+            num = (q("SELECT MAX(number) AS m FROM wh_docs WHERE type = 'OPN'", one=True)["m"] or 0) + 1
+            did = x("""INSERT INTO wh_docs (type, number, date, warehouse_id, party, ref, vehicle, notes, created_by, created_at) VALUES ('OPN',?,?,?,'',?,'','',?,?)""",
+                    (num, data["date"], g_["id"], data["name"][:80], g.user["id"], now()))
+            for n, l in enumerate(g_["lines"], 1):
+                x("INSERT INTO wh_lines (doc_id, item_id, qty, unit_cost, note, sort, ctn, ppc, loose) VALUES (?,?,?,?,?,?,?,?,?)",
+                  (did, l["item_id"], st.line_pcs(l["ctn"], l["ppc"], l["loose"]), l["cost"], l["note"], n, l["ctn"], l["ppc"], l["loose"]))
+            made.append(f"{g_['name']} {g_['ctn'] + g_['loose']:,.10g}")
+        commit()
+        flash(f"Opening stock loaded: {', '.join(made)}.", "ok")
+        return redirect(url_for("wh.home", instock=1))
+    if request.method == "POST":
+        up = request.files.get("file")
+        if not up or not up.filename:
+            flash("Choose the Excel file first.", "err")
+            return redirect(url_for("wh.load"))
+        try:
+            wid = f.get("warehouse_id", type=int)
+            default = next((w["name"] for w in st.warehouses() if w["id"] == wid), "")
+            lines, bad = parse_stock_file(read_tables(up), default)
+            if not lines and not bad:
+                raise ValueError("No quantities were found in this file.")
+        except ValueError as e:
+            flash(str(e), "err")
+            return redirect(url_for("wh.load"))
+        except Exception as e:
+            flash(f"Couldn't read that file ({e}). Save it again as Excel (.xlsx).", "err")
+            return redirect(url_for("wh.load"))
+        data = {"lines": lines, "bad": bad, "date": parse_date(f.get("date")) or today(), "name": os.path.basename(up.filename)}
+        token = secrets.token_hex(8)
+        with open(_stash_path(token), "w") as fh:
+            json.dump(data, fh)
+        return _load_page(data, token)
+    return render_template("wh/load.html", data=None, whs=st.warehouses(), n_items=len(wh_items()), firms=" + ".join(c["name"] for c in st.firms()))
+
+
+def _load_page(data, token):
+    groups = _load_groups(data["lines"])
+    return render_template("wh/load.html", data=data, token=token, groups=groups, old=any(g_["old"] for g_ in groups), show_cost=sees_cost(), doc_no=st.doc_no)
+
+
+@bp.route("/stock-sheet.<ext>")
+@roles(*WORK)
+def stock_sheet(ext):
+    """The empty stock sheet with every warehouse item on it: Excel to fill and load, or PDF to print and write by hand."""
+    if ext not in ("xlsx", "pdf"):
+        abort(404)
+    firm = " + ".join(c["name"] for c in st.firms()) or settings().get("company_name", "")
+    items = wh_items()
+    if ext == "pdf":
+        rows = [[i["code"], i["description"] or i["name"], i["unit"], _packing_label(i, []) if st.ppc(i) > 1 else "", "", "", ""] for i in items]
+        return table_response("pdf", "Stock entry sheet", ["Item code", "Item", "U/M", "Packing", "Warehouse", "Cartons", "Loose"], rows, set(), None,
+                              f"{firm} · Warehouse: ____________ · Date: ____________ · Counted by: ____________ · Checked by: ____________")
+    import io
+
+    import openpyxl
+    from openpyxl.styles import Border, Font, PatternFill, Side
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "STOCK"
+    thin = Side(style="thin", color="BBBBBB")
+    heads = ["Item code", "Item", "U/M", "Warehouse", "Cartons", "In 1 carton", "Loose", "Cost for 1", "Note"]
+    ws.append([firm])
+    ws.append(["Stock entry sheet. Fill the yellow columns, then load it in Warehouse > Opening stock > Load from Excel."])
+    ws.append([])
+    ws.append(heads)
+    ws["A1"].font, ws["A2"].font = Font(name="Arial", size=14, bold=True), Font(name="Arial", size=10, color="555555")
+    for c in ws[4]:
+        c.font, c.fill = Font(name="Arial", size=10, bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
+    for i in items:
+        ws.append([i["code"], i["description"] or i["name"], i["unit"], None, None, i["pcs_per_ctn"] or None])
+    for row in ws.iter_rows(min_row=5, max_col=9):
+        for c in row:
+            c.font, c.border = Font(name="Arial", size=10), Border(thin, thin, thin, thin)
+            if isinstance(c.value, str):
+                c.data_type = "s"
+            if c.column in (4, 5, 6, 7):
+                c.fill = PatternFill("solid", fgColor="FFFFCC")
+    for c_, w in zip("ABCDEFGHI", (24, 52, 8, 24, 10, 12, 10, 12, 24)):
+        ws.column_dimensions[c_].width = w
+    ws.freeze_panes, ws.auto_filter.ref = "A5", f"A4:I{max(ws.max_row, 5)}"
+    how = wb.create_sheet("HOW TO FILL")
+    for t in (("Column", "What to write", "Example"), ("Item code", "Do not change it. Your retail code or old stock code also works.", "TF9222"), ("Warehouse", "The name of the warehouse. A new name makes a new warehouse.", "Ameen Hayat"),
+              ("Cartons", "How many full cartons.", 80), ("In 1 carton", "How many pieces (or KG, DOZ, PKT: see U/M) are in 1 carton.", 48), ("Loose", "What is not in a full carton.", 5),
+              ("Cost for 1", "Optional. What 1 piece / KG / DOZ cost you.", ""), ("Same item in two warehouses", "Copy the row and write the other warehouse.", ""),
+              ("Two carton sizes", "Copy the row and write the other size in 'In 1 carton'.", ""), ("Item not in stock", "Leave Cartons and Loose empty. The row is skipped.", "")):
+        how.append(t)
+    for c in how[1]:
+        c.font, c.fill = Font(name="Arial", bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E79")
+    for c_, w in zip("ABC", (30, 70, 18)):
+        how.column_dimensions[c_].width = w
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name="stock entry sheet.xlsx")

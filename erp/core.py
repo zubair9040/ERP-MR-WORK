@@ -170,9 +170,9 @@ def _attention(where, args, aging_rows, custs):
                            "sub": "Staff asked to void / delete", "url": url_for("ap.index")})
     if is_rep():
         return out
-    from .stock import levels
+    from .stock import levels, scope
     lv = levels()
-    low = [i for i in q("SELECT id, reorder_level FROM items WHERE kind = 'item' AND active = 1 AND reorder_level > 0")
+    low = [i for i in q("SELECT id, reorder_level FROM items WHERE kind = 'item' AND active = 1 AND reorder_level > 0" + scope())
            if lv.get(i["id"], {"on_hand": 0})["on_hand"] <= i["reorder_level"]]
     if low and has("warehouse.view"):
         out.append({"cls": "", "icon": "box", "n": len(low), "title": "Low stock", "sub": "At or below minimum",

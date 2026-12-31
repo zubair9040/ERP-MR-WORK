@@ -239,7 +239,7 @@ RULES = {
     "wh.home": "warehouse.view", "wh.api_stock": ("warehouse.view", "invoices.create"), "wh.card": "warehouse.view",
     "wh.movements": "warehouse.view", "wh.docs": "warehouse.view", "wh.doc_view": "warehouse.view", "wh.doc_pdf": "warehouse.view",
     "wh.doc_new": "warehouse.work", "wh.doc_edit": "warehouse.work", "wh.doc_void": "warehouse.manage",
-    "wh.warehouses": "warehouse.manage",
+    "wh.warehouses": "warehouse.manage", "wh.load": "warehouse.manage", "wh.stock_sheet": "warehouse.work",
     "reports.index": ("reports.sales", "reports.finance"), "reports.sales": "reports.sales", "reports.payments": "reports.sales",
     "reports.balances": "reports.sales", "reports.aging": "reports.sales", "reports.aging_detail": "reports.sales",
     "reports.open_invoices": "reports.sales", "reports.collections": "reports.sales", "reports.transactions": "reports.sales",

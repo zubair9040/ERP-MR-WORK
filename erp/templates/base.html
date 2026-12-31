@@ -135,7 +135,7 @@
         </div>
       </div>{% endif %}
       {% if is_store() or ep.startswith('wh.') %}
-      <form class="gsearch" action="{{ url_for('wh.home') }}">{{ icon('search', 16) }}<input name="q" placeholder="Search stock (code, barcode)…" aria-label="Search stock"></form>
+      <form class="gsearch" action="{{ url_for('wh.home') }}">{{ icon('search', 16) }}<input name="q" placeholder="Search stock (any code)…" aria-label="Search stock"></form>
       {% elif ep.startswith('hr.') %}
       <form class="gsearch" action="{{ url_for('hr.employees') }}">{{ icon('search', 16) }}<input name="q" placeholder="Search employees…" aria-label="Search employees"></form>
       {% elif can('customers.view') or can('invoices.view') or can('payments.view') %}

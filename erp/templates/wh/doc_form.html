@@ -11,6 +11,7 @@
   <span class="sep"></span>
   <button class="tb" name="action" value="save">{{ icon('save', 16) }} <span>Save</span></button>
   {% if doc %}<a class="tb" target="_blank" href="{{ url_for('wh.doc_pdf', did=doc.id) }}">{{ icon('print', 16) }} <span>Print</span></a>{% endif %}
+  {% if dtype == 'OPN' and not doc and can('warehouse.manage') %}<a class="tb" href="{{ url_for('wh.load') }}">{{ icon('upload', 16) }} <span>Load from Excel</span></a>{% endif %}
   <span class="sep"></span>
   <label class="tb" style="margin:0;cursor:pointer"><input type="checkbox" id="scanmode" style="width:auto;margin:0"> <span>Barcode scan mode</span></label>
 </div>
@@ -39,7 +40,7 @@
           <div class="big"><span class="dtag d-{{ dtype|lower }}" style="font-size:12px;vertical-align:6px">{{ T.name }}</span> {{ doc_no }}</div>
           <div class="muted" style="margin-top:6px;max-width:520px">
             {% if dtype == 'GRN' %}Goods coming into the warehouse. Stock goes up.
-            {% elif dtype == 'DC' %}Goods issued out of the warehouse (cartons + loose pieces). Stock goes down. Not linked to any invoice.
+            {% elif dtype == 'DC' %}Goods issued out of the warehouse (cartons + loose). Stock goes down. Not linked to any invoice.
             {% elif dtype == 'TRF' %}Goods moving from one warehouse to another. Total stock doesn't change.
             {% elif dtype == 'ADJ' %}Correct stock for damaged, lost or found goods. Use + to add and − to remove.
             {% elif dtype == 'CNT' %}Type what you actually count on the shelf. The system works out the difference and corrects the stock. Rows left blank are not changed.
@@ -56,17 +57,17 @@
       <p><button type="button" class="btn light small" id="loadall">{{ icon('list', 14) }} Load all items in this warehouse</button>
          <span class="muted">Then type the counted quantity for each item.</span></p>
       {% endif %}
-      <datalist id="codes">{% for it in items %}<option value="{{ it.code }}">{{ it.desc }}</option>{% endfor %}</datalist>
+      <datalist id="codes">{% for it in items %}<option value="{{ it.code }}">{{ it.desc }}{% if it.alt %} · {{ it.alt|join(", ") }}{% endif %}</option>{% endfor %}</datalist>
       <div class="grid-wrap" style="margin-top:12px">
         <table class="grid" id="grid">
           <thead><tr>
-            <th style="width:36px">#</th><th class="c-code">ITEM CODE / BARCODE</th><th style="min-width:230px">DESCRIPTION</th>
-            <th class="c-qty" style="width:90px">{{ {'CNT': 'SYSTEM PCS', 'ADJ': 'NOW PCS', 'GRN': 'IN STOCK', 'OPN': 'IN STOCK'}.get(dtype, 'AVAILABLE') }}</th>
+            <th style="width:36px">#</th><th class="c-code">ITEM CODE (ANY CODE)</th><th style="min-width:230px">DESCRIPTION</th>
+            <th class="c-qty" style="width:90px">{{ {'CNT': 'IN SYSTEM', 'ADJ': 'NOW', 'GRN': 'IN STOCK', 'OPN': 'IN STOCK'}.get(dtype, 'AVAILABLE') }}</th>
             <th class="c-qty" style="width:80px">{{ {'CNT': 'COUNTED CTN', 'ADJ': '+/− CTN'}.get(dtype, 'CARTONS') }}</th>
-            <th class="c-qty" style="width:70px">PCS / CTN</th>
-            <th class="c-qty" style="width:75px">{{ '+/− LOOSE' if dtype == 'ADJ' else 'LOOSE PCS' }}</th>
-            <th class="c-qty" style="width:85px">TOTAL PCS</th>
-            {% if cost_on %}<th class="c-price">COST / PC</th><th class="c-amt">VALUE</th>{% endif %}
+            <th class="c-qty" style="width:70px">IN 1 CTN</th>
+            <th class="c-qty" style="width:75px">{{ '+/− LOOSE' if dtype == 'ADJ' else 'LOOSE' }}</th>
+            <th class="c-qty" style="width:105px">TOTAL</th>
+            {% if cost_on %}<th class="c-price">COST FOR 1</th><th class="c-amt">VALUE</th>{% endif %}
             <th class="c-qty" style="width:90px">{{ 'DIFFERENCE' if dtype == 'CNT' else 'AFTER' }}</th>
             <th style="width:110px">NOTE</th><th class="c-x"></th></tr></thead>
           <tbody></tbody>
@@ -76,7 +77,7 @@
       </div>
       {% if dtype != 'CNT' %}<div class="doc-sum">
         <div><small>Total cartons</small><b id="s_ctn">0</b></div>
-        <div><small>Total pieces</small><b id="s_pcs">0</b></div>
+        <div><small>Total quantity</small><b id="s_pcs">0</b></div>
         {% if show_cost %}<div class="cost"><small>Total cost value</small><b id="s_cost">0.00</b></div>
         <div class="sale"><small>Total sale value</small><b id="s_sale">0.00</b></div>{% endif %}
       </div>{% endif %}
@@ -101,7 +102,9 @@
   const items = JSON.parse(document.getElementById('itemdata').textContent);
   const byCode = {}, byBar = {};
   items.forEach(i => { byCode[i.code] = i; if (i.barcode) byBar[i.barcode] = i; });
-  const find = c => byCode[String(c).trim().toUpperCase()] || byBar[String(c).trim()];
+  const byAlt = {};
+  items.forEach(i => (i.alt || []).forEach(a => { byAlt[a] = i; }));   // retail code / stock software code
+  const find = c => { const k = String(c).trim().replace(/\s+/g, ' ').toUpperCase(); return byCode[k] || byBar[String(c).trim()] || byAlt[k]; };
   const body = document.querySelector('#grid tbody');
   const wh = document.getElementById('wh');
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isNaN(n) ? null : n; };
@@ -118,7 +121,7 @@
       <td class="amt desc" style="text-align:left"></td>
       <td class="amt avail"></td>
       <td><input name="ctn" class="r" value="${esc(d.ctn)}" inputmode="decimal"></td>
-      <td><input name="ppc" class="r ppc" value="${esc(d.ppc)}" inputmode="decimal" title="Pieces in one carton (change it if this lot has a different carton size)"></td>
+      <td><input name="ppc" class="r ppc" value="${esc(d.ppc)}" inputmode="decimal" title="Quantity in one carton (change it if this lot has a different carton size)"></td>
       <td><input name="loose" class="r" value="${esc(d.loose)}" inputmode="decimal"></td>
       <td class="amt tot"></td>
       ${COST ? `<td><input name="cost" class="r" value="${esc(d.cost)}" inputmode="decimal"></td><td class="amt val"></td>` : '<input type="hidden" name="cost" value="">'}
@@ -188,7 +191,7 @@
       const it = find(tr.querySelector('[name=code]').value);
       const qv = pcsOf(tr);
       const av = tr.querySelector('.avail'), af = tr.querySelector('.after'), tt = tr.querySelector('.tot');
-      tt.textContent = qv === null ? '' : q(qv);
+      tt.textContent = qv === null ? '' : q(qv) + (it && it.unit ? ' ' + it.unit : '');
       tc += Math.abs(num(tr.querySelector('[name=ctn]').value) || 0);
       if (!it) { av.textContent = ''; af.textContent = ''; if (COST) tr.querySelector('.val').textContent = ''; return; }
       if (qv !== null && T !== 'CNT') {
@@ -221,7 +224,7 @@
       }
     });
     document.getElementById('f_lines').textContent = lines + ' line' + (lines === 1 ? '' : 's');
-    document.getElementById('f_qty').textContent = q(tq) + ' pcs';
+    document.getElementById('f_qty').textContent = q(tq);
     document.getElementById('f_ctn').textContent = tc ? q(tc) + ' ctn' : '';
     const S = id => document.getElementById(id);
     if (S('s_ctn')) { S('s_ctn').textContent = q(tc); S('s_pcs').textContent = q(tq); }
