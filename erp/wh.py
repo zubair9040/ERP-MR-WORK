@@ -95,11 +95,11 @@ def home():
     show_cost = sees_cost()
     if request.args.get("export") in ("xlsx", "pdf"):
         cols = [w for w in whs if not wid or w["id"] == wid]
-        heads = ["Item code", "Retail code", "Stock code", "Item", "Packing"] + [w["name"] for w in cols] + ["Cartons", "Total qty", "U/M"] + \
+        heads = ["Item code", "Item", "Packing"] + [w["name"] for w in cols] + ["Cartons", "Total qty", "U/M"] + \
                 (["Price", "Sale value"] if show_cost else [])
         data = []
         for r in rows:
-            line = [r["i"]["code"], r["i"]["retail_code"], r["i"]["stock_code"], r["i"]["description"] or r["i"]["name"], r["packing"]]
+            line = [r["i"]["code"], r["i"]["description"] or r["i"]["name"], r["packing"]]
             line += [parts_text(r["by"][w["id"]], r["i"]["unit"]) if r["by"][w["id"]][1] else (r["by"][w["id"]][0] or "") for w in cols]
             line += [r["ctn"] or "", r["s"]["on_hand"], r["i"]["unit"]]
             if show_cost:
@@ -107,7 +107,7 @@ def home():
             data.append(line)
         n = len(heads)
         totals = ["Total"] + [""] * (n - 1)
-        totals[5 + len(cols)] = f"{sum(r['ctn'] for r in rows):,.10g}"
+        totals[3 + len(cols)] = f"{sum(r['ctn'] for r in rows):,.10g}"
         if show_cost:
             totals[-1] = sum(r["s"]["sale_value"] for r in rows)
         wname = next((w["name"] for w in whs if w["id"] == wid), "All warehouses")

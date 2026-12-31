@@ -61,7 +61,11 @@ def test_only_the_items_of_the_firm_with_its_own_list_and_every_code_finds_them(
     page = c.get("/warehouse/").get_data(as_text=True)
     assert "WHT9222" in page and "WHTBANK" not in page and "WHT Flowers only" in page and "no rate" in _row(page, "WHTNONE")
     for s in ("9222wht corr", "WHT 9222", "correction"):
-        assert _row(c.get("/warehouse/", query_string={"q": s}).get_data(as_text=True), "WHT9222")
+        t = c.get("/warehouse/", query_string={"q": s}).get_data(as_text=True)
+        assert "9222WHT" not in _row(t, "WHT9222")                              # found by an old code, but only the one code is shown
+    book = openpyxl.load_workbook(io.BytesIO(c.get("/warehouse/?q=WHT9222&export=xlsx").data)).active
+    cells = [[v for v in r] for r in book.iter_rows(values_only=True)]
+    assert next(r for r in cells if r[0] == "Item code")[:3] == ["Item code", "Item", "Packing"] and "9222WHT CORR" not in str(cells)
     with app.app_context():
         x("UPDATE items SET active = 0 WHERE company_id = ?", (tf["co"],))
         commit()

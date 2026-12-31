@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Warehouse{% endblock %}
 {% block content %}
-<style>.wh-list th { white-space: normal; letter-spacing: .03em } .wh-list td.nw { white-space: nowrap } .wh-list td.nm { min-width: 230px } .wh-list td.oc { font-size: 12px; line-height: 1.5; min-width: 120px } .wh-list td.oc span { color: var(--muted) } @media (max-width: 1450px) { .wh-list th, .wh-list td { padding: 8px 6px; font-size: 12.5px } .wh-list th { font-size: 10.5px; letter-spacing: 0 } .wh-list td.nm { min-width: 180px } .wh-list td.oc { min-width: 95px; font-size: 11px } }</style>
+<style>.wh-list th { white-space: normal; letter-spacing: .03em } .wh-list td.nw { white-space: nowrap } .wh-list td.nm { min-width: 230px } @media (max-width: 1450px) { .wh-list th, .wh-list td { padding: 8px 6px; font-size: 12.5px } .wh-list th { font-size: 10.5px; letter-spacing: 0 } .wh-list td.nm { min-width: 180px } }</style>
 {% if can('warehouse.work') %}
 <div class="wh-actions">
   {% for t, label, sub, ic in [('GRN', 'Goods receipt', 'Stock in from supplier', 'download'), ('DC', 'Goods issue (GIN)', 'Stock out of warehouse', 'truck'),
@@ -45,13 +45,12 @@
     <a class="btn light" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>
   </form>
   <div class="tablewrap"><table class="wh-list">
-    <tr><th>Item code</th><th>Other codes</th><th>Item</th><th>Packing</th>
+    <tr><th>Item code</th><th>Item</th><th>Packing</th>
       {% if not wid %}{% for w in whs %}<th class="n">{{ w.name }}</th>{% endfor %}{% endif %}
       <th class="n">Cartons</th><th class="n">Total qty</th>{% if show_cost %}<th class="n">Price</th>{% endif %}</tr>
     {% for r in rows %}
     <tr>
-      <td><a href="{{ url_for('wh.card', item_id=r.i.id, w=wid or '') }}"><b>{{ r.i.code or r.i.name }}</b></a></td>
-      <td class="oc">{% if r.i.retail_code %}<div><span>Retail:</span> {{ r.i.retail_code }}</div>{% endif %}{% if r.i.stock_code %}<div><span>Stock:</span> {{ r.i.stock_code }}</div>{% endif %}{% if r.i.barcode %}<div><span>Barcode:</span> {{ r.i.barcode }}</div>{% endif %}</td>
+      <td><a href="{{ url_for('wh.card', item_id=r.i.id, w=wid or '') }}"><b>{{ r.i.code or r.i.name }}</b></a>{% if r.i.barcode %}<div class="muted">{{ r.i.barcode }}</div>{% endif %}</td>
       <td class="nm">{{ r.i.description or r.i.name }}{% if r.i.location %} <span class="muted">· {{ r.i.location }}</span>{% endif %}</td><td class="nw">{{ r.packing }}</td>
       {% if not wid %}{% for w in whs %}<td class="n nw">{{ parts_text(r.by[w.id], r.i.unit) }}</td>{% endfor %}{% endif %}
       <td class="n nw">{% if r.s.on_hand <= 0 and not r.ctn %}<span class="tag over">out</span>{% else %}<b class="{{ 'red' if r.ctn < 0 }}">{{ '{:,.10g}'.format(r.ctn) if r.ctn }}</b>{% if r.low %} <span class="tag open">low</span>{% endif %}{% endif %}</td>

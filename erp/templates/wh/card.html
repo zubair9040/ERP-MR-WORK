@@ -7,7 +7,7 @@
 <div class="card" style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
   <span class="logo" style="width:48px;height:48px">{{ icon('box', 22) }}</span>
   <div style="flex:1;min-width:220px"><h2 style="margin:0">{{ it.description or it.name }}</h2>
-    <div class="muted">{{ it.code }}{% if it.barcode %} · barcode {{ it.barcode }}{% endif %}{% if it.location %} · location {{ it.location }}{% endif %} {% if it.retail_code %} · retail code {{ it.retail_code }}{% endif %}{% if it.stock_code %} · stock code {{ it.stock_code }}{% endif %} · {{ it.unit or 'no unit' }}</div></div>
+    <div class="muted">{{ it.code }}{% if it.barcode %} · barcode {{ it.barcode }}{% endif %}{% if it.location %} · location {{ it.location }}{% endif %}  · {{ it.unit or 'no unit' }}</div></div>
   {% if not is_rep() %}
   <a class="btn light small" href="{{ url_for('wh.doc_new', dtype='ADJ') }}">{{ icon('settings', 14) }} Adjust</a>
   <a class="btn light small" href="{{ url_for('wh.doc_new', dtype='TRF') }}">{{ icon('layers', 14) }} Transfer</a>{% endif %}
