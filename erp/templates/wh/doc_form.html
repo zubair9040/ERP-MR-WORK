@@ -3,6 +3,7 @@
 {% macro v(key, default='') %}{{ f[key] if f and f.get(key) not in (none, '') else default }}{% endmacro %}
 {% set cost_on = show_cost and dtype in ('GRN', 'OPN') %}
 {% block content %}
+<style>.szs { display: flex; gap: 6px; flex-wrap: wrap; margin: 5px 0 2px } .szs button { border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 3px 9px; font-size: 12px; cursor: pointer; color: inherit } .szs button.on { border-color: var(--accent); background: #eef2ff; color: var(--accent) } .szs button.over { border-color: #dc2626; background: #fef2f2; color: #dc2626 }</style>
 <form method="post" id="whform" autocomplete="off">
 {{ csrf_field() }}
 <input type="hidden" name="invoice_id" value="{{ v('invoice_id') }}"><input type="hidden" name="purchase_id" value="{{ v('purchase_id') }}">
@@ -106,6 +107,7 @@
   items.forEach(i => (i.alt || []).forEach(a => { byAlt[a] = i; }));   // retail code / stock software code
   const find = c => { const k = String(c).trim().replace(/\s+/g, ' ').toUpperCase(); return byCode[k] || byBar[String(c).trim()] || byAlt[k]; };
   const body = document.querySelector('#grid tbody');
+  let dirty = false;
   const wh = document.getElementById('wh');
   const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/,/g, '')); return isNaN(n) ? null : n; };
   const q = n => (Math.round(n * 1000) / 1000).toLocaleString('en-US', {maximumFractionDigits: 3});
@@ -160,8 +162,14 @@
     if (it) {
       code.value = it.code;
       tr.querySelector('.desc').innerHTML = esc(it.desc) + (it.loc ? ` <span class="muted">· ${esc(it.loc)}</span>` : '');
-      const p = tr.querySelector('[name=ppc]');
-      if (!p.value) p.value = it.ppc || 1;
+      const p = tr.querySelector('[name=ppc]'), sz = (it.sizes || {})[wh.value] || {}, inStock = Object.keys(sz);
+      const OUT = T === 'DC' || T === 'TRF' || T === 'ADJ';          // goods going out: only the sizes that are here; coming in or counting: every size it ever came in
+      if (!p.value || p.value === p.dataset.auto) p.value = p.dataset.auto = OUT && inStock.length === 1 ? inStock[0] : String(it.ppc || 1);
+      const ks = OUT ? inStock : [...new Set([...(it.known || []), ...inStock])].sort((x, y) => x - y);
+      if (ks.length > 1) {          // one item, more than one carton size: press the size
+        tr.querySelector('.desc').innerHTML += '<div class="szs">' + ks.map(k => `<button type="button" tabindex="-1" data-k="${esc(k)}" data-have="${sz[k] || 0}">1 CTN = ${esc(k)} ${esc(it.unit || 'PCS')}${sz[k] ? ` <b>${q(sz[k])} ctn</b>` : ''}</button>`).join('') + '</div>';
+        tr.querySelectorAll('.szs button').forEach(b => b.addEventListener('click', () => { p.value = b.dataset.k; dirty = true; recalc(); tr.querySelector('[name=ctn]').focus(); }));
+      }
       const c = tr.querySelector('[name=cost]');
       if (COST && c && !c.value && it.cost && !quiet) c.value = it.cost;
       code.classList.remove('bad');
@@ -183,7 +191,20 @@
     let b = 0; for (let k = rows.length - 1; k >= 0 && isEmpty(rows[k]); k--) b++;
     for (; b < 3; b++) addRow();
   }
+  function sizeMarks() {          // the picked size is marked; red = more cartons of this size than there are
+    const taken = {};
+    body.querySelectorAll('tr').forEach(tr => {
+      const k = num(tr.querySelector('[name=ppc]').value), c = num(tr.querySelector('[name=ctn]').value) || 0, key = tr.dataset.item + '/' + k;
+      taken[key] = (taken[key] || 0) + c;
+      tr.querySelectorAll('.szs button').forEach(b => {
+        const on = num(b.dataset.k) === k;
+        b.classList.toggle('on', on);
+        b.classList.toggle('over', on && (T === 'DC' || T === 'TRF') && taken[key] > num(b.dataset.have));
+      });
+    });
+  }
   function recalc() {
+    sizeMarks();
     let lines = 0, tq = 0, tv = 0, n = 0, tc = 0, sc = 0, ss = 0;
     const used = {}, cnt = {};  // stock already taken by earlier rows of the same item; counted so far (stock count)
     body.querySelectorAll('tr').forEach(tr => {
@@ -242,7 +263,7 @@
     ensure(); recalc();
   });
   document.querySelectorAll('.qb-fields input, .qb-bar input, .qb-notes input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); }));
-  let dirty = false, sending = false;
+  let sending = false;
   document.getElementById('whform').addEventListener('input', () => dirty = true);
   document.getElementById('whform').addEventListener('submit', () => sending = true);
   window.addEventListener('beforeunload', e => { if (dirty && !sending) { e.preventDefault(); e.returnValue = ''; } });

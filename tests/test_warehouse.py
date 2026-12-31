@@ -120,7 +120,7 @@ def test_opening_stock_from_excel_is_checked_first_and_never_counted_twice(app, 
         assert [lv[tf[k]]["on_hand"] for k in ("pen", "clip", "tray")] == [3840, 174, 135]
         assert {r["name"]: r["code"] for r in q("SELECT * FROM warehouses WHERE name LIKE 'WHT%'")} == {"WHT P.E.C.H.S": "WP", "WHT Uddin Building": "WUB"}
     page = c.get("/warehouse/").get_data(as_text=True)
-    assert "1 CTN = 6 / 12 KG" in _row(page, "WHTCLIP (TF)") and "133 PCS" in _row(page, "WHTTRAY")
+    assert "1 CTN = 6 KG 1 CTN = 12 KG" in _row(page, "WHTCLIP (TF)") and "133 PCS" in _row(page, "WHTTRAY")
     t, token = _load(c, [["WHT9222", "", "", "wht pechs", 10, 48]])                       # the same warehouse again
     assert "already has OPN-" in t
     ok["token"] = token
@@ -166,3 +166,35 @@ def test_item_list_import_takes_the_other_codes_and_the_carton(app, tf):
         assert q("SELECT retail_code FROM items WHERE id = ?", (tf["tray"],), one=True)["retail_code"] == "TR 1"
         x("DELETE FROM items WHERE code = 'WHTNEW'")
         commit()
+
+
+def test_one_item_code_can_come_in_more_than_one_carton_size(app, tf):
+    from erp import wh
+    c = _client(app, "admin", "admin12345")
+    _, token = _load(c, [["WHTTRAY", "", "", "WHT Size", 21, 6], ["WHTTRAY", "", "", "WHT Size", 4, 12]])
+    c.post("/warehouse/load", data={"_csrf": _tok(c, "/warehouse/load"), "step": "confirm", "token": token})
+    with app.app_context():
+        w = q("SELECT id FROM warehouses WHERE name = 'WHT Size'", one=True)["id"]
+
+    def doc(kind, ctn, ppc):
+        r = c.post(f"/warehouse/new/{kind}", data={"_csrf": _tok(c, f"/warehouse/new/{kind}"), "warehouse_id": w, "date": "2026-12-31", "code": ["WHTTRAY"], "ctn": [ctn], "ppc": [ppc],
+                                                    "loose": [""], "cost": [""], "note": [""]})
+        assert r.status_code == 302
+        return int(r.location.rstrip("/").split("/")[-1])
+
+    def grid(skip=None):
+        with app.test_request_context():
+            from flask import g
+            g.user = q("SELECT * FROM users WHERE username = 'admin'", one=True)
+            return next(i for i in wh.grid_items(skip) if i["code"] == "WHTTRAY")
+    r = _row(c.get(f"/warehouse/?w={w}").get_data(as_text=True), "WHTTRAY")
+    assert "1 CTN = 6 PCS 1 CTN = 12 PCS" in r and " 25 " in r and "174 PCS" in r
+    r = _row(c.get("/warehouse/").get_data(as_text=True), "WHTTRAY")
+    assert "21 × 6" in r and "4 × 12" in r
+    out = doc("DC", "4", "12")                                   # the 12 size is finished: only the 6 size is left, and the 6 size is not touched
+    assert grid()["sizes"] == {str(w): {"6": 21}} and grid(out)["sizes"] == {str(w): {"6": 21, "12": 4}}
+    doc("GRN", "5", "48")                                        # a size it never came in before: just typed, the code stays the same
+    assert grid()["sizes"] == {str(w): {"6": 21, "48": 5}} and grid()["known"] == ["6", "12", "48"]
+    book = openpyxl.load_workbook(io.BytesIO(c.get("/warehouse/?q=WHTTRAY&export=xlsx").data)).active
+    assert "21 × 6 + 5 × 48" in str([r for r in book.iter_rows(values_only=True)])
+    assert c.get("/warehouse/?q=WHTTRAY&export=pdf").status_code == 200

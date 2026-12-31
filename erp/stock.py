@@ -152,10 +152,10 @@ def line_pcs(ctn, ppc_, loose):
     return round((ctn or 0) * (ppc_ or 1) + (loose or 0), 3)
 
 
-def packing_by_wh():
+def packing_by_wh(exclude_doc=None):
     """{(item_id, warehouse_id): {ppc: cartons, 0: loose}} - stock by carton size, in date order (a stock count resets it)."""
     rows = q("""SELECT l.item_id, l.qty, l.ctn, l.ppc, l.loose, l.counted, d.type, d.id AS doc_id, d.warehouse_id, d.to_warehouse_id
-                FROM wh_lines l JOIN wh_docs d ON d.id = l.doc_id WHERE d.void = 0 ORDER BY d.date, d.id, l.sort""")
+                FROM wh_lines l JOIN wh_docs d ON d.id = l.doc_id WHERE d.void = 0 AND d.id != ? ORDER BY d.date, d.id, l.sort""", (exclude_doc or 0,))
     pk = {}  # (item, wh) -> {ppc: ctn, 0: loose}
 
     def parts(r):

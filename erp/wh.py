@@ -46,8 +46,16 @@ def grid_items(exclude_doc=None):
     show = sees_cost()
     rows = item_rows(st.levels(exclude_doc=exclude_doc), exclude_doc)
     alts = st.code_finder([i for i, _ in rows])[1]
+    sizes = {}                                           # {item: {warehouse: {quantity in a carton: cartons}}}
+    for (iid, wh_), p in st.packing_by_wh(exclude_doc).items():
+        full = {f"{k:.12g}": v for k, v in sorted(p.items()) if k and v > 0}
+        if full:
+            sizes.setdefault(iid, {})[str(wh_)] = full
+    known = {}                                           # every carton size this item ever came in, so it can be picked again
+    for r in q("SELECT DISTINCT l.item_id, l.ppc FROM wh_lines l JOIN wh_docs d ON d.id = l.doc_id WHERE d.void = 0 AND l.ctn != 0 AND l.ppc > 0"):
+        known.setdefault(r["item_id"], set()).add(r["ppc"])
     for i, s in rows:
-        out.append({"id": i["id"], "code": (i["code"] or i["name"]).upper(), "barcode": (i["barcode"] or "").strip(), "alt": alts.get(i["id"], []),
+        out.append({"id": i["id"], "code": (i["code"] or i["name"]).upper(), "barcode": (i["barcode"] or "").strip(), "alt": alts.get(i["id"], []), "sizes": sizes.get(i["id"], {}), "known": [f"{k:.12g}" for k in sorted(known.get(i["id"], set()) | ({i["pcs_per_ctn"]} if (i["pcs_per_ctn"] or 0) > 1 else set()))],
                     "desc": i["description"] or i["name"], "unit": i["unit"] or "", "loc": i["location"] or "", "ppc": st.ppc(i),
                     "cost": plain(s["avg_cost"]) if show else "", "price": plain(i["price"] or 0) if show else "", "wh": {str(k): v for k, v in s["by_wh"].items()}})
     return out
@@ -90,8 +98,10 @@ def home():
             continue
         by = {w["id"]: _parts(pk.get((i["id"], w["id"]), {})) for w in whs}
         shown = [v for w, v in by.items() if not wid or w == wid]
+        packs = {w["id"]: pk.get((i["id"], w["id"]), {}) for w in whs if not wid or w["id"] == wid}
+        sizes = sorted({k for p in packs.values() for k, v in p.items() if k and v})
         rows.append({"i": i, "s": s, "low": low, "by": by, "ctn": round(sum(v[0] for v in shown), 3), "loose": round(sum(v[1] for v in shown), 3),
-                     "packing": _packing_label(i, [pk.get((i["id"], w["id"]), {}) for w in whs])})
+                     "sizes": sizes if len(sizes) > 1 else [], "packs": packs, "packing": _packing_label(i, [pk.get((i["id"], w["id"]), {}) for w in whs])})
     show_cost = sees_cost()
     if request.args.get("export") in ("xlsx", "pdf"):
         cols = [w for w in whs if not wid or w["id"] == wid]
@@ -100,7 +110,13 @@ def home():
         data = []
         for r in rows:
             line = [r["i"]["code"], r["i"]["description"] or r["i"]["name"], r["packing"]]
-            line += [parts_text(r["by"][w["id"]], r["i"]["unit"]) if r["by"][w["id"]][1] else (r["by"][w["id"]][0] or "") for w in cols]
+            for w in cols:
+                ctn, loose = r["by"][w["id"]]
+                if r["sizes"]:                           # two carton sizes: 21 x 6 + 4 x 12
+                    p = r["packs"][w["id"]]
+                    line.append(" + ".join([f"{p[k]:,.10g} × {k:,.10g}" for k in r["sizes"] if p.get(k)] + ([f"{loose:,.10g} {r['i']['unit'] or 'PCS'}"] if loose else [])))
+                else:
+                    line.append(parts_text((ctn, loose), r["i"]["unit"]) if loose else (ctn or ""))
             line += [r["ctn"] or "", r["s"]["on_hand"], r["i"]["unit"]]
             if show_cost:
                 line += [int(round(r["i"]["price"] or 0)), r["s"]["sale_value"]]

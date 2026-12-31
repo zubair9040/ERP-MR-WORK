@@ -51,8 +51,8 @@
     {% for r in rows %}
     <tr>
       <td><a href="{{ url_for('wh.card', item_id=r.i.id, w=wid or '') }}"><b>{{ r.i.code or r.i.name }}</b></a>{% if r.i.barcode %}<div class="muted">{{ r.i.barcode }}</div>{% endif %}</td>
-      <td class="nm">{{ r.i.description or r.i.name }}{% if r.i.location %} <span class="muted">· {{ r.i.location }}</span>{% endif %}</td><td class="nw">{{ r.packing }}</td>
-      {% if not wid %}{% for w in whs %}<td class="n nw">{{ parts_text(r.by[w.id], r.i.unit) }}</td>{% endfor %}{% endif %}
+      <td class="nm">{{ r.i.description or r.i.name }}{% if r.i.location %} <span class="muted">· {{ r.i.location }}</span>{% endif %}</td><td class="nw">{% if r.sizes %}{% for k in r.sizes %}<div>1 CTN = {{ "{:,.10g}".format(k) }} {{ r.i.unit or "PCS" }}</div>{% endfor %}{% else %}{{ r.packing }}{% endif %}</td>
+      {% if not wid %}{% for w in whs %}<td class="n nw">{% if r.sizes %}{% for k in r.sizes %}<div>{% if r.packs[w.id].get(k) %}{{ "{:,.10g}".format(r.packs[w.id][k]) }} <span class="muted">× {{ "{:,.10g}".format(k) }}</span>{% else %}&nbsp;{% endif %}</div>{% endfor %}{% if r.by[w.id][1] %}<div>+ {{ "{:,.10g}".format(r.by[w.id][1]) }} {{ r.i.unit or "PCS" }}</div>{% endif %}{% else %}{{ parts_text(r.by[w.id], r.i.unit) }}{% endif %}</td>{% endfor %}{% endif %}
       <td class="n nw">{% if r.s.on_hand <= 0 and not r.ctn %}<span class="tag over">out</span>{% else %}<b class="{{ 'red' if r.ctn < 0 }}">{{ '{:,.10g}'.format(r.ctn) if r.ctn }}</b>{% if r.low %} <span class="tag open">low</span>{% endif %}{% endif %}</td>
       <td class="n nw">{% if r.s.on_hand %}<span class="{{ 'red' if r.s.on_hand < 0 }}">{{ '{:,.10g}'.format(r.s.on_hand) }}</span> <span class="muted">{{ r.i.unit or 'PCS' }}</span>{% endif %}</td>
       {% if show_cost %}<td class="n nw">{% if r.i.price %}{{ r.i.price|rate }}{% else %}<span class="tag open">no rate</span>{% endif %}</td>{% endif %}
