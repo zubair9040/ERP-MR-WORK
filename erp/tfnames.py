@@ -1,4 +1,4 @@
-"""Three Flowers item descriptions: the TF number (and the DL number of a Deli item) belongs at the very end ('BINDER CLIP 15MM THREE FLOWERS TF0015')."""
+"""Three Flowers item descriptions: the TF number (and the DL number of a DL brand item; DL and Deli are two brands) belongs at the very end ('BINDER CLIP 15MM THREE FLOWERS TF0015')."""
 import re
 
 _NUM = re.compile(r"(?<![A-Z0-9])(?:TF[A-Z]?|DL)[\s-]?\d[A-Z0-9]*(?:-\d+)?(?![A-Z0-9])", re.I)
