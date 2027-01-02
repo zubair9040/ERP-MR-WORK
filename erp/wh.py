@@ -140,6 +140,38 @@ def home():
                            out_count=sum(1 for i, s in every if s["on_hand"] <= 0), empty=not recent)
 
 
+@bp.route("/value")
+@roles(*VIEW)
+def value():
+    """What is left in the warehouse: quantity, cost and selling price of every item, with totals. The only warehouse report with amounts."""
+    if not sees_cost():
+        abort(403)
+    whs, wid = st.warehouses(), request.args.get("w", type=int)
+    lv, pk, rows = st.levels(), st.packing_by_wh(), []
+    s_ = " ".join(request.args.get("q", "").split()).lower()
+    for i, s in item_rows(lv):
+        left = s["by_wh"].get(wid, 0) if wid else s["on_hand"]
+        if left <= 0 or (s_ and not any(s_ in (i[k] or "").lower() for k in ("code", "name", "description", "retail_code", "stock_code"))):
+            continue
+        parts = [_parts(p) for (iid, w), p in pk.items() if iid == i["id"] and (not wid or w == wid)]
+        cost, price = s["avg_cost"] or 0, i["price"] or 0                 # the average cost of the item, the same in every warehouse
+        rows.append({"i": i, "ctn": round(sum(p[0] for p in parts), 3), "left": left, "cost": cost, "price": price,
+                     "cost_v": int(round(left * cost)), "sale_v": int(round(left * price)),
+                     "profit": int(round(left * price)) - int(round(left * cost)) if cost and price else None})
+    tot = {k: sum(r[k] or 0 for r in rows) for k in ("ctn", "cost_v", "sale_v", "profit")}
+    no_cost, no_rate = sum(1 for r in rows if not r["cost"]), sum(1 for r in rows if not r["price"])
+    wname = next((w["name"] for w in whs if w["id"] == wid), "All warehouses")
+    if request.args.get("export") in ("xlsx", "pdf"):
+        n = lambda v: int(v) if float(v).is_integer() else v
+        data = [[r["i"]["code"], r["i"]["description"] or r["i"]["name"], n(r["ctn"]) or "", n(r["left"]), r["i"]["unit"] or "PCS", int(round(r["cost"])) or "no cost",
+                 r["cost_v"] or "", int(round(r["price"])) or "no rate", r["sale_v"] or "", "" if r["profit"] is None else r["profit"]] for r in rows]
+        note = "".join(f" · {k} items have no {t}" for k, t in ((no_cost, "cost"), (no_rate, "rate")) if k)
+        return table_response(request.args["export"], f"Stock value report - {wname}", ["Item code", "Item", "Cartons", "Qty left", "U/M", "Cost for 1", "Total cost", "Selling price", "Total selling", "Difference"],
+                              data, {5, 6, 7, 8, 9}, ["Total", f"{len(rows)} items", n(tot["ctn"]), "", "", "", tot["cost_v"], "", tot["sale_v"], tot["profit"]],
+                              f"{wname} · as of {nice_date(today())}{note}")
+    return render_template("wh/value.html", rows=rows, whs=whs, wid=wid, tot=tot, no_cost=no_cost, no_rate=no_rate)
+
+
 @bp.route("/api/stock")
 @roles(*VIEW)
 def api_stock():

@@ -60,6 +60,7 @@
       <div class="navhead">Warehouse</div>
       <a href="{{ url_for('wh.home') }}" class="{{ 'on' if ep in ('wh.home', 'wh.card') }}">{{ icon('box') }}<span>Stock levels</span></a>
       <a href="{{ url_for('wh.docs') }}" class="{{ 'on' if ep.startswith('wh.doc') }}">{{ icon('list') }}<span>Stock documents</span></a>
+      {% if can('reports.costs') %}<a href="{{ url_for('wh.value') }}" class="{{ 'on' if ep == 'wh.value' }}">{{ icon('wallet') }}<span>Stock value report</span></a>{% endif %}
       <a href="{{ url_for('wh.movements') }}" class="{{ 'on' if ep == 'wh.movements' }}">{{ icon('chart') }}<span>Movements</span></a>
       {% if can('warehouse.manage') %}<a href="{{ url_for('wh.warehouses') }}" class="{{ 'on' if ep == 'wh.warehouses' }}">{{ icon('home') }}<span>Warehouses</span></a>{% endif %}
       {% endif %}

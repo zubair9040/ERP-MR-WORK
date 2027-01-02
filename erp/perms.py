@@ -237,7 +237,7 @@ RULES = {
     "ops.expenses": "expenses.view", "ops.expense_new": "expenses.create", "ops.expense_void": "expenses.void",
     "ops.stock": "warehouse.view", "ops.stock_card": "warehouse.view",
     "wh.home": "warehouse.view", "wh.api_stock": ("warehouse.view", "invoices.create"), "wh.card": "warehouse.view",
-    "wh.movements": "warehouse.view", "wh.docs": "warehouse.view", "wh.doc_view": "warehouse.view", "wh.doc_pdf": "warehouse.view",
+    "wh.movements": "warehouse.view", "wh.docs": "warehouse.view", "wh.value": "reports.costs", "wh.doc_view": "warehouse.view", "wh.doc_pdf": "warehouse.view",
     "wh.doc_new": "warehouse.work", "wh.doc_edit": "warehouse.work", "wh.doc_void": "warehouse.manage",
     "wh.warehouses": "warehouse.manage", "wh.load": "warehouse.manage", "wh.stock_sheet": "warehouse.work",
     "reports.index": ("reports.sales", "reports.finance"), "reports.sales": "reports.sales", "reports.payments": "reports.sales",

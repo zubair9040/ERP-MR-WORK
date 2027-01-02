@@ -214,3 +214,26 @@ def test_warehouse_prints_never_show_an_amount(app, tf):
             t = " ".join(p.extract_text() for p in PdfReader(io.BytesIO(c.get(r.location.rstrip("/") + ".pdf" + extra).data)).pages)
             assert "12" in t and "TOTAL" in t.upper()
             assert not any(v in t for v in ("77.25", "927.00", "COST", "VALUE", "Rs", "sale value"))
+
+
+def test_stock_value_report_shows_what_is_left_with_cost_and_selling_price(app, tf):
+    c = _client(app, "admin", "admin12345")
+    _, token = _load(c, [["WHTTRAY", "", "", "WHT Value", 3, 10], ["WHT9222", "", "", "WHT Value", 2, 48]])
+    c.post("/warehouse/load", data={"_csrf": _tok(c, "/warehouse/load"), "step": "confirm", "token": token})
+    with app.app_context():
+        w = q("SELECT id FROM warehouses WHERE name = 'WHT Value'", one=True)["id"]
+        price = q("SELECT price FROM items WHERE code = 'WHT9222'", one=True)["price"]
+        x("UPDATE items SET opening_cost = 1000 WHERE code = 'WHT9222'")
+        commit()
+    def rows(url):
+        book = openpyxl.load_workbook(io.BytesIO(c.get(url).data)).active
+        return {r[0]: r for r in book.iter_rows(values_only=True) if r[0]}
+    r = rows(f"/warehouse/value?w={w}&export=xlsx")
+    a = r["WHT9222"]
+    assert a[2:5] == (2, 96, a[4]) and a[5:] == (10, 960, price / 100, 96 * price / 100, 96 * price / 100 - 960)
+    assert set(r) & {"WHT9222", "WHTTRAY"} == {"WHT9222", "WHTTRAY"}
+    assert r["Total"][6] == sum(v[6] or 0 for k, v in r.items() if k.startswith("WHT")) and r["Total"][8] == sum(v[8] or 0 for k, v in r.items() if k.startswith("WHT"))
+    assert "Stock value report" in c.get("/warehouse/value").get_data(as_text=True)
+    assert c.get("/warehouse/value?export=pdf").status_code == 200
+    out = c.post("/warehouse/new/DC", data={"_csrf": _tok(c, "/warehouse/new/DC"), "warehouse_id": w, "date": "2026-12-31", "code": ["WHT9222"], "ctn": ["2"], "ppc": ["48"], "loose": [""], "cost": [""], "note": [""]})
+    assert out.status_code == 302 and "WHT9222" not in rows(f"/warehouse/value?w={w}&export=xlsx")      # nothing left: not on the report

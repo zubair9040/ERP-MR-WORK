@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Stock value report{% endblock %}
+{% block content %}
+<div class="stats">
+  <div class="stat"><div class="k"><span class="chip">{{ icon('box', 16) }}</span> Items left</div><div class="v">{{ rows|length }}</div><div class="muted">{{ '{:,.10g}'.format(tot.ctn) }} cartons</div></div>
+  <div class="stat"><div class="k"><span class="chip">{{ icon('wallet', 16) }}</span> Total cost</div><div class="v"><small>{{ cur }}</small>{{ tot.cost_v|money }}</div>
+    <div class="muted">{% if no_cost %}<span class="red">{{ no_cost }} items have no cost</span>{% else %}what the stock cost us{% endif %}</div></div>
+  <div class="stat s-ok"><div class="k"><span class="chip">{{ icon('trend', 16) }}</span> Total selling</div><div class="v"><small>{{ cur }}</small>{{ tot.sale_v|money }}</div>
+    <div class="muted">{% if no_rate %}<span class="red">{{ no_rate }} items have no rate</span>{% else %}at selling prices{% endif %}</div></div>
+  <div class="stat"><div class="k"><span class="chip">{{ icon('chart', 16) }}</span> Difference</div><div class="v"><small>{{ cur }}</small>{{ tot.profit|money }}</div><div class="muted">only items with cost and rate</div></div>
+</div>
+<div class="card">
+  <div class="chips">
+    <a href="{{ url_for('wh.value') }}" class="chip-l {{ 'on' if not wid }}">All warehouses</a>
+    {% for w in whs %}<a href="?w={{ w.id }}" class="chip-l {{ 'on' if wid == w.id }}">{{ w.name }}</a>{% endfor %}
+  </div>
+  <form class="filters">
+    {% if wid %}<input type="hidden" name="w" value="{{ wid }}">{% endif %}
+    <label>Search<input name="q" value="{{ request.args.q or '' }}" placeholder="Any code or name"></label>
+    <button class="btn grey">Filter</button>
+    {% set qs = request.query_string.decode() %}<a class="btn light" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>
+    <a class="btn light" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>
+  </form>
+  <div class="tablewrap"><table>
+    <tr><th>Item code</th><th>Item</th><th class="n">Cartons</th><th class="n">Qty left</th><th class="n">Cost for 1</th><th class="n">Total cost</th><th class="n">Selling price</th><th class="n">Total selling</th><th class="n">Difference</th></tr>
+    {% for r in rows %}<tr><td><a href="{{ url_for('wh.card', item_id=r.i.id, w=wid or '') }}"><b>{{ r.i.code or r.i.name }}</b></a></td><td>{{ r.i.description or r.i.name }}</td>
+      <td class="n">{{ '{:,.10g}'.format(r.ctn) if r.ctn }}</td><td class="n" style="white-space:nowrap">{{ '{:,.10g}'.format(r.left) }} <span class="muted">{{ r.i.unit or 'PCS' }}</span></td>
+      <td class="n">{% if r.cost %}{{ r.cost|rate }}{% else %}<span class="tag open">no cost</span>{% endif %}</td><td class="n">{{ r.cost_v|money if r.cost }}</td>
+      <td class="n">{% if r.price %}{{ r.price|rate }}{% else %}<span class="tag open">no rate</span>{% endif %}</td><td class="n">{{ r.sale_v|money if r.price }}</td>
+      <td class="n">{% if r.profit is not none %}<span class="{{ 'red' if r.profit < 0 }}">{{ r.profit|money }}</span>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="9" class="muted">Nothing is left in stock.</td></tr>{% endfor %}
+    <tr class="total"><td colspan="2">{{ rows|length }} items</td><td class="n">{{ '{:,.10g}'.format(tot.ctn) }}</td><td></td><td></td><td class="n">{{ tot.cost_v|money }}</td><td></td><td class="n">{{ tot.sale_v|money }}</td><td class="n">{{ tot.profit|money }}</td></tr>
+  </table></div>
+</div>
+{% endblock %}
