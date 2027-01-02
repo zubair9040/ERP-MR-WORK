@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Load opening stock{% endblock %}
 {% block content %}
+{% from "wh/_eye.html" import sv, eye, eyebtn with context %}
 {% if not data %}
 <div class="grid2">
   <div class="card">
@@ -25,11 +26,11 @@
   <h3>Check before loading</h3>
   <p class="muted">{{ data.name }} · stock date {{ data.date|d }}. Nothing is saved yet.</p>
   <div class="tablewrap"><table>
-    <tr><th>Warehouse</th><th class="n">Lines</th><th class="n">Cartons</th><th class="n">Loose</th>{% if show_cost %}<th class="n">Sale value</th>{% endif %}<th></th></tr>
+    <tr><th>Warehouse</th><th class="n">Lines</th><th class="n">Cartons</th><th class="n">Loose</th>{% if show_cost %}<th class="n">Sale value {{ eye() }}</th>{% endif %}<th></th></tr>
     {% for r in groups %}<tr><td><b>{{ r.name }}</b></td><td class="n">{{ r.lines|length }}</td><td class="n">{{ '{:,.10g}'.format(r.ctn) }}</td><td class="n">{{ '{:,.10g}'.format(r.loose) if r.loose }}</td>
-      {% if show_cost %}<td class="n">{{ r.value|money }}</td>{% endif %}
+      {% if show_cost %}<td class="n">{{ sv(r.value|money) }}</td>{% endif %}
       <td>{% if not r.id %}<span class="tag open">new warehouse will be made</span>{% endif %}{% for o in r.old %} <a class="tag over" target="_blank" href="{{ url_for('wh.doc_view', did=o.id) }}">already has {{ doc_no('OPN', o.number) }}</a>{% endfor %}</td></tr>{% endfor %}
-    <tr class="total"><td>Total</td><td class="n">{{ data.lines|length }}</td><td class="n">{{ '{:,.10g}'.format(groups|sum(attribute='ctn')) }}</td><td class="n">{{ '{:,.10g}'.format(groups|sum(attribute='loose')) }}</td>{% if show_cost %}<td class="n">{{ groups|sum(attribute='value')|money }}</td>{% endif %}<td></td></tr>
+    <tr class="total"><td>Total</td><td class="n">{{ data.lines|length }}</td><td class="n">{{ '{:,.10g}'.format(groups|sum(attribute='ctn')) }}</td><td class="n">{{ '{:,.10g}'.format(groups|sum(attribute='loose')) }}</td>{% if show_cost %}<td class="n">{{ sv(groups|sum(attribute='value')|money) }}</td>{% endif %}<td></td></tr>
   </table></div>
   {% if data.bad %}<div class="flash err" style="margin-top:14px;display:block"><b>{{ data.bad|length }} row{{ 's' if data.bad|length != 1 }} can't be loaded and will be left out:</b>
     <ul style="margin:6px 0 0">{% for b in data.bad[:60] %}<li>Row {{ b.row }}, {{ b.code }}: {{ b.why }}</li>{% endfor %}{% if data.bad|length > 60 %}<li>… and {{ data.bad|length - 60 }} more</li>{% endif %}</ul></div>{% endif %}

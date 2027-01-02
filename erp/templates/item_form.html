@@ -2,6 +2,7 @@
 {% block title %}{{ 'Edit item' if it else 'New item' }}{% endblock %}
 {% macro v(k, d='') %}{{ request.form[k] if request.form and k in request.form else (it[k] if it else d) }}{% endmacro %}
 {% block content %}
+{% from "wh/_eye.html" import sv, eye, eyebtn with context %}
 <form method="post" class="card itemform">
   {{ csrf_field() }}
   <style>
@@ -61,7 +62,7 @@
       <label class="for-stock">Barcode (for scanning)<input name="barcode" value="{{ v('barcode') }}"></label>
       <label class="for-stock">Location / shelf<input name="location" value="{{ v('location') }}" placeholder="e.g. Rack A-3"></label>
       <label class="for-stock">Minimum stock (low-stock alert)<input name="reorder_level" value="{{ request.form.reorder_level if request.form else ('%g'|format(it.reorder_level) if it and it.reorder_level else '') }}" inputmode="decimal"></label>
-      <label class="for-stock">Standard cost per piece<input name="opening_cost" value="{{ request.form.opening_cost if request.form else (it.opening_cost|plain if it and it.opening_cost else '') }}" inputmode="decimal"></label>
+      <label class="for-stock"><span style="display:flex">Standard cost per piece {{ eye() }}</span><input name="opening_cost" class="hide-amt" value="{{ request.form.opening_cost if request.form else (it.opening_cost|plain if it and it.opening_cost else '') }}" inputmode="decimal"></label>
       <label class="check"><input type="checkbox" name="active" {{ 'checked' if not it or it.active }}> Active</label>
     </div></details></div>
   <button class="btn">Save item</button> <a href="{{ url_for('sales.items') }}">Cancel</a>

@@ -3,7 +3,8 @@
   const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
   function val(cell) {
     if (!cell) return { t: 's', v: '' };
-    const raw = (cell.dataset.sort != null ? cell.dataset.sort : cell.textContent).replace(/\s+/g, ' ').trim();
+    const hid = cell.querySelector && cell.querySelector('.sv');      // an amount behind the eye sorts by the amount, not by the dots
+    const raw = (cell.dataset.sort != null ? cell.dataset.sort : hid ? hid.dataset.v : cell.textContent).replace(/\s+/g, ' ').trim();
     if (raw === '' || raw === '—' || raw === '-') return { t: 'e', v: 0 };
     let m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(raw);
     if (m && MON[m[2].toLowerCase()] != null) return { t: 'n', v: new Date(+m[3], MON[m[2].toLowerCase()], +m[1]).getTime() };

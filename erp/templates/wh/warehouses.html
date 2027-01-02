@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Warehouses{% endblock %}
 {% block content %}
+{% from "wh/_eye.html" import sv, eye, eyebtn with context %}
 <div class="dash" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">
   {% for r in rows %}
   <div class="card wh-card {{ 'off' if not r.w.active }}">
@@ -20,7 +21,7 @@
       <a class="btn light small" href="?edit={{ r.w.id }}">Edit</a>
     </div>
     <div class="wh-nums"><div><b>{{ r['items'] }}</b><span>items</span></div><div><b>{{ '{:,.0f}'.format(r.units) }}</b><span>cartons</span></div>
-      {% if r['value'] is not none %}<div><b>{{ '{:,.0f}'.format(r['value']/100) }}</b><span>sale value</span></div>{% endif %}</div>
+      {% if r['value'] is not none %}<div><b>{{ sv('{:,.0f}'.format(r['value']/100)) }}</b><span style="display:inline-flex;align-items:center">sale value {{ eye() }}</span></div>{% endif %}</div>
     <a href="{{ url_for('wh.home', w=r.w.id) }}">View stock →</a>
     {% endif %}
   </div>

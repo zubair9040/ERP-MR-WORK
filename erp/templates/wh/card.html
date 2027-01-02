@@ -4,6 +4,7 @@
   <a class="btn grey" href="?{{ qs }}{{ '&' if qs }}export=xlsx">{{ icon('excel', 16) }} Excel</a>
   <a class="btn grey" target="_blank" href="?{{ qs }}{{ '&' if qs }}export=pdf">{{ icon('pdf', 16) }} PDF</a>{% endblock %}
 {% block content %}
+{% from "wh/_eye.html" import sv, eye, eyebtn with context %}
 <div class="card" style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
   <span class="logo" style="width:48px;height:48px">{{ icon('box', 22) }}</span>
   <div style="flex:1;min-width:220px"><h2 style="margin:0">{{ it.description or it.name }}</h2>
@@ -19,8 +20,8 @@
   <div class="stat"><div class="k"><span class="chip">{{ icon('home', 16) }}</span> {{ w.name }}</div><div class="v">{{ qty_fmt(lv.by_wh.get(w.id, 0)) }}</div>
     <div class="muted"><a href="?w={{ w.id }}">Movements in {{ w.name }}</a></div></div>
   {% endfor %}
-  {% if show_cost %}<div class="stat s-ok"><div class="k"><span class="chip">{{ icon('wallet', 16) }}</span> Avg cost / value</div><div class="v" style="font-size:19px"><small>{{ cur }}</small>{{ lv.avg_cost|money }}</div>
-    <div class="muted">Value {{ lv.value|money }}</div></div>{% endif %}
+  {% if show_cost %}<div class="stat s-ok"><div class="k"><span class="chip">{{ icon('wallet', 16) }}</span> Avg cost / value {{ eye() }}</div><div class="v" style="font-size:19px"><small>{{ cur }}</small>{{ sv(lv.avg_cost|money) }}</div>
+    <div class="muted">Value {{ sv(lv.value|money) }}</div></div>{% endif %}
 </div>
 <div class="card">
   <div class="chips">

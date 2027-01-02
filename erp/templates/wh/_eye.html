@@ -1,0 +1,4 @@
+{# an amount that is hidden until the eye is pressed (static/eye.js) #}
+{% macro sv(t) %}<span class="sv" data-v="{{ t }}">&bull;&bull;&bull;&bull;&bull;&bull;</span>{% endmacro %}
+{% macro eye() %}<button type="button" class="eye" data-eye title="Show / hide the costs and values" aria-label="Show or hide the costs and values" aria-pressed="false" style="margin-left:auto">{{ icon('eye', 18) }}</button>{% endmacro %}
+{% macro eyebtn() %}<button type="button" class="btn light" data-eye title="Show / hide the costs and values" aria-pressed="false">{{ icon('eye', 16) }} Show / hide costs</button>{% endmacro %}

@@ -273,3 +273,22 @@ def test_a_new_selling_price_shows_on_the_bill_and_in_the_warehouse(app, tf):
     assert seen() == (45500, 45500, None)
     save(price="455", **{f"cp_{tf['co']}": "470"})
     assert seen() == (47000, 47000, None)
+
+
+def test_costs_and_values_are_behind_the_eye_on_every_warehouse_page(app, tf):
+    """Cost, total value, difference and % are not written as open text; selling price and quantities stay open."""
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        w = q("SELECT id FROM warehouses WHERE active = 1 ORDER BY id LIMIT 1", one=True)["id"]
+    r = c.post("/warehouse/new/GRN", data={"_csrf": _tok(c, "/warehouse/new/GRN"), "warehouse_id": str(w), "date": "2030-02-01", "action": "save", "code": ["WHT9222"], "ctn": ["2"],
+                                           "ppc": ["48"], "loose": [""], "cost": ["311.45"], "note": [""]})
+    assert r.status_code == 302, r.get_data(as_text=True)[:400]
+    doc = r.headers["Location"]
+    for url in ("/warehouse/value", f"/warehouse/item/{tf['pen']}", doc, "/warehouse/warehouses", "/warehouse/"):
+        t = c.get(url).get_data(as_text=True)
+        assert "data-eye" in t and 'class="sv"' in t, url
+        body = re.sub(r"<(script|style).*?</\1>", "", t[t.index('class="sv"') - 200:], flags=re.S)
+        seen = re.sub(r"<[^>]+>", " ", body)
+        assert "311.45" not in seen and "29,899" not in seen, url
+    assert 'class="r hide-amt"' in c.get("/warehouse/new/GRN").get_data(as_text=True)
+    assert "hide-amt" in c.get(f"/items/{tf['pen']}/edit").get_data(as_text=True)

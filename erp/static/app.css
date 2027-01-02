@@ -590,6 +590,8 @@ tr.subtot td { font-weight: 700; background: var(--head-bg, #f6f7fb) }
 .eye { border: 0; background: transparent; cursor: pointer; padding: 2px 6px; border-radius: 6px; color: var(--muted); display: inline-flex; align-items: center }
 .eye:hover, .eye.on { color: var(--accent); background: rgba(99,102,241,.12) }
 .sv { cursor: pointer }
+.amt-on .amt-neg { color: var(--bad-ink) }
+body:not(.amt-on) input.hide-amt:not(:focus) { -webkit-text-security: disc }      /* a typed cost: dots until the eye is pressed or the box is being typed in */
 
 .cosel .optrow { display: flex; align-items: center } .cosel .optrow .opt { flex: 1; min-width: 0 }
 .cosel .ckl { padding: 0 4px 0 8px; display: flex; cursor: pointer } .cosel .ckl input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); cursor: pointer }

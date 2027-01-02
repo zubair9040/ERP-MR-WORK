@@ -5,6 +5,7 @@
   {% if not doc.void %}<a class="btn grey" href="{{ url_for('wh.doc_edit', did=doc.id) }}">Edit</a>{% endif %}
 {% endblock %}
 {% block content %}
+{% from "wh/_eye.html" import sv, eye, eyebtn with context %}
 <div class="grid2">
   <div class="card">
     <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px">
@@ -37,8 +38,8 @@
 {% if doc.type != 'CNT' %}<div class="doc-sum" style="margin:0 0 14px">
   <div><small>Total cartons</small><b>{{ qty_fmt(total_ctn) }}</b></div>
   <div><small>Total quantity</small><b>{{ qty_fmt(total_pcs) }}</b></div>
-  {% if show_cost %}<div class="cost"><small>Total cost value</small><b>{{ cur }} {{ cost_value|money }}</b></div>
-  <div class="sale"><small>Total sale value</small><b>{{ cur }} {{ sale_value|money }}</b></div>{% endif %}
+  {% if show_cost %}<div class="cost"><small style="display:flex">Total cost value {{ eye() }}</small><b>{{ cur }} {{ sv(cost_value|money) }}</b></div>
+  <div class="sale"><small style="display:flex">Total sale value {{ eye() }}</small><b>{{ cur }} {{ sv(sale_value|money) }}</b></div>{% endif %}
 </div>{% endif %}
 <div class="card">
   <div class="tablewrap"><table>
@@ -55,11 +56,11 @@
       <td class="n">{{ qty_fmt(l.ctn) if l.ctn else '' }}</td><td class="n muted">{{ qty_fmt(l.ppc) if l.ctn else '' }}</td>
       <td class="n">{{ qty_fmt(l.loose) if l.loose else ('' if l.ctn is not none else qty_fmt(l.qty)) }}</td>
       <td class="n"><b>{{ ('+' if doc.type == 'ADJ' and l.qty > 0 else '') ~ '{:,.10g}'.format(l.qty) }}</b> <span class="muted">{{ l.unit }}</span></td>
-      {% if show_cost and doc.type in ('GRN', 'OPN') %}<td class="n">{{ l.unit_cost|money }}</td><td class="n">{{ (l.qty * l.unit_cost)|round|int|money }}</td>{% endif %}
+      {% if show_cost and doc.type in ('GRN', 'OPN') %}<td class="n">{{ sv(l.unit_cost|money) }}</td><td class="n">{{ sv((l.qty * l.unit_cost)|round|int|money) }}</td>{% endif %}
       <td class="muted">{{ l.note }}</td></tr>{% endfor %}
     <tr class="total"><td colspan="3">{{ lines|length }} lines</td><td class="n">{{ qty_fmt(lines|selectattr('ctn')|map(attribute='ctn')|map('abs')|sum) }}</td><td></td><td></td>
       <td class="n">{{ qty_fmt(lines|map(attribute='qty')|map('abs')|sum) }}</td>
-      {% if show_cost and doc.type in ('GRN', 'OPN') %}<td></td><td class="n">{{ total_value|money }}</td>{% endif %}<td></td></tr>
+      {% if show_cost and doc.type in ('GRN', 'OPN') %}<td></td><td class="n">{{ sv(total_value|money) }}</td>{% endif %}<td></td></tr>
   {% endif %}
   </table></div>
 </div>

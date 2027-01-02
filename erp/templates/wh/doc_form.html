@@ -3,6 +3,7 @@
 {% macro v(key, default='') %}{{ f[key] if f and f.get(key) not in (none, '') else default }}{% endmacro %}
 {% set cost_on = show_cost and dtype in ('GRN', 'OPN') %}
 {% block content %}
+{% from "wh/_eye.html" import sv, eye, eyebtn with context %}
 <style>.szs { display: flex; gap: 6px; flex-wrap: wrap; margin: 5px 0 2px } .szs button { border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 3px 9px; font-size: 12px; cursor: pointer; color: inherit } .szs button.on { border-color: var(--accent); background: #eef2ff; color: var(--accent) } .szs button.over { border-color: #dc2626; background: #fef2f2; color: #dc2626 }</style>
 <form method="post" id="whform" autocomplete="off">
 {{ csrf_field() }}
@@ -68,7 +69,7 @@
             <th class="c-qty" style="width:70px">IN 1 CTN</th>
             <th class="c-qty" style="width:75px">{{ '+/− LOOSE' if dtype == 'ADJ' else 'LOOSE' }}</th>
             <th class="c-qty" style="width:105px">TOTAL</th>
-            {% if cost_on %}<th class="c-price">COST FOR 1</th><th class="c-amt">VALUE</th>{% endif %}
+            {% if cost_on %}<th class="c-price">COST FOR 1 {{ eye() }}</th><th class="c-amt">VALUE</th>{% endif %}
             <th class="c-qty" style="width:90px">{{ 'DIFFERENCE' if dtype == 'CNT' else 'AFTER' }}</th>
             <th style="width:110px">NOTE</th><th class="c-x"></th></tr></thead>
           <tbody></tbody>
@@ -79,8 +80,8 @@
       {% if dtype != 'CNT' %}<div class="doc-sum">
         <div><small>Total cartons</small><b id="s_ctn">0</b></div>
         <div><small>Total quantity</small><b id="s_pcs">0</b></div>
-        {% if show_cost %}<div class="cost"><small>Total cost value</small><b id="s_cost">0.00</b></div>
-        <div class="sale"><small>Total sale value</small><b id="s_sale">0.00</b></div>{% endif %}
+        {% if show_cost %}<div class="cost"><small style="display:flex">Total cost value {{ eye() }}</small><b id="s_cost">0.00</b></div>
+        <div class="sale"><small style="display:flex">Total sale value {{ eye() }}</small><b id="s_sale">0.00</b></div>{% endif %}
       </div>{% endif %}
       <div class="qb-bottom">
         <div class="qb-notes" style="max-width:none"><label>NOTES<input name="notes" value="{{ v('notes') }}"></label></div>
@@ -126,7 +127,7 @@
       <td><input name="ppc" class="r ppc" value="${esc(d.ppc)}" inputmode="decimal" title="Quantity in one carton (change it if this lot has a different carton size)"></td>
       <td><input name="loose" class="r" value="${esc(d.loose)}" inputmode="decimal"></td>
       <td class="amt tot"></td>
-      ${COST ? `<td><input name="cost" class="r" value="${esc(d.cost)}" inputmode="decimal"></td><td class="amt val"></td>` : '<input type="hidden" name="cost" value="">'}
+      ${COST ? `<td><input name="cost" class="r hide-amt" value="${esc(d.cost)}" inputmode="decimal"></td><td class="amt val"></td>` : '<input type="hidden" name="cost" value="">'}
       <td class="amt after"></td>
       <td><input name="note" value="${esc(d.note)}"></td>
       <td><button type="button" class="del" tabindex="-1">✕</button></td>`;
@@ -241,7 +242,7 @@
       if (COST) {
         const c = num(tr.querySelector('[name=cost]').value) || 0;
         const v = qv ? qv * c : 0; tv += v;
-        tr.querySelector('.val').textContent = v ? money(v) : '';
+        svSet(tr.querySelector('.val'), v ? money(v) : '');
       }
     });
     document.getElementById('f_lines').textContent = lines + ' line' + (lines === 1 ? '' : 's');
@@ -249,8 +250,8 @@
     document.getElementById('f_ctn').textContent = tc ? q(tc) + ' ctn' : '';
     const S = id => document.getElementById(id);
     if (S('s_ctn')) { S('s_ctn').textContent = q(tc); S('s_pcs').textContent = q(tq); }
-    if (S('s_cost')) { S('s_cost').textContent = money(sc); S('s_sale').textContent = money(ss); }
-    if (COST) document.getElementById('f_val').textContent = money(tv);
+    if (S('s_cost')) { svSet(S('s_cost'), money(sc)); svSet(S('s_sale'), money(ss)); }
+    if (COST) svSet(document.getElementById('f_val'), money(tv));
   }
   JSON.parse(document.getElementById('rowdata').textContent).forEach(addRow);
   ensure(); recalc();
