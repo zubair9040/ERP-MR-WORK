@@ -198,7 +198,7 @@ class Head(Flowable):
     def wrap(self, aw, ah):
         self.width = aw
         self.k = 1.0 if aw > 150 * mm else 0.78
-        self.height = (29.5 * self.k + (11 * self.k if self.info else 0) + (5 if self.subtitle else 0)) * mm
+        self.height = (29.5 * self.k + (13 * self.k if self.info else 0) + (5 if self.subtitle else 0)) * mm
         return aw, self.height
 
     def draw(self):
@@ -212,10 +212,10 @@ class Head(Flowable):
             for n, (a, b) in enumerate(self.info):
                 c.setFillColor(GREY)
                 c.setFont("Inter-Regular", 6.8 * k)
-                c.drawString((n * step - 2.1) * mm, (y - 1.5 * k) * mm, a.upper())
+                c.drawString((n * step - 2.1) * mm, (y - 3.5 * k) * mm, a.upper())
                 c.setFillColor(INK)
                 c.setFont("Inter-Bold", fit(b, "Inter-Bold", 9.5 * k, step - 2))
-                c.drawString((n * step - 2.1) * mm, (y - 6 * k) * mm, b)
+                c.drawString((n * step - 2.1) * mm, (y - 8 * k) * mm, b)
         if self.subtitle:
             c.setFillColor(GREY)
             c.setFont("Inter-Regular", fit(self.subtitle, "Inter-Regular", 8, w))
