@@ -7,6 +7,7 @@
   {% if can('admin.import') or can('items.edit') %}<a class="btn" href="{{ url_for('importer.index', kind='items') }}">{{ icon('upload', 16) }} Import items from Excel</a>{% endif %}
   {% if can('items.edit') %}<a class="btn light" href="{{ url_for('sales.items_import_sample') }}">{{ icon('excel', 16) }} Download the sample Excel file</a>{% endif %}
   <a class="btn light" href="{{ url_for('sales.items_export') }}" title="All items in one Excel sheet: change prices, names, categories in bulk, then load it back with Import and tick Update">{{ icon('excel', 16) }} Export all items to edit in Excel</a>
+  {% if n_last %}<a class="btn light" href="{{ url_for('sales.items_number_last') }}" title="See the old and the new description before you save">{{ icon('edit', 16) }} Put TF number at the end ({{ n_last }})</a>{% endif %}
   <span class="muted" style="font-size:12.5px">To change many items: export, edit in Excel, then Import again and tick <b>Update records that already exist</b>. Price column: <b>Rates GST exclusive</b> (the 18% GST is added on the bill).</span></div>{% endif %}
 <div class="card">
 <style>

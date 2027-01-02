@@ -292,3 +292,21 @@ def test_costs_and_values_are_behind_the_eye_on_every_warehouse_page(app, tf):
         assert "311.45" not in seen and "29,899" not in seen, url
     assert 'class="r hide-amt"' in c.get("/warehouse/new/GRN").get_data(as_text=True)
     assert "hide-amt" in c.get(f"/items/{tf['pen']}/edit").get_data(as_text=True)
+
+
+def test_tf_number_to_the_end_is_shown_first_and_only_the_ticked_are_saved(app, tf):
+    c = _client(app, "admin", "admin12345")
+    with app.app_context():
+        x("UPDATE items SET name = 'TF90091 Correction pen' WHERE id = ?", (tf["pen"],))
+        x("UPDATE items SET name = 'TF90092 Clip kg' WHERE id = ?", (tf["clip"],))
+        x("UPDATE items SET name = 'TF90093 Bank item' WHERE id = ?", (tf["bank"],))          # a shared bank item is never touched
+        commit()
+
+    def names():
+        with app.app_context():
+            return [q("SELECT name, price FROM items WHERE id = ?", (tf[k],), one=True)["name"] for k in ("pen", "clip", "bank")]
+    t = c.get("/items/number-last").get_data(as_text=True)
+    assert "Correction pen TF90091" in t and "Clip kg TF90092" in t and "TF90093" not in t
+    assert names()[0] == "TF90091 Correction pen"          # looking changes nothing
+    assert c.post("/items/number-last", data={"_csrf": _tok(c, "/items/number-last"), "pick": [f"{tf['pen']}:name", f"{tf['bank']}:name"]}).status_code == 302
+    assert names() == ["Correction pen TF90091", "TF90092 Clip kg", "TF90093 Bank item"]

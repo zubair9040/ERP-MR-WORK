@@ -624,7 +624,8 @@ def items():
                        WHERE 1 = 1 {act}{ow} {cw} {"AND c.company_id = :cof" if co_f else ""} GROUP BY c.id ORDER BY c.name COLLATE NOCASE""", {**ca, **oa, **({"cof": co_f} if co_f else {})})
     n_general = q(f"SELECT COUNT(*) AS n FROM items i WHERE i.kind = 'item' {act}{ow}{gw}", oa, one=True)["n"]
     keep = {k: a.getlist(k) for k in ("q", "category", "company", "sort", "inactive") if a.get(k)}        # choosing another customer keeps the search
-    return render_template("items.html", rows=rows[:3000], kinds=ITEM_KINDS, co_f=co_f, comps=companies(), cust_id=cust_id, cust_txt=cust_txt, with_items=with_items, general=general,
+    n_last = len(_number_last_changes()[0]) if general and can("items.edit") else 0
+    return render_template("items.html", n_last=n_last, rows=rows[:3000], kinds=ITEM_KINDS, co_f=co_f, comps=companies(), cust_id=cust_id, cust_txt=cust_txt, with_items=with_items, general=general,
                            tabs=sorted(with_items, key=lambda r: -r["n"])[:8], n_all=sum(r["n"] for r in with_items), n_general=n_general, fixed=fixed, keep=keep,
                            cats=ITEM_CATEGORIES, cats_sel=cats_sel, truncated=len(rows) > 3000,
                            filtered=bool(s or cats_sel or cust_id or cust_txt or a.get("inactive") or a.get("sort") or co_f or todo), n_todo=_n_todo(),
@@ -851,6 +852,35 @@ def items_activate():
 def _back_items():
     back = request.form.get("back", "")
     return redirect(back if back.startswith("/") and not back.startswith("//") else url_for("sales.items"))
+
+
+def _number_last_changes():
+    """The descriptions of the firms with their own item list (Three Flowers) where the TF number is not at the end, and those without one."""
+    from .companies import price_mode
+    from .tfnames import changes
+    here = current_companies()
+    ids = [c_["id"] for c_ in companies() if price_mode(c_) != "customer" and (not here or c_["id"] in here)]
+    if not ids:
+        return [], []
+    return changes(q(f"SELECT id, code, name, description FROM items WHERE kind = 'item' AND company_id IN ({','.join('?' * len(ids))}) ORDER BY code", ids))
+
+
+@bp.route("/items/number-last", methods=["GET", "POST"])
+def items_number_last():
+    """Old and new description side by side; only the ticked ones are saved."""
+    staff_only()
+    move, missing = _number_last_changes()
+    if request.method == "POST":
+        pick = set(request.form.getlist("pick"))
+        n = 0
+        for r in move + missing:
+            if f"{r['id']}:{r['field']}" in pick:
+                x(f"UPDATE items SET {r['field']} = ? WHERE id = ?", (r["new"], r["id"]))          # field is 'name' or 'description' (tfnames.changes)
+                n += 1
+        commit()
+        flash(f"{n} description(s) saved: the TF number is at the end." if n else "Nothing was ticked, so nothing was changed.", "ok" if n else "err")
+        return redirect(url_for("sales.items"))
+    return render_template("items_number_last.html", move=move, missing=missing)
 
 
 @bp.route("/items/change-price", methods=["POST"])

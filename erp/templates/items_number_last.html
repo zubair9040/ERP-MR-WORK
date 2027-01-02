@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Item number at the end{% endblock %}
+{% block content %}
+<style>.nl td { vertical-align: top } .nl .old { color: var(--muted) } .nl .new { font-weight: 600 } .nl input { width: 18px; height: 18px }</style>
+{% macro tbl(rows, on) %}<div class="tablewrap"><table class="nl nosort">
+  <tr><th><input type="checkbox" {{ 'checked' if on }} onclick="this.closest('table').querySelectorAll('input[name=pick]').forEach(b => b.checked = this.checked)" aria-label="Tick all"></th><th>Item code</th><th>Now</th><th>New</th></tr>
+  {% for r in rows %}<tr><td><input type="checkbox" name="pick" value="{{ r.id }}:{{ r.field }}" {{ 'checked' if on }} aria-label="{{ r.code }}"></td><td><b>{{ r.code }}</b></td><td class="old">{{ r.old }}</td><td class="new">{{ r.new }}</td></tr>{% endfor %}
+</table></div>{% endmacro %}
+{% if not move and not missing %}<div class="card"><p>Every description already has its TF number at the end.</p><a class="btn" href="{{ url_for('sales.items') }}">Back to items</a></div>
+{% else %}
+<form method="post">{{ csrf_field() }}
+  {% if move %}<div class="card"><h3>Number goes to the end: {{ move|length }}</h3>
+    <p class="muted">Nothing is saved yet. Take a tick away to leave that item as it is. Prices, stock and old bills do not change.</p>{{ tbl(move, True) }}</div>{% endif %}
+  {% if missing %}<div class="card"><h3>No TF number in the description: {{ missing|length }}</h3>
+    <p class="muted">These are not ticked. Tick the ones where the number should be added at the end.</p>{{ tbl(missing, False) }}</div>{% endif %}
+  <button class="btn">Save the ticked descriptions</button> <a href="{{ url_for('sales.items') }}">Cancel</a>
+</form>{% endif %}
+{% endblock %}
