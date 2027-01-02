@@ -235,7 +235,7 @@ def test_stock_value_report_shows_what_is_left_with_cost_and_selling_price(app, 
         return {r[0]: r for r in book.iter_rows(values_only=True) if r[0]}
     r = rows(f"/warehouse/value?w={w}&export=xlsx")
     a = r["WHT9222"]
-    assert a[2:5] == (2, 96, a[4]) and a[5:] == (10, 960, price / 100, 96 * price / 100, 96 * price / 100 - 960)
+    assert a[2:5] == (2, 96, a[4]) and a[5:] == (10, 960, price / 100, 96 * price / 100, 96 * price / 100 - 960, pytest.approx((price - 1000) / 1000, abs=0.0006))
     assert set(r) & {"WHT9222", "WHTTRAY"} == {"WHT9222", "WHTTRAY"}
     assert r["Total"][6] == sum(v[6] or 0 for k, v in r.items() if k.startswith("WHT")) and r["Total"][8] == sum(v[8] or 0 for k, v in r.items() if k.startswith("WHT"))
     assert "Stock value report" in c.get("/warehouse/value").get_data(as_text=True)

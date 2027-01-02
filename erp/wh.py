@@ -167,18 +167,22 @@ def value():
         cost, price = s["avg_cost"] or 0, i["price"] or 0                 # the average cost of the item, the same in every warehouse
         rows.append({"i": i, "ctn": round(sum(p[0] for p in parts), 3), "left": left, "cost": cost, "price": price,
                      "cost_v": int(round(left * cost)), "sale_v": int(round(left * price)),
-                     "profit": int(round(left * price)) - int(round(left * cost)) if cost and price else None})
+                     "profit": int(round(left * price)) - int(round(left * cost)) if cost and price else None,
+                     "pct": round((price - cost) * 100 / cost, 1) if cost and price else None})          # selling price of 1 against the cost of 1
     tot = {k: sum(r[k] or 0 for r in rows) for k in ("ctn", "cost_v", "sale_v", "profit")}
+    both = sum(r["cost_v"] for r in rows if r["profit"] is not None)                     # the total % counts only the items with a cost and a rate
+    tot["pct"] = round(tot["profit"] * 100 / both, 1) if both else None
     no_cost, no_rate = sum(1 for r in rows if not r["cost"]), sum(1 for r in rows if not r["price"])
     wname = next((w["name"] for w in whs if w["id"] == wid), "All warehouses")
     if request.args.get("export") in ("xlsx", "pdf"):
         n = lambda v: int(v) if float(v).is_integer() else v
         data = [[r["i"]["code"], r["i"]["description"] or r["i"]["name"], n(r["ctn"]) or "", n(r["left"]), r["i"]["unit"] or "PCS", int(round(r["cost"])) or "no cost",
-                 r["cost_v"] or "", int(round(r["price"])) or "no rate", r["sale_v"] or "", "" if r["profit"] is None else r["profit"]] for r in rows]
+                 r["cost_v"] or "", int(round(r["price"])) or "no rate", r["sale_v"] or "", "" if r["profit"] is None else r["profit"], "" if r["pct"] is None else r["pct"]] for r in rows]
         note = "".join(f" · {k} items have no {t}" for k, t in ((no_cost, "cost"), (no_rate, "rate")) if k)
-        return table_response(request.args["export"], f"Stock value report - {wname}", ["Item code", "Item", "Cartons", "Qty left", "U/M", "Cost for 1", "Total cost", "Selling price", "Total selling", "Difference"],
-                              data, {5, 6, 7, 8, 9}, ["Total", f"{len(rows)} items", n(tot["ctn"]), "", "", "", tot["cost_v"], "", tot["sale_v"], tot["profit"]],
-                              f"{wname} · as of {nice_date(today())}{note}")
+        return table_response(request.args["export"], f"Stock value report - {wname}", ["Item code", "Item", "Cartons", "Qty left", "U/M", "Cost for 1", "Total cost", "Selling price", "Total selling", "Difference", "% on cost"],
+                              data, {5, 6, 7, 8, 9}, ["Total", f"{len(rows)} items", n(tot["ctn"]), "", "", "", tot["cost_v"], "", tot["sale_v"], tot["profit"], "" if tot["pct"] is None else tot["pct"]],
+                              f"{wname} · as of {nice_date(today())}{note}", widths_pct=[13, 26, 7, 7, 5, 8.5, 11, 10.5, 11, 10.5, 7.5],
+                              mark={5: "#FFF1C2", 7: "#D9F2DF"}, pct_cols={10})
     return render_template("wh/value.html", rows=rows, whs=whs, wid=wid, tot=tot, no_cost=no_cost, no_rate=no_rate)
 
 

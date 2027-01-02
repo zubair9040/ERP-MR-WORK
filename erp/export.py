@@ -44,8 +44,9 @@ def _xl_company(cid=None):
     return co["name"] if co else settings().get("company_name", "")
 
 
-def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=(), head_rows=(), no_head=False):
-    """head_rows: rows that repeat the column headings (e.g. under each customer); no_head: no heading row at the top."""
+def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=(), head_rows=(), no_head=False, mark=None, pct_cols=()):
+    """head_rows: rows that repeat the column headings (e.g. under each customer); no_head: no heading row at the top.
+    mark: {column: '#colour'} = highlighted columns; pct_cols: columns with a percent (48.9 is written as 48.9%)."""
     wb = Workbook()
     ws = wb.active
     ws.title = re.sub(r"[\\/*?:\[\]]", "", title)[:31] or "Sheet1"
@@ -69,7 +70,7 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
     hr = ws.max_row
     band = PatternFill("solid", fgColor="DCE6F1")
     for n, r in enumerate(rows):
-        ws.append([_xl_value(v, i in money_cols) for i, v in enumerate(r)])
+        ws.append([v / 100 if i in pct_cols and isinstance(v, (int, float)) else _xl_value(v, i in money_cols) for i, v in enumerate(r)])
         if n in head_rows:
             head_style(ws.max_row)
         elif n in bold_rows or n in band_rows:
@@ -83,7 +84,7 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
                 else:
                     c.border = Border(top=THIN)
     if totals:
-        ws.append([_xl_value(v, i in money_cols) for i, v in enumerate(totals)])
+        ws.append([v / 100 if i in pct_cols and isinstance(v, (int, float)) else _xl_value(v, i in money_cols) for i, v in enumerate(totals)])
         for k in range(1, len(headers) + 1):
             c = ws.cell(row=ws.max_row, column=k)
             c.font = Font(bold=True)
@@ -92,6 +93,13 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
         for row in ws.iter_rows(min_row=hr + 1, min_col=i + 1, max_col=i + 1):
             for c in row:
                 c.number_format = MONEY_FMT
+    for i in pct_cols:
+        for n in range(hr + 1, ws.max_row + 1):
+            ws.cell(row=n, column=i + 1).number_format = "0.0%"
+    for i, hexa in (mark or {}).items():
+        for n in range(hr + 1, hr + 1 + len(rows)):
+            c = ws.cell(row=n, column=i + 1)
+            c.fill, c.font, c.alignment = PatternFill("solid", fgColor=hexa.lstrip("#")), Font(bold=True), Alignment(horizontal="right")
     for k, h in enumerate(headers, start=1):
         width = max([len(str(h))] + [len(f"{r[k - 1]:,.2f}" if (k - 1) in money_cols and isinstance(r[k - 1], (int, float))
                                           else str(r[k - 1])) for n, r in enumerate(rows[:500]) if n not in band_rows and n not in head_rows] or [10])
@@ -180,7 +188,7 @@ def _sections_pdf(buf, doc, page, s, ac, title, subtitle, data, widths, money_co
 
 
 def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=(), widths_pct=None, portrait=False,
-              head_rows=(), no_head=False, sections=None, company=None):
+              head_rows=(), no_head=False, sections=None, company=None, mark=None, pct_cols=()):
     """bold_rows: rows (0 = first data row) in bold; band_rows: heading rows across the whole width (e.g. a customer name).
     sections: [(first row, last row + 1)] - each its own table whose first `repeat` rows (name + column headings) repeat on every page."""
     from .companies import pdf_settings
@@ -197,19 +205,25 @@ def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bol
     bright = ParagraphStyle("cbr", parent=bcell, alignment=2)
     head = ParagraphStyle("h", parent=cell, fontName=_f(True), textColor=colors.white)
 
+    mark = mark or {}
+
     def txt(i, v, bold=False):
+        if i in pct_cols and isinstance(v, (int, float)):
+            return f"{v:,.1f}%"
+        if i in mark:                                    # a highlighted column: bold, to the right, also its words ("no rate")
+            return Paragraph(fmt(v) if isinstance(v, int) else escape(str(v or "")), bright)
         if i in money_cols and isinstance(v, int):
             return Paragraph(fmt(v), bright) if bold else fmt(v)
         return Paragraph(escape(str(v if v is not None else "")).replace("\n", "<br/>"), bcell if bold else cell)
 
     head_r = ParagraphStyle("hr", parent=head, alignment=2)
-    head_cells = lambda: [Paragraph(escape(str(h)), head_r if i in money_cols else head) for i, h in enumerate(headers)]
+    head_cells = lambda: [Paragraph(escape(str(h)), head_r if i in money_cols or i in pct_cols else head) for i, h in enumerate(headers)]
     off = 0 if no_head else 1
     data = [] if no_head else [head_cells()]
     data += [head_cells() if n in head_rows else [txt(i, v, n in bold_rows or n in band_rows) for i, v in enumerate(r)] for n, r in enumerate(rows)]
     if totals:
-        data.append([Paragraph(escape(fmt(v) if i in money_cols and isinstance(v, int) else str(v)),
-                               ParagraphStyle("t", parent=cell, fontName=_f(True), alignment=2 if i in money_cols else 0))
+        data.append([Paragraph(escape(fmt(v) if i in money_cols and isinstance(v, int) else f"{v:,.1f}%" if i in pct_cols and isinstance(v, (int, float)) else str(v)),
+                               ParagraphStyle("t", parent=cell, fontName=_f(True), alignment=2 if i in money_cols or i in pct_cols else 0))
                      for i, v in enumerate(totals)])
     avail = page[0] - 24 * mm
     lens = [max([len(str(h))] + [len(str(r[i])) for r in rows[:200]] or [6]) for i, h in enumerate(headers)]
@@ -224,8 +238,10 @@ def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bol
           ("LINEBELOW", (0, off), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
           ("ROWBACKGROUNDS", (0, off), (-1, -1 if not totals else -2), [colors.white, colors.HexColor("#fafbfd")])]
-    for i in money_cols:
+    for i in (*money_cols, *pct_cols):
         st.append(("ALIGN", (i, off), (i, -1), "RIGHT"))
+    for i, hexa in mark.items():
+        st.append(("BACKGROUND", (i, off), (i, off + len(rows) - 1), colors.HexColor(hexa)))
     if totals:
         st += [("BACKGROUND", (0, -1), (-1, -1), SOFT), ("LINEABOVE", (0, -1), (-1, -1), 1, INK)]
     for n in band_rows:
@@ -245,11 +261,11 @@ def _mix_white(c, k):
     return colors.Color(c.red + (1 - c.red) * k, c.green + (1 - c.green) * k, c.blue + (1 - c.blue) * k)
 
 
-def table_response(fmt_, title, headers, rows, money_cols=(), totals=None, subtitle="", widths_pct=None, portrait=False, company=None):
+def table_response(fmt_, title, headers, rows, money_cols=(), totals=None, subtitle="", widths_pct=None, portrait=False, company=None, mark=None, pct_cols=()):
     """company = whose letterhead the PDF has (the warehouse prints on its own firm's); without it the company of the top bar."""
     if fmt_ == "pdf":
-        return _send(table_pdf(title, headers, rows, money_cols, totals, subtitle, widths_pct=widths_pct, portrait=portrait, company=company), "application/pdf", _filename(title, "pdf"))
-    return _send(table_xlsx(title, headers, rows, money_cols, totals, subtitle),
+        return _send(table_pdf(title, headers, rows, money_cols, totals, subtitle, widths_pct=widths_pct, portrait=portrait, company=company, mark=mark, pct_cols=pct_cols), "application/pdf", _filename(title, "pdf"))
+    return _send(table_xlsx(title, headers, rows, money_cols, totals, subtitle, mark=mark, pct_cols=pct_cols),
                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", _filename(title, "xlsx"))
 
 
