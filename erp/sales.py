@@ -955,13 +955,18 @@ def item_form(item_id=None):
         iid_now = item_id or new_id
         if "retail_code" in f:                         # the codes of the same item in the retail list and in the old stock software (only for finding it)
             x("UPDATE items SET retail_code = ?, stock_code = ? WHERE id = ?", (" ".join(f["retail_code"].split()).upper(), " ".join(f.get("stock_code", "").split()).upper(), iid_now))
+        from .companies import price_mode
+        own_co = q("SELECT company_id FROM items WHERE id = ?", (iid_now,), one=True)["company_id"]
         for co_ in companies():                        # this item's price for each company (blank = the normal price above)
             raw = (f.get(f"cp_{co_['id']}") or "").strip()
             try:
                 rate = to_rate(raw) if raw else 0
             except ValueError:
                 rate = 0
-            if rate:
+            if rate and co_["id"] == own_co and price_mode(co_) == "catalogue":        # the firm the item belongs to has ONE price: the bill and the warehouse read the same one
+                x("UPDATE items SET price = ? WHERE id = ?", (rate, iid_now))
+                x("DELETE FROM item_company_prices WHERE item_id = ? AND company_id = ?", (iid_now, own_co))
+            elif rate:
                 x("""INSERT INTO item_company_prices (item_id, company_id, price, updated_at) VALUES (?,?,?,?)
                      ON CONFLICT(item_id, company_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at""", (iid_now, co_["id"], rate, now()))
             else:

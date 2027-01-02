@@ -250,3 +250,26 @@ def test_the_value_totals_are_hidden_behind_the_eye(app, tf):
     tiles = t[t.index("Total cost value"):t.index("At or below minimum")]
     assert tiles.count('class="eye"') == 2 and tiles.count('class="sv"') >= 2
     assert not re.search(r"\d[\d,]*\.\d\d", re.sub(r"<[^>]+>", "", tiles))          # no amount is written on the page itself
+
+
+def test_a_new_selling_price_shows_on_the_bill_and_in_the_warehouse(app, tf):
+    """One price for the firm's own item: changed in Items (also in the box of the firm itself), the warehouse and the next bill show it."""
+    c = _client(app, "admin", "admin12345")
+    url = f"/items/{tf['pen']}/edit"
+
+    def save(**more):
+        form = {"_csrf": _tok(c, url), "code": "WHT9222", "name": "Correction pen", "unit": "DOZ", "kind": "item", "price": "430", "active": "1", "pcs_per_ctn": "48", "item_company": str(tf["co"]),
+                "company_id": str(tf["co"]), **more}
+        assert c.post(url, data=form).status_code == 302
+
+    def seen():
+        with app.app_context():
+            it = q("SELECT price, company_id FROM items WHERE id = ?", (tf["pen"],), one=True)
+            own = q("SELECT price FROM item_company_prices WHERE item_id = ? AND company_id = ?", (tf["pen"], tf["co"]), one=True)
+            assert it["company_id"] == tf["co"]
+            from erp import stock as st
+            return it["price"], st.levels()[tf["pen"]]["price"], own and own["price"]
+    save(price="455")
+    assert seen() == (45500, 45500, None)
+    save(price="455", **{f"cp_{tf['co']}": "470"})
+    assert seen() == (47000, 47000, None)

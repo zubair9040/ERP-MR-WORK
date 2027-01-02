@@ -113,6 +113,9 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
     return buf.getvalue()
 
 
+STRIPE, ROW_LINE = colors.HexColor("#dfe5f0"), colors.HexColor("#8c96a8")          # every second row and the line under a row: dark enough to follow on a paper print
+
+
 def _frame(s, ac, title, subtitle, page):
     """The company heading (logo, name, address, title) and the page decoration (top bar, page number) of a table PDF."""
     from . import tfpdf
@@ -152,7 +155,7 @@ def _frame(s, ac, title, subtitle, page):
 
 def _sections_pdf(buf, doc, page, s, ac, title, subtitle, data, widths, money_cols, totals, sections, band, heads, bold):
     """One table per section (e.g. per customer): its name row and column headings repeat at the top of every page it runs on to."""
-    from .pdfs import INK, LINE, SOFT
+    from .pdfs import INK, SOFT
     head_t, page_no = _frame(s, ac, title, subtitle, page)
     story = [head_t, Spacer(1, 8)]
     for a, b in sections:
@@ -161,8 +164,8 @@ def _sections_pdf(buf, doc, page, s, ac, title, subtitle, data, widths, money_co
         while rep < len(rows) and (a + rep) in band | heads:
             rep += 1
         st = [("FONTSIZE", (0, 0), (-1, -1), 7.5), ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 3),
-              ("BOTTOMPADDING", (0, 0), (-1, -1), 3), ("LINEBELOW", (0, rep), (-1, -1), 0.4, LINE),
-              ("ROWBACKGROUNDS", (0, rep), (-1, -1), [colors.white, colors.HexColor("#fafbfd")])]
+              ("BOTTOMPADDING", (0, 0), (-1, -1), 3), ("LINEBELOW", (0, rep), (-1, -1), 0.5, ROW_LINE),
+              ("ROWBACKGROUNDS", (0, rep), (-1, -1), [colors.white, STRIPE])]
         for i in money_cols:
             st.append(("ALIGN", (i, rep), (i, -1), "RIGHT"))
         for k in range(len(rows)):
@@ -192,7 +195,7 @@ def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bol
     """bold_rows: rows (0 = first data row) in bold; band_rows: heading rows across the whole width (e.g. a customer name).
     sections: [(first row, last row + 1)] - each its own table whose first `repeat` rows (name + column headings) repeat on every page."""
     from .companies import pdf_settings
-    from .pdfs import GREY, INK, LINE, SOFT, _accent, _f, _image
+    from .pdfs import GREY, INK, SOFT, _accent, _f, _image
     s = pdf_settings(company)
     ac = _accent(s)
     wide = len(headers) > 5 and not portrait
@@ -235,13 +238,15 @@ def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bol
         return _sections_pdf(buf, doc, page, s, ac, title, subtitle, data, widths, money_cols, totals, sections, set(band_rows), set(head_rows), set(bold_rows))
     t = Table(data, colWidths=widths, repeatRows=off)
     st = ([] if no_head else [("BACKGROUND", (0, 0), (-1, 0), ac)]) + [("FONTSIZE", (0, 0), (-1, -1), 7.5),
-          ("LINEBELOW", (0, off), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+          ("LINEBELOW", (0, off), (-1, -1), 0.5, ROW_LINE), ("VALIGN", (0, 0), (-1, -1), "TOP"),
           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-          ("ROWBACKGROUNDS", (0, off), (-1, -1 if not totals else -2), [colors.white, colors.HexColor("#fafbfd")])]
+          ("ROWBACKGROUNDS", (0, off), (-1, -1 if not totals else -2), [colors.white, STRIPE])]
     for i in (*money_cols, *pct_cols):
         st.append(("ALIGN", (i, off), (i, -1), "RIGHT"))
     for i, hexa in mark.items():
-        st.append(("BACKGROUND", (i, off), (i, off + len(rows) - 1), colors.HexColor(hexa)))
+        c_ = colors.HexColor(hexa)
+        st.append(("BACKGROUND", (i, off), (i, off + len(rows) - 1), c_))
+        st += [("BACKGROUND", (i, off + n), (i, off + n), colors.Color(c_.red * 0.9, c_.green * 0.9, c_.blue * 0.9)) for n in range(1, len(rows), 2)]       # the stripe goes on through the coloured column
     if totals:
         st += [("BACKGROUND", (0, -1), (-1, -1), SOFT), ("LINEABOVE", (0, -1), (-1, -1), 1, INK)]
     for n in band_rows:
