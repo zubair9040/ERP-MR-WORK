@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Warehouse{% endblock %}
 {% block content %}
+{% macro sv(t) %}<span class="sv" data-v="{{ t }}">&bull;&bull;&bull;&bull;&bull;&bull;</span>{% endmacro %}
+{% macro eye() %}<button type="button" class="eye" title="Show / hide the amounts" aria-label="Show or hide the amounts" aria-pressed="false" style="margin-left:auto">{{ icon('eye', 18) }}</button>{% endmacro %}
 <style>.wh-list th { white-space: normal; letter-spacing: .03em } .wh-list td.nw { white-space: nowrap } .wh-list td.nm { min-width: 230px } @media (max-width: 1450px) { .wh-list th, .wh-list td { padding: 8px 6px; font-size: 12.5px } .wh-list th { font-size: 10.5px; letter-spacing: 0 } .wh-list td.nm { min-width: 180px } }</style>
 {% if can('warehouse.work') %}
 <div class="wh-actions">
@@ -12,16 +14,18 @@
 </div>
 {% endif %}
 
-{% if empty and can('warehouse.manage') %}<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><a class="btn" href="{{ url_for('wh.load') }}">{{ icon('upload', 16) }} Load opening stock from Excel</a>
+{% if no_items %}<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">{% if can('admin.import') %}<a class="btn" href="{{ url_for('importer.index', kind='items') }}">{{ icon('upload', 16) }} Import the items first</a>{% endif %}
+  <span class="muted">There are no items of {{ firms or 'this company' }} yet. The warehouse shows only the items of {{ firms or 'this company' }}.</span></div>
+{% elif empty and can('warehouse.manage') %}<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><a class="btn" href="{{ url_for('wh.load') }}">{{ icon('upload', 16) }} Load opening stock from Excel</a>
   <span class="muted">There is no stock yet. The file is checked first; nothing is saved until you press Load.</span></div>{% endif %}
 <div class="stats s5">
   <div class="stat"><div class="k"><span class="chip">{{ icon('box', 16) }}</span> Cartons in stock</div><div class="v">{{ '{:,.10g}'.format(total_ctn) }}{% if total_loose %} <small>+ {{ '{:,.10g}'.format(total_loose) }} loose</small>{% endif %}</div>
     <div class="muted">{{ rows|length }} item{{ 's' if rows|length != 1 }}{% if firms %} · {{ firms }} only{% endif %}</div></div>
   {% if show_cost %}
-  <div class="stat"><div class="k"><span class="chip">{{ icon('wallet', 16) }}</span> Total cost value</div><div class="v"><small>{{ cur }}</small>{{ total_value|money }}</div>
+  <div class="stat"><div class="k"><span class="chip">{{ icon('wallet', 16) }}</span> Total cost value {{ eye() }}</div><div class="v"><small>{{ cur }}</small>{{ sv(total_value|money) }}</div>
     <div class="muted">what the stock cost us</div></div>
-  <div class="stat s-ok"><div class="k"><span class="chip">{{ icon('trend', 16) }}</span> Total sale value</div><div class="v"><small>{{ cur }}</small>{{ total_sale|money }}</div>
-    <div class="muted">at sale prices{% if total_value and total_sale > total_value %} · margin {{ cur }} {{ (total_sale - total_value)|money }}{% endif %}</div></div>
+  <div class="stat s-ok"><div class="k"><span class="chip">{{ icon('trend', 16) }}</span> Total sale value {{ eye() }}</div><div class="v"><small>{{ cur }}</small>{{ sv(total_sale|money) }}</div>
+    <div class="muted">at sale prices{% if total_value and total_sale > total_value %} · margin {{ cur }} {{ sv((total_sale - total_value)|money) }}{% endif %}</div></div>
   {% else %}
   <div class="stat s-ok"><div class="k"><span class="chip">{{ icon('home', 16) }}</span> Warehouses</div><div class="v">{{ whs|length }}</div></div>
   {% endif %}
@@ -71,4 +75,12 @@
   {% else %}<tr><td colspan="6" class="muted">No stock documents yet. Start with an Opening stock document.</td></tr>{% endfor %}</table>
 </div>
 {% endif %}
+<script>
+(function () {          // the value totals are hidden until the eye is pressed
+  const sv = document.querySelectorAll('.stat .sv'), eyes = document.querySelectorAll('.stat .eye');
+  let shown = false;
+  function paint() { sv.forEach(e => { e.textContent = shown ? e.dataset.v : '\u2022\u2022\u2022\u2022\u2022\u2022'; }); eyes.forEach(b => { b.classList.toggle('on', shown); b.setAttribute('aria-pressed', shown); }); }
+  eyes.forEach(b => b.addEventListener('click', () => { shown = !shown; paint(); }));
+})();
+</script>
 {% endblock %}

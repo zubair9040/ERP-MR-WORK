@@ -137,7 +137,7 @@ def home():
                            total_ctn=sum(r["ctn"] for r in rows), total_loose=sum(r["loose"] for r in rows),
                            total_value=sum(r["s"]["value"] for r in rows), total_sale=sum(r["s"]["sale_value"] for r in rows),
                            low_count=sum(1 for i, s in every if i["reorder_level"] and s["on_hand"] <= i["reorder_level"]),
-                           out_count=sum(1 for i, s in every if s["on_hand"] <= 0), empty=not recent)
+                           out_count=sum(1 for i, s in every if s["on_hand"] <= 0), empty=not recent, no_items=not every)
 
 
 @bp.route("/value")

@@ -63,11 +63,14 @@ def default_warehouse():
 
 
 def firms():
-    """The firms whose items the warehouse is for: the ones with a price list of their own (Three Flowers) once their items are in.
-    [] = there is no such firm, so every stock item is shown."""
+    """The firms whose items the warehouse is for: the ones with a price list of their own (Three Flowers).
+    The items of the firms with a price per customer (the banks' items) never show in the warehouse, also when the list of Three Flowers is still empty.
+    [] = there is no such firm beside another one, so every stock item is shown."""
     from .companies import price_mode
     own = {r["company_id"] for r in q("SELECT DISTINCT company_id FROM items WHERE kind = 'item' AND track_stock = 1 AND active = 1 AND company_id IS NOT NULL")}
-    return [c for c in q("SELECT * FROM companies WHERE active = 1 ORDER BY sort, id") if c["id"] in own and price_mode(c) != "customer"]
+    every = q("SELECT * FROM companies WHERE active = 1 ORDER BY sort, id")
+    mine = [c for c in every if price_mode(c) != "customer"]
+    return [c for c in mine if c["id"] in own] or (mine if len(mine) < len(every) else [])
 
 
 def scope(col="company_id"):

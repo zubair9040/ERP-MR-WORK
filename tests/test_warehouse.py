@@ -70,9 +70,14 @@ def test_only_the_items_of_the_firm_with_its_own_list_and_every_code_finds_them(
         x("UPDATE items SET active = 0 WHERE company_id = ?", (tf["co"],))
         commit()
         try:
-            from erp import stock
-            assert stock.scope() == ""                                # no such firm with items: every item, as before
+            from erp import stock, wh
+            assert str(tf["co"]) in stock.scope() and not wh.wh_items()          # its list is empty: the banks' items do not come in its place
+            t = c.get("/warehouse/").get_data(as_text=True)
+            assert "WHTBANK" not in t and "Import the items first" in t
+            x("UPDATE companies SET price_mode = 'catalogue'")
+            assert stock.scope() == ""                                # no firm with a price per customer: every item, as before
         finally:
+            x("UPDATE companies SET price_mode = ''")
             x("UPDATE items SET active = 1 WHERE company_id = ?", (tf["co"],))
             commit()
 
@@ -237,3 +242,11 @@ def test_stock_value_report_shows_what_is_left_with_cost_and_selling_price(app, 
     assert c.get("/warehouse/value?export=pdf").status_code == 200
     out = c.post("/warehouse/new/DC", data={"_csrf": _tok(c, "/warehouse/new/DC"), "warehouse_id": w, "date": "2026-12-31", "code": ["WHT9222"], "ctn": ["2"], "ppc": ["48"], "loose": [""], "cost": [""], "note": [""]})
     assert out.status_code == 302 and "WHT9222" not in rows(f"/warehouse/value?w={w}&export=xlsx")      # nothing left: not on the report
+
+
+def test_the_value_totals_are_hidden_behind_the_eye(app, tf):
+    c = _client(app, "admin", "admin12345")
+    t = c.get("/warehouse/").get_data(as_text=True)
+    tiles = t[t.index("Total cost value"):t.index("At or below minimum")]
+    assert tiles.count('class="eye"') == 2 and tiles.count('class="sv"') >= 2
+    assert not re.search(r"\d[\d,]*\.\d\d", re.sub(r"<[^>]+>", "", tiles))          # no amount is written on the page itself
