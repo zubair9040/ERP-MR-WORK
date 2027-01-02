@@ -11,7 +11,7 @@ from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template
 from . import stock as st
 from .auth import roles, sees_cost
 from .db import commit, fmt, nice_date, now, parse_date, plain, q, settings, to_paisa, today, x
-from .export import table_response
+from .export import table_response as _table_response
 from .lines import parse_qty
 
 bp = Blueprint("wh", __name__, url_prefix="/warehouse")
@@ -22,6 +22,16 @@ MANAGE = ("admin", "accounts")
 
 def qty_fmt(v):
     return "" if v is None else f"{v:.12g}"
+
+
+def paper_company():
+    """Whose letterhead the warehouse papers have: the firm the warehouse belongs to (Three Flowers), whatever company the top bar shows."""
+    own = st.firms()
+    return own[0]["id"] if len(own) == 1 else None
+
+
+def table_response(*a, **kw):
+    return _table_response(*a, company=paper_company(), **kw)
 
 
 def wh_map():
@@ -450,7 +460,7 @@ def doc_pdf(did):
     doc, lines = _get_doc(did)
     name = st.doc_no(doc["type"], doc["number"])
     from .companies import pdf_settings
-    path = wh_document(_pdf_path(f"{name}.pdf"), pdf_settings(), doc, lines, st.DOC_TYPES[doc["type"]], name)
+    path = wh_document(_pdf_path(f"{name}.pdf"), pdf_settings(paper_company()), doc, lines, st.DOC_TYPES[doc["type"]], name)
     return send_file(path, mimetype="application/pdf")
 
 

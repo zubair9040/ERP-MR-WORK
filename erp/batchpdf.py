@@ -226,6 +226,12 @@ class Doc:
     def header(self, title, number="", date="", qr=None):
         """Coloured top bar, logo + company on the left, title / number / date and the QR code on the right."""
         s, c = self.s, self.c
+        from . import tfpdf
+        if tfpdf.on(s):                       # the Three Flowers letterhead on the summary pages too
+            tfpdf.draw_head(c, s, title, LM, RM, images=self.imgs)
+            for n, ln in enumerate(v for v in (self.label, f"Date: {date}" if date else "") if v):
+                self.text(LM + 42, 24 + n * 4.5, ln, "Inter-Bold", 8)
+            return
         self.topbar()
         x0 = LM
         logo = self.imgs.get("logo")
@@ -844,6 +850,14 @@ def slip_page(doc, d):
 # ---- entry points -----------------------------------------------------------------------------------------------
 def build(items, what, s, imgs, summary_no="", item_ref="", label="", layout=None):
     """what: 'invoices' | 'dcs' | 'slips' | 'summary' | 'items'. Returns the PDF bytes. layout = a pack header to try (designer preview) instead of the saved one."""
+    if what in ("invoices", "dcs") and not layout:
+        cos = {d["inv"]["company_id"] for d in items}
+        if len(cos) > 1:                      # bills of two companies ticked together: every bill on its own company's paper
+            from .companies import co_images, co_settings
+            return merge([build([d], what, co_settings(d["inv"]["company_id"]), co_images(d["inv"]["company_id"])) for d in items])
+        if docdata.design_of("invoice" if what == "invoices" else "dc", next(iter(cos), None)) == "flowers":
+            from .tfpdf import build_many
+            return build_many(items, what, s, imgs)
     buf = io.BytesIO()
     if what == "slips":
         doc = Doc(buf, s, imgs, page=(210 * mm, 148 * mm))

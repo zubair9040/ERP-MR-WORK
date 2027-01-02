@@ -497,6 +497,7 @@ def init_db(path):
         # your rule: every month counts as 30 days (set once; you can still change it in Settings → Salary)
         con.execute("UPDATE settings SET value = '30' WHERE key = 'salary_days_basis'")
         con.execute("INSERT INTO settings (key, value) VALUES ('salary_rule_v2', '1')")
+    _three_flowers_paper(con)
     con.commit()
     from .wording import migrate
     migrate(con)
@@ -610,6 +611,28 @@ def _migrate_companies(con):
     for t in ("purchases", "supplier_payments", "expenses"):
         con.execute(f"""CREATE TRIGGER IF NOT EXISTS tg_{t}_co AFTER INSERT ON {t} WHEN NEW.company_id IS NULL BEGIN
                         UPDATE {t} SET company_id = {buy_sql} WHERE id = NEW.id; END""")
+
+
+def _three_flowers_paper(con):
+    """Once: the Three Flowers company prints on its own letterhead (the design the owner picked). Its older print layouts stay in the table, switched off;
+    another style can be picked again in Print templates."""
+    if con.execute("SELECT 1 FROM settings WHERE key = 'flowers_paper_v1'").fetchone():
+        return
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    found = False
+    for cid, name, addr, web in con.execute("SELECT id, name, COALESCE(address, ''), COALESCE(website, '') FROM companies").fetchall():
+        if "threeflower" not in "".join(ch for ch in (name or "").lower() if ch.isalpha()):
+            continue
+        found = True
+        con.execute("UPDATE print_layouts SET active = 0 WHERE company_id = ?", (cid,))
+        for doc in ("invoice", "dc", "receipt"):
+            con.execute("INSERT INTO print_layouts (company_id, doc, name, layout, active, updated_at, updated_by) VALUES (?,?,?,?,1,?,'system')",
+                        (cid, doc, "Three Flowers", '{"page": "A4", "engine": "flowers", "preset": "flowers", "elements": []}', stamp))
+        if not any(ch.isdigit() for ch in addr) and not web:      # only the city was filled in: take the address lines of the design
+            con.execute("UPDATE companies SET address = ?, phone = ?, website = ? WHERE id = ?",
+                        ("78/B1 Block 6, PECHS\nImam Ahmed Road, Karachi", "021-34555883", "www.threeflowers.org", cid))
+    if found:
+        con.execute("INSERT INTO settings (key, value) VALUES ('flowers_paper_v1', '1')")
 
 
 def _migrate_warehouse(con):

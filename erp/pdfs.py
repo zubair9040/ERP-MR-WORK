@@ -53,6 +53,9 @@ def MP(text, **kw):
 
 def _header(s, title, info_rows, images=None):
     """Logo + company on the left, title in the company colour and details on the right."""
+    from . import tfpdf
+    if tfpdf.on(s):
+        return tfpdf.Head(s, title, info_rows)
     ac = _accent(s)
     logo_p = (images or {}).get("logo") or s.get("_logo")
     logo = _image(logo_p, 38 * mm, 24 * mm) if logo_p else None
@@ -118,10 +121,16 @@ def _build(path, title, story, s, pagesize=None):
     pagesize = pagesize or A4
     small = pagesize[0] < A4[0]
     margin = (10 if small else 15) * mm
+    from . import tfpdf
+    flowers = tfpdf.on(s)
 
     def deco(c, d):
         w, h = pagesize
         c.saveState()
+        if flowers:
+            tfpdf.draw_foot(c, s, f"Page {d.page}", margin / mm, (w - margin) / mm, k=w / A4[0])
+            c.restoreState()
+            return
         c.setFillColor(ac)
         c.rect(0, h - 3.5 * mm, w, 3.5 * mm, stroke=0, fill=1)
         c.setFillColor(SOFT)
@@ -453,6 +462,9 @@ def _tx_text(l):
 
 def statement(path, s, customer, st, aging=None, details=None, images=None):
     """Customer statement in the modern ERP style."""
+    from . import tfpdf
+    if tfpdf.on(s):
+        return tfpdf.statement(path, s, customer, st, aging, details, images)
     cur = s.get("currency", "Rs")
     from .ledger import BUCKETS
     ac = _accent(s)
@@ -525,6 +537,9 @@ def statement(path, s, customer, st, aging=None, details=None, images=None):
 
 
 def credit_note(path, s, doc, lines, customer):
+    from . import tfpdf
+    if tfpdf.on(s):
+        return tfpdf.credit_note(path, s, doc, lines, customer)
     cur = s.get("currency", "Rs")
     from .lines import qty_text
     info = [["Credit note #", str(doc["number"])], ["Date", nice_date(doc["date"])]]
@@ -552,6 +567,9 @@ def credit_note(path, s, doc, lines, customer):
 
 def quotation(path, s, quote, lines):
     """Quotation PDF: a price offer. It is not an invoice and owes nothing."""
+    from . import tfpdf
+    if tfpdf.on(s):
+        return tfpdf.quotation(path, s, quote, lines)
     cur = s.get("currency", "Rs")
     from .lines import qty_text
     info = [["Quotation #", str(quote["number"])], ["Date", nice_date(quote["date"])]]
@@ -585,6 +603,9 @@ def quotation(path, s, quote, lines):
 
 def wh_document(path, s, doc, lines, T, number):
     """Printable warehouse document: goods receipt, goods issue, transfer, adjustment, stock count. Quantities only: no price, cost or value."""
+    from . import tfpdf
+    if tfpdf.on(s):
+        return tfpdf.warehouse(path, s, doc, lines, T, number)
     dtype = doc["type"]
     info = [["Doc no.", number], ["Date", nice_date(doc["date"])]]
     if doc["ref"]:
@@ -691,6 +712,9 @@ def payslip(path, s, run, l, label, adv_balance=None):
         h = Table([[co, right]], colWidths=[84 * mm, 44 * mm])
     h.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
                            ("LINEBELOW", (0, 0), (-1, 0), 0.6, LINE), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+    from . import tfpdf
+    if tfpdf.on(s):
+        h = tfpdf.Head(s, "SALARY SLIP", subtitle=f"{label} · " + ("Final" if run["status"] == "final" else "DRAFT") + (f" · paid {nice_date(l['paid_date'])}" if l["paid"] else ""))
     story = [h, Spacer(1, 4 * mm)]
     kv = lambda k, v: [MP(k, size=6.5, color=GREY), MP(v or "-", size=7.5, bold=True)]
     emp = Table([kv("Employee", l["name"]) + kv("Code", l["code"]),

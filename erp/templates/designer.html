@@ -9,6 +9,8 @@
 @font-face { font-family: "DejaVu Sans"; src: url("{{ url_for('static', filename='fonts/DejaVuSans.ttf') }}"); }
 @font-face { font-family: "DejaVu Sans"; font-weight: 700; src: url("{{ url_for('static', filename='fonts/DejaVuSans-Bold.ttf') }}"); }
 </style>
+{% if flowers %}<div class="card"><b>This paper now prints in the "Three Flowers" design.</b> That design is ready made and has no boxes to move.
+  If you save a page here, it takes its place. To go back, pick "Three Flowers" in <a href="{{ url_for('pd.templates') }}">All templates</a>.</div>{% endif %}
 <div class="pd-top card">
   <div class="seg">{% for k, v in docs.items() %}<a href="?doc={{ k }}&co={{ co or 0 }}" class="{{ 'on' if doc == k }}">{{ v }}</a>{% endfor %}</div>
   {% if companies|length > 1 %}
@@ -20,7 +22,7 @@
   <span id="pdStatus" class="pd-status"></span>
   <span class="grow"></span>
   <label class="pd-inline">Start from
-    <select id="presetSel"><option value="">Choose a template…</option>{% for k, v in cfg.presetNames.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+    <select id="presetSel"><option value="">Choose a template…</option>{% for k, v in cfg.presetNames.items() if k in cfg.presets %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
   <a class="btn light small" href="{{ url_for('pd.templates') }}">All templates</a>
 </div>
 

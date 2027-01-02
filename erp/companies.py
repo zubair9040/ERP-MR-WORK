@@ -42,6 +42,11 @@ def co_settings(cid):
                  company_id=str(c["id"]), company_color=c["color"] or "#4f46e5")
         if c["invoice_note"]:
             s["invoice_note"] = c["invoice_note"]
+        from .docdata import design_of
+        s["company_design"] = design_of("invoice", c["id"])
+        if s["company_design"] == "flowers":         # one look on every paper: the blue of the letterhead
+            from .tfpdf import ACCENT
+            s["company_color"] = ACCENT
     return s
 
 

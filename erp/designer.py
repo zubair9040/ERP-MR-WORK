@@ -43,6 +43,9 @@ def editor():
     if not row and co:
         inherited = _row(doc, None)
     layout = json.loads(row["layout"]) if row else (json.loads(inherited["layout"]) if inherited else preset("pack" if doc in ("invoice", "dc") else "modern", doc, None))
+    flowers = layout.get("engine") == "flowers"
+    if flowers:                                            # printed by the system as one page; the designer opens on an ordinary layout to start from
+        layout = preset("modern", doc)
     if layout.get("engine") == "pack" and not layout.get("elements"):
         layout = preset("pack", doc)                      # the pack style as editable boxes
     from .companies import get_company
@@ -57,7 +60,7 @@ def editor():
         "status": ("on" if row and row["active"] else ("off" if row else ("inherited" if inherited and inherited["active"] else "builtin"))),
         "saved": row["updated_at"] if row else None,
     }
-    return render_template("designer.html", cfg=cfg, docs=DOCS, doc=doc, co=co, companies=companies())
+    return render_template("designer.html", cfg=cfg, docs=DOCS, doc=doc, co=co, companies=companies(), flowers=flowers)
 
 
 @bp.route("/image/<src>")
@@ -130,6 +133,8 @@ def preview():
 
 
 PRESET_INFO = {
+    "flowers": "The Three Flowers letterhead: blue and red bar, Urdu notice, bilti strip, totals with the previous balance. The bill, delivery memo, receipt, quotation, credit note, statement "
+               "and the warehouse papers (GIN, GRN, transfer, no price) all look the same.",
     "pack": "The same look as the printed HBL pack: centred company header, key box, full address, contact and person name, cell lines like Excel, QR code, and the totals box at the end of the page. The default. Its header (logo, company name, title, QR, address box, key box) can be moved and changed in the Print designer.",
     "letterhead": "Prints on your own letterhead (upload it in Companies). No header is drawn, the table starts below your letterhead.",
     "modern": "Clean cards, company colour on the band and table. The default.",
@@ -195,6 +200,10 @@ def template_preview(name):
     co = request.args.get("co", type=int) or None
     path = os.path.join(current_app.config["PDF_DIR"], f"tpl_{name}_{doc}_{co or 0}.pdf")
     from .companies import get_company
+    if name == "flowers":
+        from . import tfpdf
+        from .companies import co_images, co_settings
+        return send_file(tfpdf.sample(path, co_settings(co), doc, co_images(co)), mimetype="application/pdf")
     if name == "pack" and doc in ("invoice", "dc"):
         from . import batchpdf
         from .companies import co_images, co_settings

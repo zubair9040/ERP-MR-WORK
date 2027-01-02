@@ -107,7 +107,12 @@ def table_xlsx(title, headers, rows, money_cols=(), totals=None, subtitle="", bo
 
 def _frame(s, ac, title, subtitle, page):
     """The company heading (logo, name, address, title) and the page decoration (top bar, page number) of a table PDF."""
+    from . import tfpdf
     from .pdfs import GREY, INK, LINE, _f, _image
+    if tfpdf.on(s):
+        x0, x1 = 12, page[0] / mm - 12
+        return (tfpdf.Head(s, title.upper(), subtitle=subtitle or f"Printed {datetime.now():%d-%b-%Y %H:%M}"),
+                lambda canvas, d: tfpdf.draw_foot(canvas, s, f"Page {d.page}", x0, x1, petals=False, k=0.85))
     co = [Paragraph(escape(s.get("company_name", "")), ParagraphStyle("co", fontName=_f(True), fontSize=12, leading=15, textColor=INK)),
           Paragraph(escape(" · ".join(x for x in (s.get("company_address", "").replace("\n", ", "), s.get("company_phone")) if x)),
                     ParagraphStyle("ca", fontName=_f(), fontSize=7.5, leading=9.5, textColor=GREY))]
@@ -175,12 +180,12 @@ def _sections_pdf(buf, doc, page, s, ac, title, subtitle, data, widths, money_co
 
 
 def table_pdf(title, headers, rows, money_cols=(), totals=None, subtitle="", bold_rows=(), band_rows=(), widths_pct=None, portrait=False,
-              head_rows=(), no_head=False, sections=None):
+              head_rows=(), no_head=False, sections=None, company=None):
     """bold_rows: rows (0 = first data row) in bold; band_rows: heading rows across the whole width (e.g. a customer name).
     sections: [(first row, last row + 1)] - each its own table whose first `repeat` rows (name + column headings) repeat on every page."""
     from .companies import pdf_settings
     from .pdfs import GREY, INK, LINE, SOFT, _accent, _f, _image
-    s = pdf_settings()
+    s = pdf_settings(company)
     ac = _accent(s)
     wide = len(headers) > 5 and not portrait
     page = landscape(A4) if wide else A4
@@ -240,9 +245,10 @@ def _mix_white(c, k):
     return colors.Color(c.red + (1 - c.red) * k, c.green + (1 - c.green) * k, c.blue + (1 - c.blue) * k)
 
 
-def table_response(fmt_, title, headers, rows, money_cols=(), totals=None, subtitle="", widths_pct=None, portrait=False):
+def table_response(fmt_, title, headers, rows, money_cols=(), totals=None, subtitle="", widths_pct=None, portrait=False, company=None):
+    """company = whose letterhead the PDF has (the warehouse prints on its own firm's); without it the company of the top bar."""
     if fmt_ == "pdf":
-        return _send(table_pdf(title, headers, rows, money_cols, totals, subtitle, widths_pct=widths_pct, portrait=portrait), "application/pdf", _filename(title, "pdf"))
+        return _send(table_pdf(title, headers, rows, money_cols, totals, subtitle, widths_pct=widths_pct, portrait=portrait, company=company), "application/pdf", _filename(title, "pdf"))
     return _send(table_xlsx(title, headers, rows, money_cols, totals, subtitle),
                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", _filename(title, "xlsx"))
 

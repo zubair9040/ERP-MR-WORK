@@ -394,6 +394,8 @@ def _preset_raw(name, doc, co=None):
         cols = _cols("invoice", {"qty": 7, "unit": 7, "code": 14, "description": 46, "price": 12, "amount": 14},
                      **({} if name != "modern" else {"qty": "QTY", "description": "DESCRIPTION", "price": "PRICE", "amount": "TOTAL",
                                                       "code": "ITEM", "unit": "U/M"}))
+    if name == "flowers":   # drawn by erp/tfpdf.py: one letterhead for the bill, memo, receipt, statement and the warehouse papers
+        return {"page": "A4", "engine": "flowers", "preset": "flowers", "elements": []}
     if name == "pack":      # drawn by erp/batchpdf.py (not by the layout designer): bill / challan like the printed HBL pack, QR code, totals box at the end
         return _modern(doc, cols) if doc == "receipt" else pack_elements(doc)
     info = "Date: {date}\n" + {"invoice": "Invoice #: {number}\nDue: {due_date}", "dc": "DC #: {number}",
@@ -525,7 +527,7 @@ def _modern(doc, cols):
     return {"page": "A4", "elements": els}
 
 
-PRESET_NAMES = {"pack": "HBL pack style", "letterhead": "On my letterhead", "modern": "Modern", "bold": "Bold header", "elegant": "Elegant", "corporate": "Corporate", "compact": "Compact",
+PRESET_NAMES = {"flowers": "Three Flowers", "pack": "HBL pack style", "letterhead": "On my letterhead", "modern": "Modern", "bold": "Bold header", "elegant": "Elegant", "corporate": "Corporate", "compact": "Compact",
                 "classic": "Classic (QuickBooks)", "minimal": "Minimal"}
 VARIANTS = ("bold", "elegant", "corporate", "compact")
 
@@ -666,7 +668,7 @@ def _variant(doc, cols, name):
 
 
 def presets(doc, co=None):
-    return {n: preset(n, doc, co) for n in PRESET_NAMES}
+    return {n: preset(n, doc, co) for n in PRESET_NAMES if n != "flowers"}         # not made of boxes: it is picked on the Print templates page
 
 
 def active_layout(doc, company_id):
@@ -680,6 +682,12 @@ def active_layout(doc, company_id):
         return json.loads(r[0]["layout"])
     except ValueError:
         return None
+
+
+def design_of(doc, company_id):
+    """'flowers' when this paper of the company is printed by erp/tfpdf.py (the Three Flowers letterhead), 'pack' for the HBL pack style, else ''."""
+    lay = active_layout(doc, company_id)
+    return (lay.get("engine") or "") if isinstance(lay, dict) else ""
 
 
 def copy_layout(layout):

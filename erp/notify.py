@@ -70,6 +70,22 @@ def _use_pack(doc, company_id):
     return settings().get("print_classic") != "1"
 
 
+def _flowers(doc, company_id):
+    """The Three Flowers letterhead (erp/tfpdf.py) is switched on for this paper."""
+    from .docdata import design_of
+    return design_of(doc, company_id) == "flowers"
+
+
+def _flowers_bill(inv, c, name, dc=False):
+    from . import tfpdf
+    from .companies import co_images, co_settings
+    s, imgs = co_settings(inv["company_id"]), co_images(inv["company_id"])
+    lines = q("SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY sort", (inv["id"],))
+    if dc:
+        return tfpdf.delivery_memo(_pdf_path(name), s, inv, lines, deliver_to(c, inv), imgs)
+    return tfpdf.invoice(_pdf_path(name), s, inv, lines, c, imgs)
+
+
 def _pack_pdf(iid, what, name):
     from . import batchpdf
     from .companies import co_images, co_settings
@@ -90,6 +106,8 @@ def _file_name(inv, c, suffix=""):
 def invoice_pdf(iid):
     inv = q("SELECT * FROM invoices WHERE id = ?", (iid,), one=True)
     c = q("SELECT * FROM customers WHERE id = ?", (inv["customer_id"],), one=True)
+    if _flowers("invoice", inv["company_id"]):
+        return _flowers_bill(inv, c, _file_name(inv, c))
     if _use_pack("invoice", inv["company_id"]):
         return _pack_pdf(iid, "invoices", _file_name(inv, c))
     rep = q("SELECT * FROM reps WHERE id = ?", (inv["rep_id"],), one=True) if inv["rep_id"] else None
@@ -144,6 +162,9 @@ def receipt_pdf(pid):
     s, imgs = co_settings(c["company_id"]), co_images(c["company_id"])
     from .batchpdf import safe_name
     name = f"Receipt_{p['number']}_{safe_name(c['name'])}.pdf"
+    if _flowers("receipt", c["company_id"]):
+        from . import tfpdf
+        return tfpdf.receipt(_pdf_path(name), s, p, c, after, applied, imgs, before)
     return (_designed("receipt", c["company_id"], name, lambda: receipt_data(s, p, c, applied, before, after, imgs))
             or pdfs.receipt(_pdf_path(name), s, p, c, after, applied, imgs, before))
 
@@ -165,6 +186,8 @@ def dc_pdf(iid):
     from .core import image_path
     inv = q("SELECT * FROM invoices WHERE id = ?", (iid,), one=True)
     c = q("SELECT * FROM customers WHERE id = ?", (inv["customer_id"],), one=True)
+    if _flowers("dc", inv["company_id"]):
+        return _flowers_bill(inv, c, _file_name(inv, c, "_DC"), dc=True)
     if _use_pack("dc", inv["company_id"]):
         return _pack_pdf(iid, "dcs", _file_name(inv, c, "_DC"))
     lines = q("SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY sort", (iid,))
