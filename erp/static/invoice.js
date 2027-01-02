@@ -3,7 +3,7 @@
   const grid = JSON.parse(document.getElementById('griddata').textContent);
   const inv = JSON.parse(document.getElementById('invdata').textContent);
   const byCode = {};
-  let ownItems = null, custDescs = {}, custUnits = {}, custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
+  let ownItems = null, oldItems = new Set(), custName = '', custDescs = {}, custUnits = {}, custPrices = {}, compPrices = {}, priceLock = false, priceMode = 'catalogue';
   const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toUpperCase();      // stray double / trailing spaces in an item code never stop it matching
   items.forEach(i => { byCode[norm(i.code)] = i; });
   const body = document.querySelector('#grid tbody');
@@ -44,7 +44,7 @@
       });
       i.addEventListener('focus', () => i.select && i.select());
     });
-    tr.querySelector('.rm').addEventListener('click', () => { tr.remove(); ensureBlank(); recalc(); });
+    tr.querySelector('.rm').addEventListener('click', () => { tr.remove(); ensureBlank(); recalc(); hintNew(); });
     tr.querySelector('.cp').addEventListener('click', () => copyRow(tr));
     if (before) body.insertBefore(tr, before); else body.appendChild(tr);
     return tr;
@@ -86,6 +86,7 @@
     }
     try { fillPoQty(tr); } catch (e) { /* the PO QTY helper must never stop the totals */ }
     recalc();
+    hintNew();
   }
   // a code typed in a line is applied even if the box was never left (e.g. Save / Ctrl+P pressed straight after typing)
   document.getElementById('invform').addEventListener('submit', () => {
@@ -186,6 +187,99 @@
   document.getElementById('invform').addEventListener('submit', () => { submitting = true; });
   window.addEventListener('beforeunload', e => { if (dirty && !submitting && !window.__escLeaving) { e.preventDefault(); e.returnValue = ''; } });
 
+  // "+ New item": an item that is not in this customer's list is added to it without leaving the invoice
+  const nib = document.getElementById('nibtn'), nibox = document.getElementById('nibox'), hint = document.getElementById('nihint');
+  const E = id => document.getElementById(id);
+  let niRow = null, niCodeTyped = false, niDcTyped = false, niSeq = 0, niDone = '';
+  const val = (tr, n) => tr.querySelector(`[name=${n}]`).value.trim();
+  function missing() {       // the lines whose item is not in the list: typed text without an item, or an old item kept for old bills only
+    if (!nib || !E('customer').value) return [];
+    return [...body.querySelectorAll('tr')].map(tr => {
+      const id = val(tr, 'item_id'), code = val(tr, 'code'), desc = val(tr, 'description');
+      if (val(tr, 'kind') !== 'item') return null;
+      if (id) return !inv.id && oldItems.has(Number(id)) ? { tr, old: true, text: desc || code } : null;
+      if (!code && (!desc || (!val(tr, 'qty') && !val(tr, 'price')))) return null;
+      const d = norm(desc), same = code ? null : items.find(x => x.kind === 'item' && (!ownItems || ownItems.has(x.id)) && norm(custDescs[x.id] || x.desc) === d);
+      return { tr, text: desc || code, same };
+    }).filter(Boolean);
+  }
+  function hintNew() {
+    if (!nib || !hint) return;
+    const m = missing();
+    hint.innerHTML = '';
+    hint.classList.toggle('ok', !m.length && !!niDone);
+    if (!m.length && niDone) hint.innerHTML = niDone;
+    m.slice(0, 4).forEach(r => {
+      const d = document.createElement('div'), b = document.createElement('button');
+      d.innerHTML = `<b>${esc(r.text)}</b> ${r.same ? 'is in ' + esc(custName) + "'s list. Its code is " + esc(r.same.code) + '.' : r.old ? 'is an old item. It is not in ' + esc(custName) + "'s list for new invoices." : 'is not in ' + esc(custName) + "'s list."}`;
+      b.type = 'button'; b.className = 'btn small'; b.textContent = r.same ? 'Use this code' : r.old ? 'Put it back in the list' : '+ Add it as a new item';
+      b.addEventListener('click', () => { if (!r.same) return openNew(r.tr); r.tr.querySelector('[name=code]').value = r.same.code; applyCode(r.tr); dirty = true; });
+      d.appendChild(b); hint.appendChild(d);
+    });
+    if (m.length > 4) { const d = document.createElement('div'); d.textContent = `and ${m.length - 4} more`; hint.appendChild(d); }
+    hint.style.display = hint.childNodes.length ? '' : 'none';
+  }
+  const gstPct = () => num(E('taxrate').value), r4 = n => String(Math.round(n * 10000) / 10000);
+  function suggest() {
+    const nm = E('ni_name').value.trim(), seq = ++niSeq;
+    if (niCodeTyped) return;
+    if (!nm) { E('ni_code').value = ''; return; }
+    fetch(`/customers/${E('customer').value}/new-item?name=` + encodeURIComponent(nm)).then(r => r.json()).then(j => { if (seq === niSeq && !niCodeTyped) E('ni_code').value = j.code || ''; }).catch(() => {});
+  }
+  function openNew(tr) {
+    if (!E('customer').value) { hint.classList.remove('ok'); hint.textContent = 'Choose the customer first, then add the new item.'; hint.style.display = ''; E('customer').focus(); return; }
+    niRow = tr || null;
+    const id = tr ? val(tr, 'item_id') : '', was = id ? items.find(x => String(x.id) === id) : null, t = tr ? (val(tr, 'description') || val(tr, 'code')) : '';
+    const typed = tr && !was && val(tr, 'code') && val(tr, 'description') ? val(tr, 'code') : '';       // a code AND a description were typed: both are kept
+    E('nititle').textContent = (was ? 'Old item, put it back for ' : 'New item for ') + custName;
+    E('nisub').textContent = priceMode === 'customer' ? `It is saved only in ${custName}'s list. Other customers will not see it.` : 'It is saved in the item list of this company, with one price for all its customers.';
+    E('ni_name').value = E('ni_dc').value = t; E('ni_code').value = was ? norm(was.code) : typed;
+    niCodeTyped = !!(was || typed); niDcTyped = false; E('ni_code').readOnly = !!was;
+    const un = norm(tr ? val(tr, 'unit') : '') || 'PCS', sel = E('ni_unit');
+    if (![...sel.options].some(o => o.value === un)) sel.add(new Option(un, un));
+    sel.value = un;
+    const gst = gstPct(), p = tr ? val(tr, 'price') : '';
+    E('ni_gst').style.display = gst ? '' : 'none'; E('ni_l1').textContent = gst ? 'PRICE WITHOUT GST' : 'PRICE';
+    E('ni_ex').value = p && !p.endsWith('%') && num(p) ? p : ''; E('ni_in').value = E('ni_ex').value && gst ? (num(p) * (100 + gst) / 100).toFixed(2) : '';
+    E('nierr').style.display = 'none'; E('nisave').disabled = false;
+    nibox.showModal(); suggest(); (t ? E('ni_ex') : E('ni_name')).focus();
+  }
+  function saveNew() {
+    const fd = new FormData(), err = t => { E('nierr').textContent = t; E('nierr').style.display = ''; E('nisave').disabled = false; };
+    if (!E('ni_name').value.trim()) return err('Write the item name.');
+    [['name', 'ni_name'], ['code', 'ni_code'], ['dc_name', 'ni_dc'], ['unit', 'ni_unit'], ['category', 'ni_cat'], ['price', 'ni_ex']].forEach(([k, i]) => fd.append(k, E(i).value.trim()));
+    E('nisave').disabled = true;
+    fetch(`/customers/${E('customer').value}/new-item`, { method: 'POST', body: fd, headers: { 'X-CSRF': document.querySelector('#invform [name=_csrf]').value } })
+      .then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+        if (!ok) return err(j.error || 'The item could not be saved.');
+        const old = items.findIndex(x => x.id === j.id), it = { id: j.id, code: j.code, name: j.name, desc: j.desc, unit: j.unit, kind: 'item', price: j.own ? '0' : j.price, stock: '' };
+        if (old < 0) items.push(it);
+        byCode[norm(j.code)] = old < 0 ? it : items[old];
+        if (ownItems) ownItems.add(j.id);
+        oldItems.delete(j.id);
+        if (j.own) { custPrices[j.id] = j.price; custDescs[j.id] = j.desc; custUnits[j.id] = j.unit; }
+        refreshCodes();
+        let tr = niRow && niRow.isConnected ? niRow : [...body.querySelectorAll('tr')].find(rowEmpty) || addRow();
+        tr.querySelector('[name=code]').value = j.code; tr.querySelector('[name=unit]').value = '';
+        niDone = `<b>${esc(j.code)}</b> is added to ${esc(custName)}'s list. Next time you can pick it like every other item.`;
+        applyCode(tr); ensureBlank(); dirty = true; nibox.close();
+        tr.querySelector('[name=qty]').focus();
+      }).catch(() => err('The item could not be saved. Check the connection and try again.'));
+  }
+  if (nib) {
+    nib.addEventListener('click', () => { const m = missing().filter(r => !r.same); openNew(m.length ? m[0].tr : null); });
+    E('nicancel').addEventListener('click', () => nibox.close());
+    E('niform').addEventListener('submit', e => { e.preventDefault(); if (!E('nisave').disabled) saveNew(); });
+    nibox.addEventListener('keydown', e => { if (e.key === 'Escape') e.stopPropagation(); });        // Esc closes the box only, not the invoice
+    let wait = null;
+    E('ni_name').addEventListener('input', () => { if (!niDcTyped) E('ni_dc').value = E('ni_name').value; clearTimeout(wait); wait = setTimeout(suggest, 250); });
+    E('ni_code').addEventListener('input', () => { niCodeTyped = !!E('ni_code').value.trim(); });
+    E('ni_dc').addEventListener('input', () => { niDcTyped = true; });
+    E('ni_ex').addEventListener('input', () => { const v = E('ni_ex').value.trim(); E('ni_in').value = v ? (num(v) * (100 + gstPct()) / 100).toFixed(2) : ''; });
+    E('ni_in').addEventListener('input', () => { const v = E('ni_in').value.trim(); E('ni_ex').value = v ? r4(num(v) * 100 / (100 + gstPct())) : ''; });
+    body.addEventListener('change', () => hintNew());
+  }
+
   // Import lines from Excel / CSV
   const imp = document.getElementById('impfile');
   if (imp) imp.addEventListener('change', () => {
@@ -258,7 +352,7 @@
   function loadCustomer() {
     if (!cust.value) return;
     fetch('/api/customer/' + cust.value + (inv.id ? '?exclude_invoice=' + inv.id : '')).then(r => r.json()).then(c => {
-      ownItems = (c.limit_items && c.own_items) ? new Set(c.own_items) : null; custDescs = c.descs || {}; custUnits = c.units || {}; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes();
+      ownItems = (c.limit_items && c.own_items) ? new Set(c.own_items) : null; oldItems = new Set(c.old_items || []); custName = c.name || ''; custDescs = c.descs || {}; custUnits = c.units || {}; custPrices = c.prices || {}; compPrices = c.company_prices || {}; priceLock = !!c.price_lock; priceMode = c.price_mode || 'catalogue'; checkPrices(); refreshCodes(); hintNew();
       setText('s_name', c.name);
       showLastDiscount(c.last_discount);
       setText('s_bal', fmt(num(c.balance)));

@@ -99,8 +99,14 @@ def offered(customer_id):
             return None
         return {r["id"] for r in q("""SELECT id FROM items WHERE company_id = ? OR (company_id IS NULL AND kind != 'item')
                                       OR id IN (SELECT item_id FROM item_company_prices WHERE company_id = ? AND price > 0)""", (co, co))}
-    return ({r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ?", (customer_id,))}
+    return ({r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ? AND COALESCE(hidden, 0) = 0", (customer_id,))}
             or {r["id"] for r in q("SELECT id FROM items WHERE (company_id IS NULL OR company_id = ?) AND id NOT IN (SELECT item_id FROM customer_prices)", (co,))})
+
+
+def old_items(customer_id):
+    """The items kept for this customer's old bills only: they still print and count there, but are not offered on a new invoice, order or quotation."""
+    from .db import q
+    return {r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ? AND hidden = 1", (customer_id,))} if customer_id else set()
 
 
 def overlay(items, customer_id, with_price=False):

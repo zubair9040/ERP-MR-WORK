@@ -408,7 +408,7 @@ MIGRATIONS = {
     "credit_notes": [("company_id", "INTEGER")],
     "order_lines": [("ctn_qty", "TEXT DEFAULT ''")],
     "customer_prices": [("cost_code", "TEXT DEFAULT ''"), ("dc_name", "TEXT DEFAULT ''"), ("description", "TEXT DEFAULT ''"), ("brand", "TEXT DEFAULT ''"),
-                        ("unit", "TEXT DEFAULT ''"), ("checked", "INTEGER DEFAULT 1")],
+                        ("unit", "TEXT DEFAULT ''"), ("checked", "INTEGER DEFAULT 1"), ("hidden", "INTEGER DEFAULT 0")],
     "customer_branches": [("region", "TEXT DEFAULT ''"), ("branch_type", "TEXT DEFAULT ''"), ("city", "TEXT DEFAULT ''")],
     "hbl_dcs": [("dc_no", "INTEGER")],
     "companies": [("hbl_enabled", "INTEGER DEFAULT 0"), ("hbl_customer_id", "INTEGER"), ("hbl_lines", "TEXT DEFAULT ''"), ("lh_top", "REAL"), ("lh_foot", "REAL"), ("price_mode", "TEXT DEFAULT ''"), ("hide_fields", "TEXT DEFAULT ''"),

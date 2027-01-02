@@ -4129,3 +4129,74 @@ def test_a_firm_with_one_price_list_keeps_its_items_apart_from_the_banks(app):
                 x("DELETE FROM customers WHERE id = ?", (shop,))
                 x("DELETE FROM companies WHERE id = ?", (tf,))
                 commit()
+
+
+def test_old_items_stay_on_old_bills_but_are_not_offered_on_new_invoices(app):
+    from erp import importer, poread, wording
+    from erp.db import commit
+    admin = _client(app, "admin", "admin12345")
+    with _Own(app, "OWOLD") as o:
+        head = ["Item code", "Item", "DC name", "Unit", "Customer", "Rates GST exclusive", "Show on new invoices"]
+        a, other = f"{o.code} Bank A", f"{o.code} Bank B"
+        with app.app_context():
+            rows = importer.parse_items([head, [o.code, "Regular pen", "Regular pen", "Pkt", a, 55, "Yes"], [f"{o.code} / X", "Old pen", "Old pen", "Box", a, 70, "No"], [o.code, "Other pen", "Other pen", "Pcs", other, 9, None]])
+            importer.do_import("items", rows, {})
+            commit()
+            old = q("SELECT id FROM items WHERE code = ?", (f"{o.code} / X",), one=True)["id"]
+            assert wording.offered(o.c[0]) == {o.it} and wording.old_items(o.c[0]) == {old} and wording.old_items(o.c[1]) == set()
+            assert wording.own(o.c[0])[old]["description"] == "Old pen"                       # its texts stay for the old bills
+            assert poread.match_items({"Old pen"}, o.co, o.c[0]).get("Old pen") is None        # nor is it picked for a new PO
+        api = admin.get(f"/api/customer/{o.c[0]}").get_json()
+        assert api["own_items"] == [o.it] and api["old_items"] == [old]
+        assert admin.get(f"/api/wording/{o.c[0]}").get_json()["only"] == [o.code]
+        url = f"/customers/{o.c[0]}/prices"
+        assert "Old pen" not in admin.get(url).text and "Old pen" in admin.get(url + "?show=old").text and "old item" in admin.get(f"/items?cust={o.c[0]}").text
+        t = _tok(admin, url)
+        admin.post(url, data={"_csrf": t, "do": "unhide", "iid": old, "show": "old"})
+        assert admin.get(f"/api/customer/{o.c[0]}").get_json()["old_items"] == []
+        admin.post(url, data={"_csrf": t, "do": "hide", "iid": old})
+        with app.app_context():                     # a file without the column does not bring it back
+            importer.do_import("items", importer.parse_items([head[:6], [f"{o.code} / X", "Old pen", "Old pen", "Box", a, 71]]), {})
+            commit()
+            assert wording.old_items(o.c[0]) == {old}
+
+
+def test_new_item_from_the_invoice_goes_only_in_that_customers_list(app):
+    from erp.db import commit, x
+    from erp.sales import quick_code
+    assert quick_code("Desk calendar 2027", lambda c: False) == "DC2027" and quick_code("mouse", lambda c: False) == "MOUSE" and quick_code("mouse", {"MOUSE"}.__contains__) == "MOUSE-2"
+    assert quick_code("Pen stand", lambda c: False) == "PEST" and quick_code("", lambda c: False) == ""
+    admin = _client(app, "admin", "admin12345")
+    with _Own(app, "OWNEW") as o:
+        t = _tok(admin, "/items")
+        url = f"/customers/{o.c[0]}/new-item"
+        assert 'id="nibtn"' in admin.get("/invoices/new").text and admin.get(url + "?name=Zed+quark+77").get_json() == {"code": "ZQ77"}
+        good = {"_csrf": t, "name": "Zed  quark 77", "code": "ownew / 1", "dc_name": "", "unit": "pkt", "category": "Pantry", "price": "211.8644"}
+        r = admin.post(url, data=good).get_json()
+        assert (r["code"], r["desc"], r["unit"], r["price"], r["own"]) == ("OWNEW / 1", "Zed quark 77", "PKT", "211.8644", True)
+        a, b = (admin.get(f"/api/customer/{k}").get_json() for k in o.c[:2])
+        assert r["id"] in a["own_items"] and a["prices"][str(r["id"])] == "211.8644" and r["id"] not in b["own_items"]
+        with app.app_context():
+            i = q("SELECT price, dc_name, category FROM items WHERE id = ?", (r["id"],), one=True)
+            assert tuple(i) == (0, "Zed quark 77", "Pantry")
+        for change, word in (({}, "already in"), ({"code": "OWNEW / 2"}, "already in"), ({"name": ""}, "item name"), ({"name": "Other", "code": "OWNEW / 3", "price": "abc"}, "valid number"), ({"name": "Other", "code": "OWNEW / 3", "price": "-4"}, "")):
+            e = admin.post(url, data={**good, **change})
+            assert e.status_code == 400 and word in e.get_json()["error"]
+        # an old item is put back with the new price; the code of another bank keeps that bank's own row untouched
+        with app.app_context():
+            x("UPDATE customer_prices SET hidden = 1 WHERE item_id = ?", (r["id"],))
+            x("INSERT INTO customer_prices (customer_id, item_id, price, description) VALUES (?, ?, 900, 'B text')", (o.c[1], o.it))
+            commit()
+        assert admin.post(url, data={**good, "price": "300"}).get_json()["id"] == r["id"]
+        assert admin.post(url, data={**good, "name": "A own text", "code": o.code}).get_json()["id"] == o.it
+        assert (o.row("B")["price"], o.row("B")["description"], o.row("A")["description"]) == (900, "B text", "A own text")
+        with app.app_context():
+            p = q("SELECT price, hidden FROM customer_prices WHERE item_id = ? AND customer_id = ?", (r["id"], o.c[0]), one=True)
+            assert tuple(p) == (30000, 0)
+            firm = q("SELECT id FROM companies WHERE id != ? LIMIT 1", (o.co,), one=True)
+            if firm:                    # an item of another firm is never taken over
+                x("UPDATE items SET company_id = ? WHERE id = ?", (firm["id"], o.it))
+                x("DELETE FROM customer_prices WHERE item_id = ?", (o.it,))
+                commit()
+        if firm:
+            assert admin.post(url, data={**good, "name": "Again", "code": o.code}).status_code == 400

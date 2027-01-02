@@ -426,7 +426,7 @@ def _clean(s):
 
 def _mine(customer_id):
     """Items this customer has its own price for: they win over the same-named item of another list (e.g. the HBL item list)."""
-    return {r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ?", (customer_id,))} if customer_id else set()
+    return {r["item_id"] for r in q("SELECT item_id FROM customer_prices WHERE customer_id = ? AND COALESCE(hidden, 0) = 0", (customer_id,))} if customer_id else set()
 
 
 def match_items(descs, company_id, customer_id=None):

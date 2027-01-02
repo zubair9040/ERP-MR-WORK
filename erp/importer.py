@@ -230,6 +230,7 @@ def parse_items_excl(rows):
     c_grp = col(cells, "group")
     c_dc = col(cells, "dc name", "dc print name", "name printed on the dc")
     c_cust = col(cells, "customer")
+    c_show = col(cells, "show on new invoices")
     comp_cols = {}
     for co_ in q("SELECT id, name, code FROM companies"):
         for k, c in enumerate(cells):
@@ -274,6 +275,8 @@ def parse_items_excl(rows):
         if c_unit is not None:
             item["unit"] = str(cell(row, c_unit) or "").strip()
         item.update(_more_codes(cells, row))
+        if c_show is not None and str(cell(row, c_show) or "").strip():       # "No" = an old item: it stays on the old bills but is not offered on a new invoice
+            item["hidden"] = 1 if str(cell(row, c_show)).strip().lower() in ("no", "n", "0", "hide", "old") else 0
         item["price_set"] = isinstance(v, (int, float))          # a typed 0 means "no price"; an empty cell leaves the saved price as it is
         for cid_, k in comp_cols.items():
             pv = cell(row, k)
@@ -733,6 +736,8 @@ def do_import(kind, rows, opts):
                        unit = CASE WHEN excluded.unit != '' THEN excluded.unit ELSE customer_prices.unit END,
                        checked = CASE WHEN excluded.dc_name != '' AND excluded.description != '' THEN 1 ELSE customer_prices.checked END""",
                   (cu["id"], item_id, r["price"] or 0, now(), r.get("cost_code") or "", dc, desc, (r.get("brand") or "").strip(), r["unit"] or "", 1 if r.get("price_set") else 0))
+                if r.get("hidden") is not None:
+                    x("UPDATE customer_prices SET hidden = ? WHERE customer_id = ? AND item_id = ?", (r["hidden"], cu["id"], item_id))
                 stats["updated"] += 1 if existing else 0
                 continue
             if r["kind"] == "subtotal" and q("SELECT 1 FROM items WHERE kind = 'subtotal'"):

@@ -209,6 +209,14 @@ def customer_prices_import(cid):
 def customer_prices(cid):
     """This customer's own price for each item (GST firms). Saved automatically from invoices; edit or delete here."""
     c = get_customer(cid)
+    if request.method == "POST" and request.form.get("do") in ("hide", "unhide"):
+        ids, hide = [int(v) for v in request.form.getlist("iid") if v.isdigit()], request.form["do"] == "hide"
+        for iid_ in ids:
+            x("UPDATE customer_prices SET hidden = ? WHERE customer_id = ? AND item_id = ?", (int(hide), cid, iid_))
+        commit()
+        flash("Tick the items first." if not ids else f"{len(ids)} item(s) will not show on new invoices of {c['name']}. Old bills are not changed." if hide
+              else f"{len(ids)} item(s) show on new invoices of {c['name']} again.", "ok" if ids else "err")
+        return redirect(url_for("sales.customer_prices", cid=cid, **({"show": request.form["show"]} if request.form.get("show") else {})))
     if request.method == "POST" and request.form.get("do") in ("remove", "remove_items"):
         ids = [int(v) for v in request.form.getlist("iid") if v.isdigit()]
         if not ids:
@@ -255,14 +263,15 @@ def customer_prices(cid):
         return redirect(url_for("sales.customer_prices", cid=cid))
     show = request.args.get("show", "")
     if show == "all":           # every item of the list, with this customer's price (blank = none): tick the unwanted / 0-price ones and delete
-        rows = q("""SELECT i.id, i.code, COALESCE(NULLIF(p.description, ''), i.name) AS name, i.price AS catalogue, p.price, p.updated_at FROM items i
+        rows = q("""SELECT i.id, i.code, COALESCE(NULLIF(p.description, ''), i.name) AS name, i.price AS catalogue, p.price, p.updated_at, COALESCE(p.hidden, 0) AS hidden FROM items i
                     LEFT JOIN customer_prices p ON p.item_id = i.id AND p.customer_id = ?
                     WHERE i.kind = 'item' AND i.active = 1 ORDER BY i.code, i.name""", (cid,))
     else:
-        rows = q("""SELECT i.id, i.code, COALESCE(NULLIF(p.description, ''), i.name) AS name, i.price AS catalogue, p.price, p.updated_at FROM customer_prices p JOIN items i ON i.id = p.item_id
-                    WHERE p.customer_id = ? ORDER BY i.code, i.name""", (cid,))
+        rows = q("""SELECT i.id, i.code, COALESCE(NULLIF(p.description, ''), i.name) AS name, i.price AS catalogue, p.price, p.updated_at, COALESCE(p.hidden, 0) AS hidden FROM customer_prices p JOIN items i ON i.id = p.item_id
+                    WHERE p.customer_id = ? AND COALESCE(p.hidden, 0) = ? ORDER BY i.code, i.name""", (cid, int(show == "old")))
     from .companies import customer_company, price_mode
-    return render_template("customer_prices.html", c=c, rows=rows, show=show, own=price_mode(get_company(customer_company(cid))) == "customer")
+    n_old = len(wording.old_items(cid))
+    return render_template("customer_prices.html", c=c, n_old=n_old, rows=rows, show=show, own=price_mode(get_company(customer_company(cid))) == "customer")
 
 
 @bp.route("/customers/<int:cid>")
@@ -438,7 +447,7 @@ def customer_api(cid):
         last_discount = {"number": last["number"], "date": nice_date(last["date"]), "percents": pcts}
     mine, show = wording.own(cid), wording.offered(cid)
     descs, units = ({str(k): r[col] for k, r in mine.items() if (r[col] or "").strip()} for col in ("description", "unit"))
-    return jsonify(own_items=sorted(mine if show is None else show), limit_items=show is not None, descs=descs, units=units, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
+    return jsonify(own_items=sorted(mine if show is None else show), old_items=sorted(wording.old_items(cid)), limit_items=show is not None, descs=descs, units=units, prices=prices, company_prices=comp_prices, price_mode=mode, price_lock=bool(c["price_lock"]) and mode == "customer", last_discount=last_discount, company=({"id": co["id"], "name": co["name"], "code": co["code"], "color": co["color"], "gst": co["gst_registered"],
                              "tax": co["default_tax_rate"], "next_invoice": next_invoice_number(co["id"]), "hide": hidden_fields(co)} if co else None),
                    id=c["id"], name=c["name"], payment_mode="billwise" if c["bill_mode"] == "single" else c["payment_mode"] or "fifo", address=c["address"], phone=c["whatsapp"] or c["phone"],
                    rep_id=c["rep_id"], terms_days=c["terms_days"], whatsapp=c["whatsapp"],
@@ -470,6 +479,85 @@ def wording_api(cid):
         if show is not None and it["id"] in show:
             only.append(k)
     return jsonify(items=out, only=None if show is None else only)
+
+
+# ---- a new item straight from the invoice --------------------------------------------------
+QUICK_UNITS = ["PCS", "PKT", "BOX", "SET", "DOZ", "REAM", "ROLL", "BOTTLE", "PAD", "CTN", "KG"]
+
+
+def quick_code(name, taken):
+    """A short free item code made from the name: DESK CALENDAR 2027 -> DC2027, PEN STAND -> PEST, MOUSE -> MOUSE, and -2, -3 ... when every short form is taken."""
+    words = re.findall(r"[A-Z]+|[0-9]+", (name or "").upper())
+    if not words:
+        return ""
+    tries = ["".join(w if w.isdigit() else w[:n] for w in words)[:12] for n in (1, 2, 3)]
+    if sum(w.isalpha() for w in words) < 2:
+        tries = [""] + ["".join(w[:8] for w in words)[:12]]
+    for code in tries:
+        if len(code) > 2 and not taken(code):
+            return code
+    n = 2
+    while taken(f"{tries[-1]}-{n}"):
+        n += 1
+    return f"{tries[-1]}-{n}"
+
+
+def _quick_code(name):
+    return quick_code(name, lambda c: q("SELECT 1 FROM items WHERE code = ? COLLATE NOCASE", (c,), one=True))
+
+
+@bp.route("/customers/<int:cid>/new-item", methods=["GET", "POST"])
+def item_quick(cid):
+    """The '+ New item' box on the invoice. GET ?name= suggests a free code. POST saves the item: in a firm with a price per customer it goes into THIS customer's
+    own list only, in a firm with one price list it becomes an item of that firm. An old (hidden) item of this customer is put back in the list with the new texts."""
+    from .companies import price_mode
+    staff_only()
+    c = get_customer(cid)
+    if request.method == "GET":
+        return jsonify(code=_quick_code(request.args.get("name", "")))
+    f = request.form
+    one = lambda k: " ".join((f.get(k) or "").split())  # noqa: E731
+    name, code, unit = one("name"), one("code").upper(), one("unit").upper()[:20]
+    dc = one("dc_name") or name
+    bad = lambda t: (jsonify(error=t), 400)  # noqa: E731
+    if not name:
+        return bad("Write the item name.")
+    try:
+        rate = to_rate(f.get("price")) if (f.get("price") or "").strip() else 0
+    except ValueError:
+        return bad("The price is not a valid number.")
+    if rate < 0:
+        return bad("The price cannot be less than 0.")
+    code = code or _quick_code(name)
+    if not code:
+        return bad("Write an item code.")
+    co = get_company(c["company_id"])
+    per_customer = price_mode(co) == "customer"
+    cat = f.get("category") if f.get("category") in ITEM_CATEGORIES else ""
+    it = q("SELECT * FROM items WHERE code = ? COLLATE NOCASE ORDER BY active DESC LIMIT 1", (code,), one=True)
+    if per_customer:
+        twin = q("""SELECT i.code FROM customer_prices p JOIN items i ON i.id = p.item_id WHERE p.customer_id = ? AND COALESCE(p.hidden, 0) = 0 AND i.active = 1
+                    AND UPPER(TRIM(p.description)) = UPPER(?) AND i.id != ? LIMIT 1""", (cid, name, it["id"] if it else -1), one=True)
+        if twin:
+            return bad(f"{name} is already in {c['name']}'s list with the code {twin['code']}.")
+        mine = q("SELECT hidden FROM customer_prices WHERE customer_id = ? AND item_id = ?", (cid, it["id"]), one=True) if it else None
+        if mine and not mine["hidden"]:
+            return bad(f"The code {code} is already in {c['name']}'s list. Use another code.")
+        if it and it["kind"] != "item" or it and not mine and it["company_id"] not in (None, c["company_id"]):
+            return bad(f"The code {code} is already used by another item ({it['name']}). Use another code, for example {_quick_code(name)}.")
+        iid_ = it["id"] if it else x("INSERT INTO items (code, name, description, unit, price, kind, active, category, dc_name) VALUES (?,?,?,?,0,'item',1,?,?)", (code, name, name, unit, cat, dc))
+        if it:
+            x("UPDATE items SET active = 1, category = CASE WHEN COALESCE(category, '') = '' THEN ? ELSE category END WHERE id = ?", (cat, iid_))
+        x("""INSERT INTO customer_prices (customer_id, item_id, price, updated_at, dc_name, description, unit, checked, hidden) VALUES (?,?,?,?,?,?,?,1,0)
+             ON CONFLICT(customer_id, item_id) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at, dc_name = excluded.dc_name,
+               description = excluded.description, unit = excluded.unit, checked = 1, hidden = 0""", (cid, iid_, rate, now(), dc, name, unit))
+    else:
+        if it:
+            return bad(f"The code {code} is already used by another item ({it['name']}). Use another code, for example {_quick_code(name)}.")
+        iid_ = x("INSERT INTO items (code, name, description, unit, price, kind, active, category, dc_name, company_id) VALUES (?,?,?,?,?,'item',1,?,?,?)",
+                 (code, name, name, unit, rate, cat, dc, co["id"] if co else None))
+    commit()
+    return jsonify(id=iid_, code=(it["code"] if it else code).upper(), name=name, desc=name, unit=unit, price=rate_str(rate), kind="item", own=per_customer)
 
 
 # ---- items -------------------------------------------------------------------------------
@@ -520,7 +608,7 @@ def items():
         if co_f:
             cond += " AND c.company_id = :cof"
             cargs["cof"] = co_f
-        rows = [dict(r) for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, c.company_id AS cust_co, cp.price AS shown_price, COALESCE(cp.cost_code, '') AS shown_cost, cp.checked,
+        rows = [dict(r) for r in q(f"""SELECT i.*, c.id AS cust_id, c.name AS cust_name, c.company_id AS cust_co, cp.price AS shown_price, COALESCE(cp.cost_code, '') AS shown_cost, cp.checked, cp.hidden,
                           cp.description AS p_inv, cp.dc_name AS p_dc, cp.unit AS p_unit FROM customer_prices cp JOIN items i ON i.id = cp.item_id
                    JOIN customers c ON c.id = cp.customer_id WHERE 1 = 1 {iw}{csw} {"AND cp.checked = 0" if todo else ""} {cw} {cond} ORDER BY i.code, c.name COLLATE NOCASE LIMIT 3001""", cargs)]
     rows.sort(key=lambda r: (r["kind"] != "item", (r["code"] or "").upper(), (r["cust_name"] or "").upper()))
@@ -1225,7 +1313,7 @@ def _render_invoice_form(inv, grid, f):
     batch = q("SELECT * FROM po_batches WHERE id = ?", (bid,), one=True) if bid else None
     return render_template("invoice_form.html", inv=inv, grid=grid, f=f, s=s, customers=scoped_customer_list(), dcs=dcs,
                            hist=invoice_history(inv) if inv else None, activity=invoice_activity(inv) if inv else None,
-                           couriers=courier_list(), batch=batch,
+                           couriers=courier_list(), batch=batch, quick_units=QUICK_UNITS, cats=ITEM_CATEGORIES,
                            reps=q("SELECT * FROM reps WHERE active = 1 ORDER BY name"), item_data=item_data,
                            vias=vias, cust_msgs=msgs, open_amt=open_amt, cls=cls, label=label, prev_id=prev_id,
                            next_id=next_id, next_number=next_invoice_number(inv["company_id"] if inv else default_company_id()), sent=sent,
