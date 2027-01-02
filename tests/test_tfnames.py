@@ -12,7 +12,7 @@ from erp.tfnames import number_added, number_last
     ("TF0306R STAPLER MACHINE 24/6 ,26/6", "STAPLER MACHINE 24/6 ,26/6 TF0306R"),
     ("TF0015 BINDER CLIP 15MM TF0015", "BINDER CLIP 15MM TF0015"),
     ("SET TF0015 WITH TF0019 CLIP", "SET TF0015 WITH TF0019 CLIP"),
-    ("DL0220 STAPLE MACHINE 10NO", "DL0220 STAPLE MACHINE 10NO"), ("TF0015", "TF0015"), ("", ""), (None, "")])
+    ("DL0220 STAPLE MACHINE 10NO", "STAPLE MACHINE 10NO DL0220"), ("PIN REMOVER DL-0271 HEAVY DUTY", "PIN REMOVER HEAVY DUTY DL-0271"), ("19MM DL BINDER CLIP", "19MM DL BINDER CLIP"), ("SCISSOR DL-55", "SCISSOR DL-55"), ("TF0015", "TF0015"), ("", ""), (None, "")])
 def test_the_tf_number_goes_to_the_end(old, new):
     assert number_last(old) == new
     assert number_last(new) == new          # a second run changes nothing
@@ -21,4 +21,4 @@ def test_the_tf_number_goes_to_the_end(old, new):
 def test_a_missing_number_is_offered():
     assert number_added("TF0231", "PIN REMOVER THREE FLOWERS 0231") == "PIN REMOVER THREE FLOWERS TF0231"
     assert number_added("TF7103 G", "HIGHLIGHTER (GREEN)") == "HIGHLIGHTER (GREEN) TF7103"
-    assert number_added("ERASER (TF)", "ERASER") == "" and number_added("TF225D", "FILE TF255D") == ""
+    assert number_added("ERASER (TF)", "ERASER") == "" and number_added("TF225D", "FILE TF255D") == "" and number_added("DL85", "SCISSOR") == ""

@@ -855,7 +855,7 @@ def _back_items():
 
 
 def _number_last_changes():
-    """The descriptions of the firms with their own item list (Three Flowers) where the TF number is not at the end, and those without one."""
+    """The descriptions of the firms with their own item list (Three Flowers) where the TF / DL number is not at the end, and those without one."""
     from .companies import price_mode
     from .tfnames import changes
     here = current_companies()
@@ -878,7 +878,7 @@ def items_number_last():
                 x(f"UPDATE items SET {r['field']} = ? WHERE id = ?", (r["new"], r["id"]))          # field is 'name' or 'description' (tfnames.changes)
                 n += 1
         commit()
-        flash(f"{n} description(s) saved: the TF number is at the end." if n else "Nothing was ticked, so nothing was changed.", "ok" if n else "err")
+        flash(f"{n} description(s) saved: the item number is at the end." if n else "Nothing was ticked, so nothing was changed.", "ok" if n else "err")
         return redirect(url_for("sales.items"))
     return render_template("items_number_last.html", move=move, missing=missing)
 

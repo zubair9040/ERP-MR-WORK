@@ -6,7 +6,7 @@
   <tr><th><input type="checkbox" {{ 'checked' if on }} onclick="this.closest('table').querySelectorAll('input[name=pick]').forEach(b => b.checked = this.checked)" aria-label="Tick all"></th><th>Item code</th><th>Now</th><th>New</th></tr>
   {% for r in rows %}<tr><td><input type="checkbox" name="pick" value="{{ r.id }}:{{ r.field }}" {{ 'checked' if on }} aria-label="{{ r.code }}"></td><td><b>{{ r.code }}</b></td><td class="old">{{ r.old }}</td><td class="new">{{ r.new }}</td></tr>{% endfor %}
 </table></div>{% endmacro %}
-{% if not move and not missing %}<div class="card"><p>Every description already has its TF number at the end.</p><a class="btn" href="{{ url_for('sales.items') }}">Back to items</a></div>
+{% if not move and not missing %}<div class="card"><p>Every description already has its TF or DL number at the end.</p><a class="btn" href="{{ url_for('sales.items') }}">Back to items</a></div>
 {% else %}
 <form method="post">{{ csrf_field() }}
   {% if move %}<div class="card"><h3>Number goes to the end: {{ move|length }}</h3>

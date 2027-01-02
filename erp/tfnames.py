@@ -1,7 +1,7 @@
-"""Three Flowers item descriptions: the TF number belongs at the very end ('BINDER CLIP 15MM THREE FLOWERS TF0015')."""
+"""Three Flowers item descriptions: the TF number (and the DL number of a Deli item) belongs at the very end ('BINDER CLIP 15MM THREE FLOWERS TF0015')."""
 import re
 
-_NUM = re.compile(r"(?<![A-Z0-9])TF[A-Z]?[\s-]?\d[A-Z0-9]*(?:-\d+)?(?![A-Z0-9])", re.I)
+_NUM = re.compile(r"(?<![A-Z0-9])(?:TF[A-Z]?|DL)[\s-]?\d[A-Z0-9]*(?:-\d+)?(?![A-Z0-9])", re.I)
 
 
 def _key(t):
@@ -9,7 +9,7 @@ def _key(t):
 
 
 def number_last(text):
-    """The text with its TF number moved to the end. Nothing changes when it has no number, two different ones, or the number is last already."""
+    """The text with its TF number moved to the end (TF or DL). Nothing changes when it has no number, two different ones, or the number is last already."""
     text = text or ""
     found = list(_NUM.finditer(text))
     if not found or len({_key(m.group()) for m in found}) > 1:
@@ -25,7 +25,7 @@ def number_last(text):
 def number_added(code, text):
     """The text with the TF number of the item code put at the end, for a description that has no number ('' = nothing to add)."""
     m = _NUM.match((code or "").strip())
-    if not m or not (text or "").strip() or re.search(r"(?<![A-Z0-9])TF[A-Z]?[\s-]?\d", text, re.I):
+    if not m or not m.group().upper().startswith("TF") or not (text or "").strip() or re.search(r"(?<![A-Z0-9])TF[A-Z]?[\s-]?\d", text, re.I):
         return ""
     num = m.group()
     bare = re.sub(r"^\D+", "", num)
